@@ -1,0 +1,22 @@
+{
+  "name": "flathub-backend",
+  "version": "1.0.0",
+  "description": "Flathub 应用镜像加速 & 本地化增强后台管理系统 - 后端",
+  "main": "src/app.js",
+  "scripts": {
+    "start": "node src/app.js",
+    "dev": "node --watch src/app.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "cron-parser": "^5.5.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "jsonwebtoken": "^9.0.3",
+    "multer": "^2.1.1",
+    "node-cron": "^3.0.3",
+    "pg": "^8.13.0",
+    "socket.io": "^4.8.3"
+  }
+}

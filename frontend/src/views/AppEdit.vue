@@ -1,0 +1,493 @@
+<template>
+  <div class="app-edit">
+    <a-card :bordered="false">
+      <template #title>
+        <a-space>
+          <a-button @click="goBack" type="text">
+            <arrow-left-outlined />
+          </a-button>
+          <span>编辑 - {{ appId }}</span>
+        </a-space>
+      </template>
+
+      <a-spin :spinning="loading">
+        <a-row :gutter="24">
+          <!-- 左边：编辑区 -->
+          <a-col :xs="24" :lg="14">
+            <a-form :model="form" layout="vertical">
+              <!-- LOGO 显示区 -->
+              <div style="display: flex; gap: 24px; align-items: flex-start; margin-bottom: 16px; padding: 12px; background: #fafafa; border-radius: 8px; border: 1px solid #f0f0f0;">
+                <!-- 自定义 LOGO（picture-card 上传样式） -->
+                <div style="text-align: center;">
+                  <a-upload
+                    name="logo"
+                    list-type="picture-card"
+                    :show-upload-list="false"
+                    :custom-request="uploadLogo"
+                    :before-upload="beforeLogoUpload"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                    class="logo-uploader"
+                  >
+                    <div v-if="customLogoUrl" style="width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; position: relative;">
+                      <img
+                        :src="customLogoUrl"
+                        alt="自定义logo"
+                        style="width: 56px; height: 56px; object-fit: contain; border-radius: 4px; background: #fff;"
+                      />
+                    </div>
+                    <div v-else style="display: flex; flex-direction: column; align-items: center; line-height: 1.4;">
+                      <loading-outlined v-if="logoUploading" style="font-size: 22px; color: #999;" spin />
+                      <plus-outlined v-else style="font-size: 22px; color: #999;" />
+                      <div style="margin-top: 6px; font-size: 11px; color: #999;">{{ logoUploading ? '上传中' : '上传LOGO' }}</div>
+                    </div>
+                  </a-upload>
+                  <div style="font-size: 11px; color: #1677ff; margin-top: 2px;">自定义</div>
+                </div>
+              </div>
+
+              <a-form-item label="中文名称">
+                <a-input v-model:value="form.name_zh" placeholder="输入应用的中文名称" />
+              </a-form-item>
+              <a-form-item label="中文摘要">
+                <a-textarea v-model:value="form.summary_zh" :rows="3" placeholder="输入应用的中文简介" />
+              </a-form-item>
+              <a-form-item label="中文描述">
+                <a-textarea v-model:value="form.description_zh" :rows="5" placeholder="输入应用的详细中文描述（支持 HTML）" />
+              </a-form-item>
+              <a-form-item label="中文分类">
+                <a-select
+                  v-model:value="form.categories_zh"
+                  mode="tags"
+                  placeholder="输入中文分类标签，回车确认"
+                  style="width: 100%"
+                />
+              </a-form-item>
+              <a-form-item label="自定义标签">
+                <a-select
+                  v-model:value="form.custom_tags"
+                  mode="tags"
+                  placeholder="输入自定义标签，回车确认"
+                  style="width: 100%"
+                />
+              </a-form-item>
+
+              <!-- 截图管理：官方截图 -->
+              <a-form-item label="官方截图（勾选 = 隐藏）">
+                <div v-if="officialScreenshots.length === 0" style="color: #999; font-size: 13px;">该应用暂无官方截图</div>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                  <div v-for="(ss, idx) in officialScreenshots" :key="'off-'+idx"
+                    style="position: relative; width: 120px; height: 68px; border: 1px solid #f0f0f0; border-radius: 4px; overflow: hidden; background: #fafafa;">
+                    <img
+                      :src="getOfficialScreenshotUrl(ss, idx)"
+                      alt=""
+                      style="width: 100%; height: 100%; object-fit: cover; cursor: pointer; display: block;"
+                      @error="(e) => e.target.style.display = 'none'"
+                      @click="previewImage(getOfficialScreenshotUrl(ss, idx))"
+                    />
+                    <a-checkbox
+                      v-model:checked="form.screenshots_zh.official[idx].hidden"
+                      style="position: absolute; top: 2px; right: 2px; background: rgba(255,255,255,0.85); border-radius: 2px; padding: 0 2px;"
+                    />
+                  </div>
+                </div>
+              </a-form-item>
+
+              <!-- 自定义截图 -->
+              <a-form-item label="自定义截图">
+                <div v-if="customScreenshots.length === 0" style="color: #999; font-size: 13px;">暂无自定义截图</div>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                  <div v-for="(cs, idx) in customScreenshots" :key="'cust-'+idx"
+                    style="position: relative; width: 120px; height: 68px; border: 1px solid #f0f0f0; border-radius: 4px; overflow: hidden; background: #fafafa;">
+                    <img
+                      :src="cs.url"
+                      alt=""
+                      style="width: 100%; height: 100%; object-fit: cover; cursor: pointer; display: block;"
+                      @error="(e) => e.target.style.display = 'none'"
+                      @click="previewImage(cs.url)"
+                    />
+                    <a-button
+                      type="link" danger size="small"
+                      style="position: absolute; top: 2px; right: 2px; background: rgba(255,255,255,0.85); border-radius: 2px; min-width: 18px; width: 18px; height: 18px; line-height: 1; padding: 0; font-size: 12px;"
+                      @click="deleteCustomScreenshot(cs)"
+                    >✕</a-button>
+                  </div>
+                </div>
+                <a-upload
+                  :show-upload-list="false"
+                  :custom-request="uploadCustomScreenshot"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                >
+                  <a-button type="dashed" size="small">
+                    <upload-outlined /> 添加上传截图
+                  </a-button>
+                </a-upload>
+              </a-form-item>
+
+              <a-row :gutter="12">
+                <a-col :span="8">
+                  <a-form-item label="是否推荐">
+                    <a-switch v-model:checked="form.is_recommended" checked-children="推荐" un-checked-children="不推荐" />
+                  </a-form-item>
+                </a-col>
+                <a-col :span="8">
+                  <a-form-item label="是否隐藏">
+                    <a-switch v-model:checked="form.is_hidden" checked-children="已隐藏" un-checked-children="可见" />
+                  </a-form-item>
+                </a-col>
+                <a-col :span="8">
+                  <a-form-item label="最后编辑">
+                    <span>{{ form.updated_at ? new Date(form.updated_at).toLocaleString() : '-' }}</span>
+                  </a-form-item>
+                </a-col>
+              </a-row>
+              <a-form-item label="管理员备注">
+                <a-textarea v-model:value="form.admin_note" :rows="3" placeholder="内部备注，仅管理员可见" />
+              </a-form-item>
+              <a-form-item>
+                <a-space>
+                  <a-button type="primary" @click="handleSave" :loading="saving">保存</a-button>
+                  <a-popconfirm title="确定要重置为原始英文数据吗？这将清空所有本地化内容。" @confirm="handleReset">
+                    <a-button danger>一键重置</a-button>
+                  </a-popconfirm>
+                  <a-button @click="goBack">返回</a-button>
+                </a-space>
+              </a-form-item>
+            </a-form>
+          </a-col>
+
+          <!-- 右边：原始数据预览 -->
+          <a-col :xs="24" :lg="10">
+            <a-card title="官方原始英文数据（只读）" :bordered="true" class="preview-card">
+              <!-- 官方 LOGO -->
+              <div style="text-align: left; margin-bottom: 16px;">
+                <img
+                  v-if="syncedLogoUrl"
+                  :src="syncedLogoUrl"
+                  alt="官方logo"
+                  style="width: 64px; height: 64px; object-fit: contain; border-radius: 8px;"
+                  @error="(e) => e.target.style.display = 'none'"
+                />
+                <div
+                  v-else
+                  style="width: 64px; height: 64px; border-radius: 8px; background: #e0e0e0; margin: 0 auto 4px auto;"
+                ></div>
+              </div>
+              <a-descriptions :column="1" size="small">
+                <a-descriptions-item label="App ID">
+                  <a-typography-text copyable>{{ original.app_id }}</a-typography-text>
+                </a-descriptions-item>
+                <a-descriptions-item label="英文名">{{ original.name_en }}</a-descriptions-item>
+                <a-descriptions-item label="开发方">{{ original.developer_name }}</a-descriptions-item>
+                <a-descriptions-item label="许可证">{{ original.project_license }}</a-descriptions-item>
+                <a-descriptions-item label="类型">{{ original.type }}</a-descriptions-item>
+                <a-descriptions-item label="英文摘要">
+                  <div class="preview-text">{{ original.summary_en }}</div>
+                </a-descriptions-item>
+                <a-descriptions-item label="英文描述">
+                  <div class="preview-text" v-html="original.description_en"></div>
+                </a-descriptions-item>
+                <a-descriptions-item label="分类">
+                  <a-tag v-for="cat in original.categories" :key="cat">{{ cat }}</a-tag>
+                  <span v-if="!original.categories?.length">-</span>
+                </a-descriptions-item>
+              </a-descriptions>
+              <!-- 官方截图预览 -->
+              <div v-if="original.screenshots.length > 0" style="margin-top: 16px;">
+                <div style="font-weight: 500; font-size: 13px; margin-bottom: 8px;">官方截图预览</div>
+                <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                  <img
+                    v-for="(ss, i) in original.screenshots"
+                    :key="i"
+                    :src="getOfficialScreenshotUrl(ss, i)"
+                    alt="screenshot"
+                    style="width: 80px; height: 45px; object-fit: cover; border-radius: 4px; border: 1px solid #e8e8e8; cursor: pointer;"
+                    @error="(e) => e.target.style.display = 'none'"
+                    @click="previewImage(getOfficialScreenshotUrl(ss, i))"
+                  />
+                </div>
+              </div>
+            </a-card>
+          </a-col>
+        </a-row>
+
+        <!-- 截图大图预览 Modal -->
+        <a-modal
+          v-model:visible="previewVisible"
+          :footer="null"
+          width="800px"
+          centered
+          destroyOnClose
+        >
+          <img :src="previewScreenshot" style="width: 100%; border-radius: 4px;" alt="screenshot preview" />
+        </a-modal>
+      </a-spin>
+    </a-card>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, computed, onMounted } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import admin from '../api/admin';
+import { message } from 'ant-design-vue';
+import { ArrowLeftOutlined, LoadingOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons-vue';
+
+const API_BASE = 'http://localhost:3000'; // 后端地址，生产需从配置获取
+
+const route = useRoute();
+const router = useRouter();
+const appId = route.params.appId;
+
+const loading = ref(false);
+const saving = ref(false);
+const logoUploading = ref(false);
+
+// 截图大图预览
+const previewVisible = ref(false);
+const previewScreenshot = ref('');
+
+const form = reactive({
+  name_zh: '',
+  summary_zh: '',
+  description_zh: '',
+  categories_zh: [],
+  custom_tags: [],
+  screenshots_zh: { official: [], custom: [] },
+  is_recommended: false,
+  is_hidden: false,
+  admin_note: '',
+  updated_at: null,
+});
+
+const original = reactive({
+  app_id: '',
+  name_en: '',
+  summary_en: '',
+  description_en: '',
+  developer_name: '',
+  project_license: '',
+  type: '',
+  categories: [],
+  icon: null,          // Flathub 远程图标 URL
+  icons: [],
+  syncedLogo: null,    // 本地同步的官方 LOGO 路径
+  customLogo: null,    // 自定义上传 LOGO 路径
+  screenshots: [],
+  localScreenshots: [],
+});
+
+// 官方同步 LOGO 的显示 URL
+const syncedLogoUrl = computed(() => {
+  if (original.syncedLogo) return API_BASE + original.syncedLogo;
+  return original.icon || '';
+});
+
+// 自定义上传 LOGO 的显示 URL
+const customLogoUrl = computed(() => {
+  return original.customLogo ? API_BASE + original.customLogo : '';
+});
+
+// 官方截图列表（合并 localScreenshots 与 Flathub screenshots 数据）
+const officialScreenshots = computed(() => {
+  const list = Array.isArray(original.screenshots) ? original.screenshots : [];
+  // 确保 screenshots_zh.official 与 official 截图数量一致
+  const off = Array.isArray(form.screenshots_zh.official) ? form.screenshots_zh.official : [];
+  while (form.screenshots_zh.official.length < list.length) {
+    form.screenshots_zh.official.push({ hidden: false, caption: '' });
+  }
+  return list;
+});
+
+// 自定义截图列表
+const customScreenshots = computed(() => {
+  return Array.isArray(form.screenshots_zh.custom) ? form.screenshots_zh.custom : [];
+});
+
+function previewImage(url) {
+  if (!url) return;
+  previewScreenshot.value = url;
+  previewVisible.value = true;
+}
+
+/**
+ * 获取官方截图显示 URL：仅使用本地截图，无远程回退
+ */
+function getOfficialScreenshotUrl(ss, idx) {
+  if (original.localScreenshots && original.localScreenshots[idx]) {
+    return API_BASE + original.localScreenshots[idx];
+  }
+  return '';
+}
+
+function goBack() {
+  router.push({ name: 'AppList' });
+}
+
+async function loadApp() {
+  loading.value = true;
+  try {
+    const res = await admin.getApp(appId);
+    const data = res.data;
+
+    // 原始数据
+    original.app_id = data.app_id;
+    original.name_en = data.name_en;
+    original.summary_en = data.summary_en;
+    original.description_en = data.description_en;
+    original.developer_name = data.developer_name;
+    original.project_license = data.project_license;
+    original.type = data.type;
+    original.categories = Array.isArray(data.categories) ? data.categories : [];
+    original.screenshots = Array.isArray(data.screenshots) ? data.screenshots : [];
+    original.icon = data.icon || data._icon || null;
+    original.icons = Array.isArray(data.icons) ? data.icons : [];
+    original.syncedLogo = data.syncedLogo || null;
+    original.customLogo = data.customLogo || null;
+    original.localScreenshots = Array.isArray(data.localScreenshots) ? data.localScreenshots : [];
+
+    // 本地化数据
+    form.name_zh = data.name_zh || '';
+    form.summary_zh = data.summary_zh || '';
+    form.description_zh = data.description_zh || '';
+    form.categories_zh = Array.isArray(data.categories_zh) ? data.categories_zh : [];
+    form.custom_tags = Array.isArray(data.custom_tags) ? data.custom_tags : [];
+    form.is_recommended = !!data.is_recommended;
+    form.is_hidden = !!data.is_hidden;
+    form.admin_note = data.admin_note || '';
+    form.updated_at = data.localized_updated_at;
+
+    // 截图管理数据
+    const rawZh = data.screenshots_zh;
+    if (rawZh && typeof rawZh === 'object') {
+      form.screenshots_zh.official = Array.isArray(rawZh.official)
+        ? rawZh.official.map((o) => ({ hidden: !!o.hidden }))
+        : [];
+      form.screenshots_zh.custom = Array.isArray(rawZh.custom)
+        ? rawZh.custom.map((c) => ({ url: c.url }))
+        : [];
+    }
+  } catch (err) {
+    message.error('加载应用数据失败: ' + err.message);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function handleSave() {
+  saving.value = true;
+  try {
+    await admin.localizeApp(appId, {
+      name_zh: form.name_zh || null,
+      summary_zh: form.summary_zh || null,
+      description_zh: form.description_zh || null,
+      categories_zh: form.categories_zh.length > 0 ? form.categories_zh : null,
+      custom_tags: form.custom_tags.length > 0 ? form.custom_tags : null,
+      is_recommended: form.is_recommended,
+      is_hidden: form.is_hidden,
+      admin_note: form.admin_note || null,
+      screenshots_zh: form.screenshots_zh,
+    });
+    message.success('本地化数据保存成功');
+    form.updated_at = new Date().toISOString();
+  } catch (err) {
+    message.error('保存失败: ' + err.message);
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function handleReset() {
+  try {
+    await admin.resetApp(appId);
+    message.success('已重置为官方原始数据');
+    await loadApp();
+  } catch (err) {
+    message.error('重置失败: ' + err.message);
+  }
+}
+
+// ====== 截图/LOGO 上传相关 ======
+
+/** 上传前校验 */
+function beforeLogoUpload(file) {
+  const isImage = file.type === 'image/png' || file.type === 'image/jpeg' || file.type === 'image/webp' || file.type === 'image/gif' || file.type === 'image/svg+xml';
+  if (!isImage) {
+    message.error('仅支持 PNG、JPG、WebP、GIF、SVG 格式');
+    return Upload.LIST_IGNORE;
+  }
+  const isLt5M = file.size / 1024 / 1024 < 5;
+  if (!isLt5M) {
+    message.error('图片大小不能超过 5MB');
+    return Upload.LIST_IGNORE;
+  }
+  return true;
+}
+
+/** 上传自定义 LOGO */
+async function uploadLogo({ file, onError }) {
+  logoUploading.value = true;
+  const formData = new FormData();
+  formData.append('logo', file);
+  try {
+    const res = await admin.uploadLogo(appId, formData);
+    original.customLogo = res.data.url;
+    message.success('LOGO 上传成功');
+  } catch (err) {
+    message.error('LOGO 上传失败: ' + err.message);
+    onError(err);
+  } finally {
+    logoUploading.value = false;
+  }
+}
+
+/** 上传自定义截图 */
+async function uploadCustomScreenshot({ file, onError }) {
+  const formData = new FormData();
+  formData.append('screenshot', file);
+  try {
+    const res = await admin.uploadScreenshot(appId, formData);
+    form.screenshots_zh.custom.push({ url: res.data.url });
+    // 立即保存一次，确保后端持久化
+    await handleSave();
+    message.success('自定义截图已上传');
+  } catch (err) {
+    message.error('截图上传失败: ' + err.message);
+    onError(err);
+  }
+}
+
+/** 删除自定义截图 */
+async function deleteCustomScreenshot(cs) {
+  try {
+    await admin.deleteCustomScreenshot(appId, { url: cs.url });
+    form.screenshots_zh.custom = form.screenshots_zh.custom.filter((c) => c.url !== cs.url);
+    // 立即保存
+    await handleSave();
+    message.success('自定义截图已删除');
+  } catch (err) {
+    message.error('删除失败: ' + err.message);
+  }
+}
+
+onMounted(() => {
+  loadApp();
+});
+</script>
+
+<style scoped>
+.preview-card {
+  background: #fafafa;
+  position: sticky;
+  top: 24px;
+}
+.preview-text {
+  max-height: 150px;
+  overflow-y: auto;
+  font-size: 13px;
+  color: #555;
+  background: #fff;
+  padding: 8px;
+  border-radius: 4px;
+  border: 1px solid #f0f0f0;
+}
+</style>

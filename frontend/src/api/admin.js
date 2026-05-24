@@ -1,0 +1,169 @@
+/**
+ * 后台管理 API 封装
+ */
+import request from './public';
+
+const admin = {
+  // ===== 仪表盘 =====
+  getDashboardStats() {
+    return request.get('/admin/dashboard/stats');
+  },
+
+  // ===== 应用管理 =====
+  listApps(params) {
+    return request.get('/admin/apps', { params });
+  },
+  getApp(appId) {
+    return request.get(`/admin/app/${encodeURIComponent(appId)}`);
+  },
+  localizeApp(appId, data) {
+    return request.put(`/admin/app/${encodeURIComponent(appId)}/localize`, data);
+  },
+  resetApp(appId) {
+    return request.post(`/admin/app/${encodeURIComponent(appId)}/reset`);
+  },
+  batchResetApps(appIds) {
+    return request.post('/admin/apps/batch-reset', { app_ids: appIds });
+  },
+  batchToggleHidden(appIds, hidden) {
+    return request.post('/admin/apps/batch-toggle-hidden', { app_ids: appIds, hidden });
+  },
+
+  // ===== 收藏集 =====
+  getCollectionLocalized() {
+    return request.get('/admin/collection/localized');
+  },
+  updateCollectionLocalized(data) {
+    return request.put('/admin/collection/localized', { data });
+  },
+
+  // ===== 精选应用本地化 =====
+  getAppPicksLocalized() {
+    return request.get('/admin/app-picks/localized');
+  },
+  updateAppPicksLocalized(data) {
+    return request.put('/admin/app-picks/localized', { data });
+  },
+
+  // ===== 同步管理 =====
+  triggerSync(concurrency, dataFilter = 'all') {
+    return request.post('/admin/sync/trigger', { concurrency, dataFilter });
+  },
+  triggerIncrementalSync(concurrency, dataFilter = 'all') {
+    return request.post('/admin/sync/trigger-incremental', { concurrency, dataFilter });
+  },
+  abortSync() {
+    return request.post('/admin/sync/abort');
+  },
+  getSyncLogs(params) {
+    return request.get('/admin/sync/logs', { params });
+  },
+  getSyncConfig() {
+    return request.get('/admin/sync/config');
+  },
+  updateSyncConfig(data) {
+    return request.put('/admin/sync/config', data);
+  },
+  getSyncStatus() {
+    return request.get('/admin/sync/status');
+  },
+
+  // ===== 用户管理 =====
+  listUsers(params) {
+    return request.get('/admin/users', { params });
+  },
+  createUser(data) {
+    return request.post('/admin/users', data);
+  },
+  getUser(id) {
+    return request.get(`/admin/users/${id}`);
+  },
+  updateUser(id, data) {
+    return request.put(`/admin/users/${id}`, data);
+  },
+  deleteUser(id) {
+    return request.delete(`/admin/users/${id}`);
+  },
+
+  // ===== 角色管理 =====
+  listRoles() {
+    return request.get('/admin/roles');
+  },
+  createRole(data) {
+    return request.post('/admin/roles', data);
+  },
+  updateRole(id, data) {
+    return request.put(`/admin/roles/${id}`, data);
+  },
+  deleteRole(id) {
+    return request.delete(`/admin/roles/${id}`);
+  },
+  getRolePermissions(roleId) {
+    return request.get(`/admin/roles/${roleId}/permissions`);
+  },
+  updateRolePermissions(data) {
+    return request.put('/admin/roles/permissions', data);
+  },
+
+  // ===== 权限管理 =====
+  listPermissions() {
+    return request.get('/admin/permissions');
+  },
+
+  // ===== 操作日志 =====
+  listOperationLogs(params) {
+    return request.get('/admin/operation-logs', { params });
+  },
+
+  // ===== 操作管理 =====
+  listOperations() {
+    return request.get('/admin/operations');
+  },
+  createOperation(data) {
+    return request.post('/admin/operations', data);
+  },
+  updateOperation(id, data) {
+    return request.put(`/admin/operations/${id}`, data);
+  },
+  deleteOperation(id) {
+    return request.delete(`/admin/operations/${id}`);
+  },
+
+  // ===== 图片上传/删除（FormData） =====
+  uploadLogo(appId, formData) {
+    return request.post(`/admin/app/${encodeURIComponent(appId)}/upload-logo`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  uploadScreenshot(appId, formData) {
+    return request.post(`/admin/app/${encodeURIComponent(appId)}/upload-screenshot`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  deleteCustomScreenshot(appId, data) {
+    return request.delete(`/admin/app/${encodeURIComponent(appId)}/screenshot`, { data });
+  },
+
+  // ===== 数据备份与恢复 =====
+  createBackup() {
+    return request.post('/admin/backup/create');
+  },
+  listBackups() {
+    return request.get('/admin/backup/list');
+  },
+  restoreBackup(filename) {
+    return request.post('/admin/backup/restore', { filename });
+  },
+  deleteBackup(filename) {
+    return request.delete(`/admin/backup/${encodeURIComponent(filename)}`);
+  },
+  uploadBackup(formData, onProgress) {
+    return request.post('/admin/backup/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 600000,
+      onUploadProgress: onProgress,
+    });
+  },
+};
+
+export default admin;

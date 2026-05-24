@@ -1,0 +1,60 @@
+/**
+ * Axios 实例封装
+ */
+import axios from 'axios';
+
+const request = axios.create({
+  baseURL: '/api',
+  timeout: 30000,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+// 请求拦截器 — 自动携带 admin_token
+request.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('admin_token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
+// 响应拦截器 — 401 跳转登录
+request.interceptors.response.use(
+  (response) => {
+    const res = response.data;
+    if (res.code !== 0) {
+      console.error('[API Error]', res.message);
+      return Promise.reject(new Error(res.message));
+    }
+    return res;
+  },
+  (error) => {
+    if (error.response?.status === 401) {
+      localStorage.removeItem('admin_token');
+      window.location.href = '/login';
+      return Promise.reject(new Error('未授权，请重新登录'));
+    }
+    const msg = error.response?.data?.message || error.message || '网络错误';
+    console.error('[HTTP Error]', msg);
+    return Promise.reject(new Error(msg));
+  }
+);
+
+export default request;
+
+/**
+ * 对外公共 API（镜像加速）
+ */
+export const publicApi = {
+  // 获取应用列表
+  listApps(params) {
+    return request.get('/v2/appstream', { params });
+  },
+  // 获取应用详情
+  getAppDetail(appId) {
+    return request.get(`/v2/appstream/${encodeURIComponent(appId)}`);
+  },
+};

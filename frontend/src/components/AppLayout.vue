@@ -1,0 +1,314 @@
+<template>
+  <a-layout style="min-height: 100vh">
+    <!-- 侧边栏 -->
+    <a-layout-sider v-model:collapsed="collapsed" collapsible theme="dark" class="sidebar">
+      <div class="logo">
+        <span v-if="!collapsed" class="logo-text">Flathub 后台</span>
+        <span v-else class="logo-text logo-small">后</span>
+      </div>
+      <div class="sidebar-menu-wrap">
+        <a-menu
+          v-model:selectedKeys="selectedKeys"
+          v-model:openKeys="openKeys"
+          theme="dark"
+          mode="inline"
+          @click="handleMenuClick"
+        >
+        <a-menu-item key="dashboard">
+          <template #icon><dashboard-outlined /></template>
+          仪表盘
+        </a-menu-item>
+        <a-sub-menu key="data-management">
+          <template #icon><database-outlined /></template>
+          <template #title>数据管理</template>
+          <a-menu-item key="apps">
+            <template #icon><appstore-outlined /></template>
+            应用管理
+          </a-menu-item>
+          <a-menu-item key="collection">
+            <template #icon><tags-outlined /></template>
+            收藏集
+          </a-menu-item>
+          <a-menu-item key="app-picks">
+            <template #icon><star-outlined /></template>
+            精选应用
+          </a-menu-item>
+        </a-sub-menu>
+        <a-sub-menu key="data-sync">
+          <template #icon><sync-outlined /></template>
+          <template #title>数据同步</template>
+          <a-menu-item key="sync">
+            <template #icon><sync-outlined /></template>
+            同步管理
+          </a-menu-item>
+          <a-menu-item key="sync-logs">
+            <template #icon><file-text-outlined /></template>
+            同步日志
+          </a-menu-item>
+          <a-menu-item key="sync-settings">
+            <template #icon><setting-outlined /></template>
+            同步设置
+          </a-menu-item>
+        </a-sub-menu>
+        <a-menu-item key="config">
+          <template #icon><setting-outlined /></template>
+          系统配置
+        </a-menu-item>
+        <a-sub-menu key="user-management">
+          <template #icon><user-outlined /></template>
+          <template #title>用户管理</template>
+          <a-menu-item key="users">
+            <template #icon><user-outlined /></template>
+            账号管理
+          </a-menu-item>
+          <a-menu-item key="roles">
+            <template #icon><team-outlined /></template>
+            角色管理
+          </a-menu-item>
+          <a-menu-item key="user-logs">
+            <template #icon><file-text-outlined /></template>
+            操作日志
+          </a-menu-item>
+          <a-menu-item key="permissions">
+            <template #icon><safety-outlined /></template>
+            权限管理
+          </a-menu-item>
+          <a-menu-item key="operations">
+            <template #icon><tool-outlined /></template>
+            操作管理
+          </a-menu-item>
+        </a-sub-menu>
+      </a-menu>
+      </div>
+    </a-layout-sider>
+
+    <!-- 主区域 -->
+    <a-layout class="main-area">
+      <!-- 头部 -->
+      <a-layout-header class="header">
+        <div class="header-left">
+          <menu-unfold-outlined v-if="collapsed" @click="collapsed = !collapsed" class="trigger" />
+          <menu-fold-outlined v-else @click="collapsed = !collapsed" class="trigger" />
+          <span class="header-title">{{ currentTitle }}</span>
+        </div>
+        <div class="header-right">
+          <a-badge :count="stats?.localizedApps || 0" :overflow-count="99999">
+            <span class="header-info">已汉化: {{ stats?.localizedApps || 0 }} / {{ stats?.totalApps || 0 }}</span>
+          </a-badge>
+          <span class="header-user">
+            <user-outlined /> {{ currentUser?.displayName || currentUser?.username || '管理员' }}
+          </span>
+          <a-button type="text" class="logout-btn" @click="handleLogout">
+            <template #icon><logout-outlined /></template>
+            <span v-if="!collapsed">退出</span>
+          </a-button>
+        </div>
+      </a-layout-header>
+
+      <!-- 内容 -->
+      <a-layout-content class="content">
+        <router-view />
+      </a-layout-content>
+
+      <!-- 底部 -->
+      <a-layout-footer class="footer">
+        Flathub 镜像加速后台管理系统 v1.0.0
+      </a-layout-footer>
+    </a-layout>
+  </a-layout>
+</template>
+
+<script setup>
+import { ref, computed, onMounted, watch } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
+import { useAppStore } from '../store/app';
+import {
+  DashboardOutlined,
+  DatabaseOutlined,
+  AppstoreOutlined,
+  SyncOutlined,
+  FileTextOutlined,
+  SettingOutlined,
+  TagsOutlined,
+  StarOutlined,
+  MenuUnfoldOutlined,
+  MenuFoldOutlined,
+  UserOutlined,
+  TeamOutlined,
+  SafetyOutlined,
+  ToolOutlined,
+  LogoutOutlined,
+} from '@ant-design/icons-vue';
+
+const router = useRouter();
+const route = useRoute();
+const appStore = useAppStore();
+const collapsed = ref(false);
+const selectedKeys = ref(['dashboard']);
+const openKeys = ref([]);
+
+// 当前登录用户
+const currentUser = ref(null);
+try {
+  const stored = localStorage.getItem('admin_user');
+  if (stored) currentUser.value = JSON.parse(stored);
+} catch { /* ignore */ }
+
+const currentTitle = computed(() => {
+  const matched = route.matched[route.matched.length - 1];
+  return matched?.meta?.title || 'Flathub 后台';
+});
+
+const stats = computed(() => appStore.stats);
+
+const menuRouteMap = {
+  dashboard: 'Dashboard',
+  apps: 'AppList',
+  sync: 'SyncManage',
+  'sync-logs': 'SyncLog',
+  'sync-settings': 'SyncSettings',
+  config: 'SystemConfig',
+  collection: 'CollectionLocalize',
+  'app-picks': 'AppPicksLocalize',
+  users: 'UserAccounts',
+  roles: 'UserRoles',
+  'user-logs': 'UserLogs',
+  permissions: 'UserPermissions',
+  operations: 'UserOperations',
+};
+
+function handleMenuClick({ key }) {
+  selectedKeys.value = [key];
+  const name = menuRouteMap[key];
+  if (name) router.push({ name });
+}
+
+// 同步路由 → 菜单高亮 & 子菜单展开
+function syncMenuWithRoute() {
+  const name = route.name;
+  if (!name) return;
+  const entry = Object.entries(menuRouteMap).find(([, v]) => v === name);
+  if (entry) {
+    selectedKeys.value = [entry[0]];
+  }
+  const key = selectedKeys.value[0];
+  if (['apps', 'collection', 'app-picks'].includes(key)) {
+    openKeys.value = ['data-management'];
+  } else if (['sync', 'sync-logs', 'sync-settings'].includes(key)) {
+    openKeys.value = ['data-sync'];
+  } else if (['users', 'roles', 'user-logs', 'permissions', 'operations'].includes(key)) {
+    openKeys.value = ['user-management'];
+  }
+}
+
+function handleLogout() {
+  localStorage.removeItem('admin_token');
+  localStorage.removeItem('admin_user');
+  router.push({ name: 'Login' });
+}
+
+onMounted(() => {
+  syncMenuWithRoute();
+  appStore.fetchStats();
+});
+
+// 路由变化时更新菜单
+watch(() => route.name, () => {
+  syncMenuWithRoute();
+});
+</script>
+
+<style scoped>
+.sidebar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  height: 100vh;
+  overflow: hidden;
+}
+.sidebar-menu-wrap {
+  height: calc(100vh - 64px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.sidebar-menu-wrap::-webkit-scrollbar {
+  width: 4px;
+}
+.sidebar-menu-wrap::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+}
+.main-area {
+  overflow: visible;
+}
+.main-area :deep(.ant-layout-content) {
+  overflow: visible;
+}
+.logo {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+}
+.logo-text {
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #fff;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.trigger {
+  font-size: 18px;
+  cursor: pointer;
+  color: #333;
+}
+.header-title {
+  font-size: 16px;
+  font-weight: 500;
+}
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.header-info {
+  font-size: 13px;
+  color: #666;
+}
+.header-user {
+  font-size: 13px;
+  color: #333;
+  padding: 0 8px;
+  border-left: 1px solid #d9d9d9;
+}
+.header-user .anticon {
+  margin-right: 4px;
+}
+.content {
+  margin: 24px;
+  min-height: calc(100vh - 134px);
+}
+.footer {
+  text-align: center;
+  color: #999;
+  font-size: 12px;
+  padding: 12px 50px;
+}
+</style>

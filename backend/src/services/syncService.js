@@ -1,0 +1,765 @@
+/**
+ * 数据同步服务
+ * 定时从 Flathub 官方 API 拉取数据，写入 apps_original 表
+ * 同步永不修改 apps_localized 表
+ * 支持并发池同步（多线程），用户可调并发数
+ */
+const pool = require('../config/database');
+const config = require('../config');
+const { AppError } = require('../utils/errorHandler');
+const syncEmitter = require('./syncEmitter');
+const { downloadLogo, downloadScreenshots } = require('../utils/mediaHelper');
+
+const FLATHUB_API = config.FLATHUB_API_BASE;
+const FLATHUB_API_KEY = config.FLATHUB_API_KEY;
+const DEFAULT_CONCURRENCY = config.SYNC_CONCURRENCY;
+
+// 中止信号（全局，每次 fullSync 开始时设置）
+let abortController = null;
+
+/**
+ * 获取当前是否被中止
+ */
+function isAborted() {
+  return abortController && abortController.aborted;
+}
+
+/**
+ * 中止当前正在执行的同步
+ */
+function abortSync() {
+  if (abortController) {
+    abortController.abort();
+  }
+}
+
+/**
+ * 获取后端同步状态（前端刷新后恢复状态用）
+ */
+function getSyncStatus() {
+  return {
+    syncing: abortController !== null && !abortController.aborted,
+  };
+}
+
+/**
+ * 通用 HTTP GET 请求（支持 abort signal）
+ */
+async function httpGet(url, signal, extraHeaders = {}) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
+
+  const headers = {
+    'Accept': 'application/json',
+    ...extraHeaders,
+  };
+  if (FLATHUB_API_KEY) {
+    headers['Authorization'] = `Bearer ${FLATHUB_API_KEY}`;
+  }
+
+  try {
+    const response = await fetch(url, {
+      headers,
+      signal: signal || controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${url}`);
+    }
+    return response.json();
+  } catch (err) {
+    clearTimeout(timeoutId);
+    throw err;
+  }
+}
+
+/**
+ * 并发池全量同步
+ * @param {number} [concurrency] - 并发线程数（默认从 config 读取）
+ * @returns {object} { success, failed, total, duration }
+ */
+async function fullSync(concurrency, dataFilter) {
+  // 创建新的 abort controller
+  abortController = new AbortController();
+  const signal = abortController.signal;
+  const poolSize = concurrency || DEFAULT_CONCURRENCY;
+
+  const startTime = Date.now();
+  let successCount = 0;
+  let failedCount = 0;
+
+  function emit(type, message) {
+    const line = type === 'progress' ? message : `[${new Date().toLocaleTimeString()}] ${message}`;
+    console.log(`[Sync] ${message}`);
+    syncEmitter.emit('sync:log', { type, message: line, ts: Date.now() });
+  }
+
+  emit('info', '╔══════════════════════════════════════════════╗');
+  emit('info', '║        Flathub 全量同步开始                  ║');
+  emit('info', `║        并发线程数: ${String(poolSize).padEnd(21)}║`);
+  emit('info', '╚══════════════════════════════════════════════╝');
+
+  // 1. 获取应用 ID 列表
+  let appIds;
+  try {
+    if (dataFilter && dataFilter !== 'all') {
+      if (dataFilter === 'logo') {
+        emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
+        const result = await pool.query(
+          `SELECT app_id FROM apps_original WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = ''`
+        );
+        appIds = result.rows.map(r => r.app_id);
+        emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
+      } else if (dataFilter === 'screenshot') {
+        emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
+        const result = await pool.query(
+          `SELECT app_id FROM apps_original WHERE metadata->'_localScreenshots' IS NULL OR jsonb_array_length(metadata->'_localScreenshots') = 0`
+        );
+        appIds = result.rows.map(r => r.app_id);
+        emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
+      } else {
+        emit('info', '◉ 正在获取 Flathub 官方应用列表...');
+        appIds = await httpGet(`${FLATHUB_API}/appstream`, signal);
+        emit('success', `✔ 获取成功，共 ${appIds.length} 个应用`);
+      }
+    } else {
+      emit('info', '◉ 正在获取 Flathub 官方应用列表...');
+      appIds = await httpGet(`${FLATHUB_API}/appstream`, signal);
+      emit('success', `✔ 获取成功，共 ${appIds.length} 个应用`);
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      emit('warn', '⚠ 同步已被用户中止');
+      return { success: 0, failed: 0, total: 0, duration: 0, aborted: true };
+    }
+    emit('error', `✘ 获取应用列表失败: ${err.message}`);
+    throw new AppError(`获取应用列表失败: ${err.message}`, 502);
+  }
+
+  if (!appIds || appIds.length === 0) {
+    emit('warn', '⚠ 应用列表为空，无需同步');
+    const duration = Math.round((Date.now() - startTime) / 1000);
+    abortController = null;
+    return { success: 0, failed: 0, total: 0, duration };
+  }
+
+  emit('info', `◉ 启动 ${poolSize} 个并发 Worker 拉取应用详情（共 ${appIds.length} 个）`);
+  emit('info', '');
+  emit('progress', JSON.stringify({ current: 0, total: appIds.length }));
+
+  // ===== 并发池核心逻辑 =====
+  let currentIndex = 0; // 下一个要处理的队列位置（原子操作安全）
+  const total = appIds.length;
+  let emittedProgress = 0;
+
+  /**
+   * 单个应用同步任务
+   */
+  async function syncOneApp(index, appId) {
+    // 获取详情
+    const detail = await httpGet(
+      `${FLATHUB_API}/appstream/${encodeURIComponent(appId)}`,
+      signal
+    );
+
+    // 写入 apps_original（UPSERT）
+    await pool.query(`
+      INSERT INTO apps_original (
+        app_id, name_en, summary_en, description_en,
+        developer_name, project_license, type,
+        categories, screenshots, releases, metadata, synced_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+      ON CONFLICT (app_id) DO UPDATE SET
+        name_en = EXCLUDED.name_en,
+        summary_en = EXCLUDED.summary_en,
+        description_en = EXCLUDED.description_en,
+        developer_name = EXCLUDED.developer_name,
+        project_license = EXCLUDED.project_license,
+        type = EXCLUDED.type,
+        categories = EXCLUDED.categories,
+        screenshots = EXCLUDED.screenshots,
+        releases = EXCLUDED.releases,
+        metadata = EXCLUDED.metadata,
+        synced_at = NOW()
+    `, [
+      appId,
+      detail.name || '',
+      detail.summary || '',
+      detail.description || '',
+      detail.developer_name || '',
+      detail.project_license || '',
+      detail.type || 'desktop-application',
+      JSON.stringify(detail.categories || []),
+      JSON.stringify(detail.screenshots || []),
+      JSON.stringify(detail.releases || []),
+      JSON.stringify({
+        ...(detail.metadata || {}),
+        _icon: detail.icon || null,
+        _icons: detail.icons || [],
+      }),
+    ]);
+
+    // 初始化 apps_localized 空记录（新应用）
+    await pool.query(`
+      INSERT INTO apps_localized (app_id, updated_at)
+      VALUES ($1, NOW())
+      ON CONFLICT (app_id) DO NOTHING
+    `, [appId]);
+
+    // 下载 LOGO 和截图到本地（异步非阻塞，失败不影响同步）
+    try {
+      const ssList = Array.isArray(detail.screenshots) ? detail.screenshots : [];
+      if (detail.icon || ssList.length > 0) {
+        const [logoResult, ssResults] = await Promise.all([
+          detail.icon ? downloadLogo(appId, detail.icon) : Promise.resolve({ localUrl: null }),
+          ssList.length > 0 ? downloadScreenshots(appId, ssList) : Promise.resolve([]),
+        ]);
+        const localLogo = logoResult.localUrl;
+        const localScreenshots = ssResults.map(s => s.localUrl).filter(Boolean);
+        if (localLogo || localScreenshots.length > 0) {
+          await pool.query(`
+            UPDATE apps_original SET
+              metadata = metadata || $1::jsonb
+            WHERE app_id = $2
+          `, [JSON.stringify({ _localLogo: localLogo, _localScreenshots: localScreenshots }), appId]);
+        }
+      }
+    } catch (err) {
+      // 图片下载失败不影响同步结果，但记录日志便于排查
+      console.warn(`[Sync] 媒体下载失败 ${appId}: ${err.message}`);
+    }
+
+    return detail;
+  }
+
+  /**
+   * Worker 函数：不断从队列取任务执行
+   */
+  async function worker() {
+    let idx;
+    while ((idx = currentIndex++) < total) {
+      if (isAborted()) break;
+
+      const appId = appIds[idx];
+      try {
+        const detail = await syncOneApp(idx, appId);
+        successCount++;
+        emit('item-ok', `  ✔ [${idx + 1}/${total}] ${appId} — ${detail.name || 'N/A'}`);
+      } catch (err) {
+        if (err.name === 'AbortError') break;
+        failedCount++;
+        emit('item-fail', `  ✘ [${idx + 1}/${total}] ${appId} — ${err.message.slice(0, 80)}`);
+      }
+
+      // 每完成 5 个或最后一个时推送进度
+      const done = successCount + failedCount;
+      if (done - emittedProgress >= 5 || done === total) {
+        emittedProgress = done;
+        emit('progress', JSON.stringify({ current: done, total }));
+      }
+    }
+  }
+
+  // 启动所有 Worker
+  const workers = [];
+  for (let i = 0; i < poolSize; i++) {
+    workers.push(worker());
+  }
+  await Promise.allSettled(workers);
+
+  const aborted = isAborted();
+  const duration = Math.round((Date.now() - startTime) / 1000);
+
+  // 推进最终进度
+  emit('progress', JSON.stringify({ current: successCount + failedCount, total }));
+
+  // 记录同步日志
+  if (!aborted) {
+    const syncStatus = failedCount > 0 && successCount === 0 ? 'failed' : 'success';
+    await pool.query(`
+      INSERT INTO sync_logs (task_name, status, message, duration, created_at)
+      VALUES ($1, $2, $3, $4, NOW())
+    `, [
+      'full_sync',
+      syncStatus,
+      `成功: ${successCount}, 失败: ${failedCount}, 总计: ${total}`,
+      duration,
+    ]);
+  }
+
+  emit('info', '');
+  if (aborted) {
+    emit('warn', '╔══════════════════════════════════════════════╗');
+    emit('warn', '║  同步已被用户手动中止                        ║');
+    emit('warn', `║  已处理: ${String(successCount + failedCount).padEnd(30)}║`);
+    emit('warn', '╚══════════════════════════════════════════════╝');
+  } else {
+    emit('info', '╔══════════════════════════════════════════════╗');
+    emit('info', `║  全量同步完成！成功: ${String(successCount).padEnd(5)}失败: ${String(failedCount).padEnd(5)}║`);
+    emit('info', `║  耗时: ${duration}s                               ║`);
+    emit('info', '╚══════════════════════════════════════════════╝');
+  }
+  emit('done', '');
+
+  // 同步收藏集和精选数据
+  if (!aborted) {
+    emit('info', '');
+    emit('info', '◉ ──── 同步 Meta 数据 ────');
+    await syncCollectionCache(signal, emit);
+    await syncCategoriesCache(signal, emit);
+    await syncKeywordsCache(signal, emit);
+    await syncDevelopersCache(signal, emit);
+    await syncAppPicksCache(signal, emit);
+  }
+
+  // 清理过期日志（保留最近 1000 条）
+  cleanupSyncLogs().catch(err => console.error('[Sync] 清理日志失败:', err.message));
+
+  abortController = null;
+  return { success: successCount, failed: failedCount, total, duration, aborted };
+}
+
+/**
+ * 清理同步日志，保留最近 1000 条
+ */
+async function cleanupSyncLogs() {
+  try {
+    const result = await pool.query('SELECT COUNT(*) AS count FROM sync_logs');
+    const count = parseInt(result.rows[0].count, 10);
+    if (count > 1000) {
+      await pool.query(`
+        DELETE FROM sync_logs WHERE id NOT IN (
+          SELECT id FROM sync_logs ORDER BY created_at DESC LIMIT 1000
+        )
+      `);
+      console.log(`[Sync] 日志清理完成: ${count} → 1000 条`);
+    }
+  } catch (err) {
+    console.error('[Sync] 日志清理失败:', err.message);
+  }
+}
+
+/**
+ * 增量同步：仅同步新应用（apps_original 中不存在的 app_id）
+ * 流程：获取 Flathub 官方列表 → 对比 DB 已有 ID → 只拉取新增的
+ * @param {number} [concurrency] - 并发线程数（默认从 config 读取）
+ * @returns {object} { success, failed, total, duration }
+ */
+async function incrementalSync(concurrency, dataFilter) {
+  abortController = new AbortController();
+  const signal = abortController.signal;
+  const poolSize = concurrency || DEFAULT_CONCURRENCY;
+
+  const startTime = Date.now();
+  let successCount = 0;
+  let failedCount = 0;
+
+  function emit(type, message) {
+    const line = type === 'progress' ? message : `[${new Date().toLocaleTimeString()}] ${message}`;
+    console.log(`[Sync-Incr] ${message}`);
+    syncEmitter.emit('sync:log', { type, message: line, ts: Date.now() });
+  }
+
+  emit('info', '╔══════════════════════════════════════════════╗');
+  emit('info', '║        Flathub 增量同步开始                  ║');
+  emit('info', `║        并发线程数: ${String(poolSize).padEnd(21)}║`);
+  emit('info', '╚══════════════════════════════════════════════╝');
+
+  // 1. 获取应用 ID 列表
+  let appIds;
+  try {
+    if (dataFilter && dataFilter !== 'all') {
+      if (dataFilter === 'logo') {
+        emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
+        const result = await pool.query(
+          `SELECT app_id FROM apps_original WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = ''`
+        );
+        appIds = result.rows.map(r => r.app_id);
+        emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
+      } else if (dataFilter === 'screenshot') {
+        emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
+        const result = await pool.query(
+          `SELECT app_id FROM apps_original WHERE metadata->'_localScreenshots' IS NULL OR jsonb_array_length(metadata->'_localScreenshots') = 0`
+        );
+        appIds = result.rows.map(r => r.app_id);
+        emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
+      }
+    } else {
+      emit('info', '◉ 正在获取 Flathub 官方应用列表...');
+      appIds = await httpGet(`${FLATHUB_API}/appstream`, signal);
+      emit('success', `✔ 获取成功，共 ${appIds.length} 个应用`);
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      emit('warn', '⚠ 增量同步已被用户中止');
+      return { success: 0, failed: 0, total: 0, duration: 0, aborted: true };
+    }
+    emit('error', `✘ 获取应用列表失败: ${err.message}`);
+    throw new AppError(`获取应用列表失败: ${err.message}`, 502);
+  }
+
+  // For dataFilter mode, use filtered appIds directly (already in DB)
+  // For normal mode, compute diff with existing DB records for incremental sync
+  let newAppIds;
+  let totalNew;
+  let totalExisting = 0;
+
+  if (dataFilter && dataFilter !== 'all') {
+    newAppIds = appIds;
+    totalNew = newAppIds.length;
+    emit('info', `◉ 数据过滤同步: 将同步 ${totalNew} 个应用`);
+    emit('info', '');
+  } else {
+    // 2. 查询 DB 中已有的 app_id
+    let existingIds;
+    try {
+      const result = await pool.query('SELECT app_id FROM apps_original');
+      existingIds = new Set(result.rows.map(r => r.app_id));
+    } catch (_) {
+      existingIds = new Set();
+    }
+
+    // 3. 计算差异：只处理新应用
+    newAppIds = appIds.filter(id => !existingIds.has(id));
+    totalNew = newAppIds.length;
+    totalExisting = appIds.length - totalNew;
+
+    emit('info', `◉ 已有应用: ${totalExisting} 个，新增应用: ${totalNew} 个`);
+    emit('info', '');
+  }
+
+  if (totalNew === 0) {
+    emit('success', '✔ 没有发现新应用，无需同步');
+    const duration = Math.round((Date.now() - startTime) / 1000);
+    // 记录同步日志
+    await pool.query(`
+      INSERT INTO sync_logs (task_name, status, message, duration, created_at)
+      VALUES ($1, $2, $3, $4, NOW())
+    `, ['incremental_sync', 'success', '无需同步，没有新应用', duration]);
+
+    // 即使没有新应用，也刷新缓存数据（收藏集、精选、分类等）
+    emit('info', '');
+    emit('info', '◉ ──── 刷新 Meta 缓存数据 ────');
+    await syncCollectionCache(signal, emit);
+    await syncCategoriesCache(signal, emit);
+    await syncKeywordsCache(signal, emit);
+    await syncDevelopersCache(signal, emit);
+    await syncAppPicksCache(signal, emit);
+
+    emit('info', '');
+    emit('info', '╔══════════════════════════════════════════════╗');
+    emit('info', '║  增量同步完成，无新应用                      ║');
+    emit('info', `║  耗时: ${duration}s                               ║`);
+    emit('info', '╚══════════════════════════════════════════════╝');
+    emit('done', '');
+    abortController = null;
+    return { success: 0, failed: 0, total: 0, duration };
+  }
+
+  emit('progress', JSON.stringify({ current: 0, total: totalNew }));
+
+  // ===== 并发池核心逻辑（同 fullSync，但只处理 newAppIds） =====
+  let currentIndex = 0;
+  let emittedProgress = 0;
+
+  // syncOneApp 复用闭包中的 signal
+
+  async function worker() {
+    let idx;
+    while ((idx = currentIndex++) < totalNew) {
+      if (isAborted()) break;
+
+      const appId = newAppIds[idx];
+      try {
+        const detail = await httpGet(
+          `${FLATHUB_API}/appstream/${encodeURIComponent(appId)}`,
+          signal
+        );
+
+        await pool.query(`
+          INSERT INTO apps_original (
+            app_id, name_en, summary_en, description_en,
+            developer_name, project_license, type,
+            categories, screenshots, releases, metadata, synced_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+          ON CONFLICT (app_id) DO UPDATE SET
+            name_en = EXCLUDED.name_en,
+            summary_en = EXCLUDED.summary_en,
+            description_en = EXCLUDED.description_en,
+            developer_name = EXCLUDED.developer_name,
+            project_license = EXCLUDED.project_license,
+            type = EXCLUDED.type,
+            categories = EXCLUDED.categories,
+            screenshots = EXCLUDED.screenshots,
+            releases = EXCLUDED.releases,
+            metadata = EXCLUDED.metadata,
+            synced_at = NOW()
+        `, [
+          appId,
+          detail.name || '',
+          detail.summary || '',
+          detail.description || '',
+          detail.developer_name || '',
+          detail.project_license || '',
+          detail.type || 'desktop-application',
+          JSON.stringify(detail.categories || []),
+          JSON.stringify(detail.screenshots || []),
+          JSON.stringify(detail.releases || []),
+          JSON.stringify({
+            ...(detail.metadata || {}),
+            _icon: detail.icon || null,
+            _icons: detail.icons || [],
+          }),
+        ]);
+
+        await pool.query(`
+          INSERT INTO apps_localized (app_id, updated_at)
+          VALUES ($1, NOW())
+          ON CONFLICT (app_id) DO NOTHING
+        `, [appId]);
+
+        // 下载 LOGO 和截图到本地
+        try {
+          const ssList = Array.isArray(detail.screenshots) ? detail.screenshots : [];
+          if (detail.icon || ssList.length > 0) {
+            const [logoResult, ssResults] = await Promise.all([
+              detail.icon ? downloadLogo(appId, detail.icon) : Promise.resolve({ localUrl: null }),
+              ssList.length > 0 ? downloadScreenshots(appId, ssList) : Promise.resolve([]),
+            ]);
+            const localLogo = logoResult.localUrl;
+            const localScreenshots = ssResults.map(s => s.localUrl).filter(Boolean);
+            if (localLogo || localScreenshots.length > 0) {
+              await pool.query(`
+                UPDATE apps_original SET
+                  metadata = metadata || $1::jsonb
+                WHERE app_id = $2
+              `, [JSON.stringify({ _localLogo: localLogo, _localScreenshots: localScreenshots }), appId]);
+            }
+          }
+        } catch (err) {
+          // 图片下载失败不影响同步结果，但记录日志便于排查
+          console.warn(`[Sync] 增量媒体下载失败 ${appId}: ${err.message}`);
+        }
+
+        successCount++;
+        emit('item-ok', `  ✔ [${idx + 1}/${totalNew}] ${appId} — ${detail.name || 'N/A'}`);
+      } catch (err) {
+        if (err.name === 'AbortError') break;
+        failedCount++;
+        emit('item-fail', `  ✘ [${idx + 1}/${totalNew}] ${appId} — ${err.message.slice(0, 80)}`);
+      }
+
+      const done = successCount + failedCount;
+      if (done - emittedProgress >= 5 || done === totalNew) {
+        emittedProgress = done;
+        emit('progress', JSON.stringify({ current: done, total: totalNew }));
+      }
+    }
+  }
+
+  const workers = [];
+  for (let i = 0; i < poolSize; i++) {
+    workers.push(worker());
+  }
+  await Promise.allSettled(workers);
+
+  const aborted = isAborted();
+  const duration = Math.round((Date.now() - startTime) / 1000);
+
+  emit('progress', JSON.stringify({ current: successCount + failedCount, total: totalNew }));
+
+  // 记录同步日志
+  if (!aborted) {
+    const syncStatus = failedCount > 0 && successCount === 0 ? 'failed' : 'success';
+    const allCount = totalExisting + successCount + failedCount;
+    await pool.query(`
+      INSERT INTO sync_logs (task_name, status, message, duration, created_at)
+      VALUES ($1, $2, $3, $4, NOW())
+    `, [
+      'incremental_sync',
+      syncStatus,
+      `新增: ${successCount}, 失败: ${failedCount}, 已有: ${totalExisting}, 总计: ${allCount}`,
+      duration,
+    ]);
+  }
+
+  emit('info', '');
+  if (aborted) {
+    emit('warn', '╔══════════════════════════════════════════════╗');
+    emit('warn', '║  增量同步已被用户中止                        ║');
+    emit('warn', `║  已处理: ${String(successCount + failedCount).padEnd(22)}/ ${totalNew}║`);
+    emit('warn', '╚══════════════════════════════════════════════╝');
+  } else {
+    emit('info', '╔══════════════════════════════════════════════╗');
+    emit('info', `║  增量同步完成！新增: ${String(successCount).padEnd(5)}失败: ${String(failedCount).padEnd(5)}║`);
+    emit('info', `║  已有: ${String(totalExisting).padEnd(30)}║`);
+    emit('info', `║  耗时: ${duration}s                               ║`);
+    emit('info', '╚══════════════════════════════════════════════╝');
+  }
+  emit('done', '');
+
+  // 同步收藏集和精选数据（增量同步也刷新缓存）
+  if (!aborted) {
+    emit('info', '');
+    emit('info', '◉ ──── 同步 Meta 数据 ────');
+    await syncCollectionCache(signal, emit);
+    await syncCategoriesCache(signal, emit);
+    await syncKeywordsCache(signal, emit);
+    await syncDevelopersCache(signal, emit);
+    await syncAppPicksCache(signal, emit);
+  }
+
+  // 清理过期日志（保留最近 1000 条）
+  cleanupSyncLogs().catch(err => console.error('[Sync] 清理日志失败:', err.message));
+
+  abortController = null;
+  return { success: successCount, failed: failedCount, total: totalNew, totalExisting, duration, aborted };
+}
+
+
+/**
+ * 同步 Flathub 收藏集缓存（popular / trending / recently-updated / mobile）
+ * 按 collection_type 逐条 GET，存入 collection_cache 表（UPSERT）
+ */
+async function syncCollectionCache(signal, emit) {
+  const types = ['popular', 'trending', 'newest', 'recently-updated', 'mobile'];
+  emit('info', '╔══════════════════════════════════════════════╗');
+  emit('info', '║  收藏集缓存同步                              ║');
+  emit('info', '╚══════════════════════════════════════════════╝');
+
+  for (const type of types) {
+    if (isAborted()) break;
+    try {
+      const data = await httpGet(`${FLATHUB_API}/collection/${type}?locale=en`, signal);
+      // 支持 { hits: [...] }, { apps: [...] }, [...] 三种格式
+      const count = Array.isArray(data) ? data.length : (data.hits ? data.hits.length : (data.apps ? data.apps.length : '?'));
+      await pool.query(`
+        INSERT INTO collection_cache (collection_type, raw_data, synced_at)
+        VALUES ($1, $2, NOW())
+        ON CONFLICT (collection_type) DO UPDATE SET
+          raw_data = $2, synced_at = NOW()
+      `, [type, JSON.stringify(data)]);
+      emit('success', `  ✔ 收藏集 [${type}] → ${count} 个应用`);
+    } catch (err) {
+      if (err.name === 'AbortError') break;
+      emit('warn', `  ⚠ 收藏集 [${type}] 同步失败: ${err.message.slice(0, 80)}`);
+    }
+  }
+  emit('success', '✔ 收藏集缓存同步完成');
+}
+
+/**
+ * 同步 Flathub App Picks（每日 / 每周精选）
+ */
+async function syncAppPicksCache(signal, emit) {
+  const today = new Date().toISOString().split('T')[0];
+  const picks = [
+    { pickType: 'day', url: `${FLATHUB_API}/app-picks/app-of-the-day/${today}` },
+    { pickType: 'week', url: `${FLATHUB_API}/app-picks/apps-of-the-week/${today}` },
+  ];
+  emit('info', '◉ 正在同步 Flathub App Picks...');
+
+  for (const pick of picks) {
+    if (isAborted()) break;
+    try {
+      const data = await httpGet(pick.url, signal);
+      if (pick.pickType === 'day') {
+        const appId = data.app_id || null;
+        if (appId) {
+          await pool.query(`
+            INSERT INTO app_picks (pick_type, app_id, date_info, synced_at)
+            VALUES ($1, $2, $3, NOW())
+            ON CONFLICT (pick_type) DO UPDATE SET
+              app_id = $2, date_info = $3, synced_at = NOW()
+          `, [pick.pickType, appId, JSON.stringify(data)]);
+          emit('success', `  ✔ App Pick [app-of-the-day] → ${appId}`);
+        } else {
+          emit('warn', `  ⚠ App Pick [app-of-the-day] 返回空数据`);
+        }
+      } else {
+        // week: 返回 { apps: [{ app_id, position, isFullscreen }, ...] }
+        const apps = Array.isArray(data.apps) ? data.apps : [];
+        const appIds = apps.map(a => a.app_id).filter(Boolean);
+        // 使用第一个 app_id 作为主标识，完整列表存入 date_info
+        const primaryAppId = appIds[0] || null;
+        await pool.query(`
+          INSERT INTO app_picks (pick_type, app_id, date_info, synced_at)
+          VALUES ($1, $2, $3, NOW())
+          ON CONFLICT (pick_type) DO UPDATE SET
+            app_id = $2, date_info = $3, synced_at = NOW()
+        `, [pick.pickType, primaryAppId, JSON.stringify(data)]);
+        if (appIds.length > 0) {
+          emit('success', `  ✔ App Pick [apps-of-the-week] → ${appIds.join(', ')}`);
+        } else {
+          emit('warn', `  ⚠ App Pick [apps-of-the-week] 返回空数据`);
+        }
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') break;
+      emit('warn', `  ⚠ App Pick [app-of-the-${pick.pickType}] 同步失败: ${err.message.slice(0, 80)}`);
+    }
+  }
+  emit('success', '✔ App Picks 数据同步完成');
+}
+
+/**
+ * 同步 Flathub 分类列表缓存 GET /collection/category
+ */
+async function syncCategoriesCache(signal, emit) {
+  emit('info', '◉ 正在同步分类列表...');
+  if (isAborted()) return;
+  try {
+    const data = await httpGet(`${FLATHUB_API}/collection/category`, signal);
+    const count = Array.isArray(data) ? data.length : '?';
+    await pool.query(`
+      INSERT INTO api_cache (cache_key, raw_data, synced_at)
+      VALUES ($1, $2, NOW())
+      ON CONFLICT (cache_key) DO UPDATE SET raw_data = $2, synced_at = NOW()
+    `, ['categories', JSON.stringify(data)]);
+    emit('success', `  ✔ 分类列表 → ${count} 个分类`);
+  } catch (err) {
+    if (err.name !== 'AbortError') emit('warn', `  ⚠ 分类列表同步失败: ${err.message.slice(0, 80)}`);
+  }
+}
+
+/**
+ * 同步 Flathub 关键词列表缓存 GET /collection/keywords
+ */
+async function syncKeywordsCache(signal, emit) {
+  emit('info', '◉ 正在同步关键词列表...');
+  if (isAborted()) return;
+  try {
+    const data = await httpGet(`${FLATHUB_API}/collection/keywords`, signal);
+    const count = Array.isArray(data) ? data.length : '?';
+    await pool.query(`
+      INSERT INTO api_cache (cache_key, raw_data, synced_at)
+      VALUES ($1, $2, NOW())
+      ON CONFLICT (cache_key) DO UPDATE SET raw_data = $2, synced_at = NOW()
+    `, ['keywords', JSON.stringify(data)]);
+    emit('success', `  ✔ 关键词列表 → ${count} 个关键词`);
+  } catch (err) {
+    if (err.name !== 'AbortError') emit('warn', `  ⚠ 关键词列表同步失败: ${err.message.slice(0, 80)}`);
+  }
+}
+
+/**
+ * 同步 Flathub 开发者列表缓存 GET /collection/developer
+ */
+async function syncDevelopersCache(signal, emit) {
+  emit('info', '◉ 正在同步开发者列表...');
+  if (isAborted()) return;
+  try {
+    const data = await httpGet(`${FLATHUB_API}/collection/developer`, signal);
+    const count = Array.isArray(data) ? data.length : '?';
+    await pool.query(`
+      INSERT INTO api_cache (cache_key, raw_data, synced_at)
+      VALUES ($1, $2, NOW())
+      ON CONFLICT (cache_key) DO UPDATE SET raw_data = $2, synced_at = NOW()
+    `, ['developers', JSON.stringify(data)]);
+    emit('success', `  ✔ 开发者列表 → ${count} 个开发者`);
+  } catch (err) {
+    if (err.name !== 'AbortError') emit('warn', `  ⚠ 开发者列表同步失败: ${err.message.slice(0, 80)}`);
+  }
+}
+
+module.exports = { fullSync, incrementalSync, abortSync, isAborted, getSyncStatus, syncCollectionCache, syncAppPicksCache, syncCategoriesCache, syncKeywordsCache, syncDevelopersCache };

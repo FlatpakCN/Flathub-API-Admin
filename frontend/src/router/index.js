@@ -1,0 +1,131 @@
+/**
+ * 路由配置
+ * 侧边栏导航：仪表盘、应用管理、同步管理、同步日志、系统配置
+ */
+import { createRouter, createWebHistory } from 'vue-router';
+
+const routes = [
+  {
+    path: '/login',
+    name: 'Login',
+    component: () => import('../views/Login.vue'),
+    meta: { title: '登录', hidden: true },
+  },
+  {
+    path: '/',
+    component: () => import('../components/AppLayout.vue'),
+    redirect: '/dashboard',
+    children: [
+      {
+        path: 'dashboard',
+        name: 'Dashboard',
+        component: () => import('../views/Dashboard.vue'),
+        meta: { title: '仪表盘', icon: 'DashboardOutlined' },
+      },
+      {
+        path: 'apps',
+        name: 'AppList',
+        component: () => import('../views/AppList.vue'),
+        meta: { title: '应用管理', icon: 'AppstoreOutlined' },
+      },
+      {
+        path: 'apps/:appId',
+        name: 'AppEdit',
+        component: () => import('../views/AppEdit.vue'),
+        meta: { title: '编辑', hidden: true },
+      },
+      {
+        path: 'sync',
+        name: 'SyncManage',
+        component: () => import('../views/SyncManage.vue'),
+        meta: { title: '同步管理', icon: 'SyncOutlined' },
+      },
+      {
+        path: 'sync-logs',
+        name: 'SyncLog',
+        component: () => import('../views/SyncLog.vue'),
+        meta: { title: '同步日志', icon: 'FileTextOutlined' },
+      },
+      {
+        path: 'sync-settings',
+        name: 'SyncSettings',
+        component: () => import('../views/SyncSettings.vue'),
+        meta: { title: '同步设置', icon: 'SettingOutlined' },
+      },
+      {
+        path: 'config',
+        name: 'SystemConfig',
+        component: () => import('../views/SystemConfig.vue'),
+        meta: { title: '系统配置', icon: 'SettingOutlined' },
+      },
+      {
+        path: 'collection',
+        name: 'CollectionLocalize',
+        component: () => import('../views/CollectionLocalize.vue'),
+        meta: { title: '收藏集', icon: 'TagsOutlined' },
+      },
+      {
+        path: 'app-picks',
+        name: 'AppPicksLocalize',
+        component: () => import('../views/AppPicksLocalize.vue'),
+        meta: { title: '精选应用', icon: 'StarOutlined' },
+      },
+      // ===== 用户管理（容器级路由，默认重定向到账号） =====
+      {
+        path: 'users',
+        redirect: '/users/accounts',
+        children: [
+          {
+            path: 'accounts',
+            name: 'UserAccounts',
+            component: () => import('../views/UserAccounts.vue'),
+            meta: { title: '账号管理', icon: 'UserOutlined' },
+          },
+          {
+            path: 'roles',
+            name: 'UserRoles',
+            component: () => import('../views/UserRoles.vue'),
+            meta: { title: '角色管理', icon: 'TeamOutlined' },
+          },
+          {
+            path: 'logs',
+            name: 'UserLogs',
+            component: () => import('../views/UserLogs.vue'),
+            meta: { title: '操作日志', icon: 'FileTextOutlined' },
+          },
+          {
+            path: 'permissions',
+            name: 'UserPermissions',
+            component: () => import('../views/UserPermissions.vue'),
+            meta: { title: '权限管理', icon: 'SafetyOutlined' },
+          },
+          {
+            path: 'operations',
+            name: 'UserOperations',
+            component: () => import('../views/UserOperations.vue'),
+            meta: { title: '操作管理', icon: 'ToolOutlined' },
+          },
+        ],
+      },
+    ],
+  },
+];
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+});
+
+// ===== 路由守卫：未登录 → 跳转登录 =====
+router.beforeEach((to, from, next) => {
+  // 登录页和健康检查类路径不需登录
+  if (to.name === 'Login') return next();
+
+  const token = localStorage.getItem('admin_token');
+  if (!token) {
+    return next({ name: 'Login', query: { redirect: to.fullPath } });
+  }
+  next();
+});
+
+export default router;
