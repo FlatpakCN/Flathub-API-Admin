@@ -24,6 +24,11 @@ async function buildAppDetail(appId) {
       o.screenshots,
       o.releases,
       o.metadata,
+      o.keywords,
+      o.urls,
+      o.is_free_license,
+      o.is_mobile_friendly,
+      o.is_eol,
       l.name_zh,
       l.summary_zh,
       l.description_zh,
@@ -47,6 +52,10 @@ async function buildAppDetail(appId) {
   // 解析 JSONB 字段
   const categories = typeof row.categories === 'string'
     ? JSON.parse(row.categories) : (row.categories || []);
+  const keywords = typeof row.keywords === 'string'
+    ? JSON.parse(row.keywords) : (row.keywords || []);
+  const urls = typeof row.urls === 'string'
+    ? JSON.parse(row.urls) : (row.urls || {});
   const screenshots = typeof row.screenshots === 'string'
     ? JSON.parse(row.screenshots) : (row.screenshots || []);
   const releases = typeof row.releases === 'string'
@@ -87,12 +96,12 @@ async function buildAppDetail(appId) {
         }))
       : [],                             // 无本地截图时返回空数组
     releases: releases,
-    urls: {},
+    urls: urls,
     categories: categoriesZh || categories,
-    keywords: [],
-    is_free_license: true,
-    isMobileFriendly: false,
-    is_eol: false,
+    keywords: keywords,
+    is_free_license: row.is_free_license || false,
+    isMobileFriendly: row.is_mobile_friendly || false,
+    is_eol: row.is_eol || false,
     // 本地化图片信息，方便前端直接使用
     _local: {
       logo: localLogo,

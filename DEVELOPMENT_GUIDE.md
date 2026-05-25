@@ -169,6 +169,7 @@ fail(res, message = '服务器内部错误', status = 500, code = -1)
 | **增量同步** | `POST /api/admin/sync/trigger-incremental` | 仅同步本地 `apps_original` 中不存在的应用 |
 | **定时同步** | `SYNC_CRON` 配置 | 全量同步，由 `node-cron` 调度 |
 | **筛选同步** | `body: { dataFilter: 'logo'|'screenshot' }` | 查询 DB 中缺少该字段的应用 ID，只同步这些应用 |
+| **范围同步** | `body: { contentRange: { collections, picks, other, skipApps } }` | 控制同步哪些 Meta 数据，skipApps 仅同步 Meta 不同步应用 |
 
 ### 同步流程 (`syncService.js`)
 
@@ -184,7 +185,7 @@ fullSync(concurrency, dataFilter)
   │       ├─ 下载 LOGO → uploads/{app_id}/logo/icon.png
   │       ├─ 下载截图 → uploads/{app_id}/screenshots/screenshot_N.png
   │       └─ 更新 metadata 中本地图片引用路径
-  ├─ 4. 同步 Collection Cache（popular / trending / newest / recently-updated / mobile）
+  ├─ 4. 同步 Collection Cache（popular / trending / recently-added / recently-updated / mobile）
   ├─ 5. 同步 App Picks（app-of-the-day / apps-of-the-week）
   ├─ 6. 同步 Categories（分类映射）
   ├─ 7. 同步 Keywords（关键词列表）
@@ -259,7 +260,9 @@ backup_20260524_231322.tar.gz
 |------|------|------|:------------:|
 | GET | `/api/v2/appstream` | 应用 ID 列表（支持 `filter` 和 `sort` 参数） | ✅ |
 | GET | `/api/v2/appstream/:app_id` | 应用详情（本地化优先） | ✅ |
-| GET | `/api/v2/collection/:type` | 收藏集数据（popular/trending/newest/recently-updated/mobile） | ✅ |
+| GET | `/api/v2/search` | 搜索应用（多条件筛选，返回本地化摘要列表） | — |
+| GET | `/api/v2/search` | 搜索应用（多条件筛选，本地化优先） | — |
+| GET | `/api/v2/collection/:type` | 收藏集数据（popular/trending/recently-added/recently-updated/mobile） | ✅ |
 | GET | `/api/v2/app-picks/:type` | App Picks（day/week） | ✅ |
 
 ### 管理 API（需 JWT 认证）
@@ -305,6 +308,15 @@ backup_20260524_231322.tar.gz
 | PUT | `/api/admin/collection/localized` | 更新收藏集本地化（title/description 中文） |
 | GET | `/api/admin/app-picks/localized` | 获取 App Picks 本地化数据 |
 | PUT | `/api/admin/app-picks/localized` | 更新 App Picks 本地化 |
+
+#### 缓存数据 / 元数据本地化
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/admin/cache/:key` | 获取缓存数据（categories/keywords/developers，含 name_zh） |
+| PUT | `/api/admin/meta/localized` | 更新元数据本地化（type + key + name_zh） |
+| DELETE | `/api/admin/meta/localized` | 删除元数据本地化 |
+| GET | `/api/admin/meta/associated-apps` | 查询分类/关键词/开发者关联的应用列表 |
 
 #### 同步管理
 
@@ -356,7 +368,7 @@ backup_20260524_231322.tar.gz
 
 | 表名 | 说明 | 关键字段 |
 |------|------|----------|
-| `apps_original` | Flathub 原始数据 | `app_id PK`, `name_en`, `summary_en`, `description_en`, `screenshots JSONB`, `metadata JSONB` |
+| `apps_original` | Flathub 原始数据 | `app_id PK`, `name_en`, `summary_en`, `description_en`, `categories JSONB`, `keywords JSONB`, `urls JSONB`, `is_free_license`, `is_mobile_friendly`, `is_eol`, `screenshots JSONB`, `metadata JSONB` |
 | `apps_localized` | 本地化数据 | `app_id PK FK`, `name_zh`, `summary_zh`, `description_zh`, `categories_zh`, `is_recommended`, `is_hidden` |
 | `sync_logs` | 同步历史 | `id PK`, `status`, `message`, `total_apps`, `success_count`, `fail_count` |
 | `collection_cache` | 收藏集缓存 | `collection_type PK`, `raw_data JSONB`, `synced_at` |
@@ -399,13 +411,13 @@ frontend/
 │   │   ├── Login.vue                 # 登录页
 │   │   ├── Dashboard.vue             # 仪表盘（统计卡片、收藏集、精选）
 │   │   ├── AppList.vue               # 应用列表（筛选、排序、批量操作）
-│   │   ├── AppEdit.vue               # 应用编辑（本地化表单 + 媒体上传）
+│   │   ├── AppEdit.vue               # 应用编辑（本地化表单 + 媒体上传 + API 预览）
 │   │   ├── CollectionLocalize.vue    # 收藏集本地化编辑
 │   │   ├── AppPicksLocalize.vue      # 精选应用本地化编辑
-│   │   ├── SyncManage.vue            # 同步管理（触发中止、筛选条件、实时日志）
+│   │   ├── DataView.vue              # 数据浏览（分类/关键词/开发者 + 本地化 + 关联 APP）
+│   │   ├── SyncManage.vue            # 同步管理（触发中止、同步范围筛选、实时日志）
 │   │   ├── SyncLog.vue               # 同步日志查看
-│   │   ├── SyncSettings.vue          # 同步设置（Cron 表达式、启用开关、并发数）
-│   │   ├── SystemConfig.vue          # 系统配置展示 + 备份管理
+│   │   ├── SystemConfig.vue          # 系统配置展示 + 备份管理（含下载）
 │   │   ├── UserAccounts.vue          # 账号管理 CRUD
 │   │   ├── UserRoles.vue             # 角色管理 CRUD + 权限分配
 │   │   ├── UserPermissions.vue       # 权限定义查看
@@ -432,9 +444,9 @@ frontend/
 | `/apps/:appId` | `AppEdit.vue` | 编辑 | — |
 | `/collection` | `CollectionLocalize.vue` | 收藏集 | TagsOutlined |
 | `/app-picks` | `AppPicksLocalize.vue` | 精选应用 | StarOutlined |
+| `/data-view` | `DataView.vue` | 数据浏览 | DatabaseOutlined |
 | `/sync` | `SyncManage.vue` | 同步管理 | SyncOutlined |
 | `/sync-logs` | `SyncLog.vue` | 同步日志 | FileTextOutlined |
-| `/sync-settings` | `SyncSettings.vue` | 同步设置 | SettingOutlined |
 | `/config` | `SystemConfig.vue` | 系统配置 | SettingOutlined |
 | `/users/accounts` | `UserAccounts.vue` | 账号管理 | UserOutlined |
 | `/users/roles` | `UserRoles.vue` | 角色管理 | TeamOutlined |
@@ -449,11 +461,11 @@ frontend/
 - 数据管理
   ├─ 应用管理
   ├─ 收藏集
-  └─ 精选应用
+  ├─ 精选应用
+  └─ 数据浏览
 - 数据同步
   ├─ 同步管理
-  ├─ 同步日志
-  └─ 同步设置
+  └─ 同步日志
 - 系统配置
 - 用户管理
   ├─ 账号管理
@@ -499,6 +511,12 @@ export default {
   updateCollectionLocalized(data)         → PUT /collection/localized
   getAppPicksLocalized()                  → GET /app-picks/localized
   updateAppPicksLocalized(data)           → PUT /app-picks/localized
+  
+  // 缓存数据 / 元数据本地化
+  getApiCache(key)                         → GET /cache/:key
+  updateMetaLocalized(data)                → PUT /meta/localized
+  deleteMetaLocalized(data)                → DELETE /meta/localized
+  getMetaAssociatedApps(params)           → GET /meta/associated-apps
   
   // 同步
   triggerSync(data)                       → POST /sync/trigger
@@ -576,15 +594,24 @@ export const useAppStore = defineStore('app', {
 - 自定义标签、分类（JSON 编辑）
 - 推荐/隐藏开关、管理员备注
 - LOGO 上传、截图上传/删除/排序、截图中文描述
+- 官方原始英文数据预览（含关键词、链接、自由许可、移动端、停止维护等）
+- API 输出预览（调用公共 API 查看本地化后的输出）
 - 重置本地化按钮
+
+### DataView.vue（数据浏览）
+- 三个标签页：分类列表、关键词列表、开发者列表
+- 每项可设置中文名称（本地化）
+- 每项可查看关联 APP（通过数据库关联查询）
+- 支持搜索筛选
 
 ### SyncManage.vue（同步管理）
 - 全量同步 / 增量同步按钮
+- 同步设置模态框：自动同步开关、Cron 表达式、并发数
+- 同步范围筛选：收藏集（多选）、精选（多选）、其他（分类/关键词/开发者）
+- "同步应用"开关：关闭时仅同步 Meta 数据
 - 筛选条件下拉：所有应用 / 缺少 LOGO / 缺少截图
-- 并发数调节
 - 实时日志面板（Socket.IO 连接）
 - 中止按钮
-- 刷新后自动恢复同步状态显示
 
 ### SystemConfig.vue（系统配置）
 - 数据库连接信息展示（只读）
@@ -593,6 +620,7 @@ export const useAppStore = defineStore('app', {
 - 备份管理：
   - 创建备份（带 loading）
   - 备份列表（文件名、大小、创建时间）
+  - 下载备份（浏览器原生下载，支持大文件）
   - 恢复备份（确认弹窗）
   - 删除备份
   - 上传备份（文件选择 + 进度条 + 合规校验）

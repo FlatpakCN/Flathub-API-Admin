@@ -190,7 +190,7 @@ const customTablePagination = computed(() => ({
 const collectionOptions = [
   { value: 'popular', label: '热门应用 (Popular)' },
   { value: 'trending', label: '趋势应用 (Trending)' },
-  { value: 'newest', label: '最新应用 (Newest)' },
+  { value: 'recently-added', label: '最新应用 (Recently Added)' },
   { value: 'recently-updated', label: '最近更新 (Recently Updated)' },
   { value: 'mobile', label: '手机应用 (Mobile)' },
 ];
@@ -215,7 +215,7 @@ function initCollectionData() {
 const tabData = reactive({
   popular: initCollectionData(),
   trending: initCollectionData(),
-  newest: initCollectionData(),
+  'recently-added': initCollectionData(),
   'recently-updated': initCollectionData(),
   mobile: initCollectionData(),
 });

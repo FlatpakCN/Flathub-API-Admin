@@ -78,7 +78,7 @@ async function httpGet(url, signal, extraHeaders = {}) {
  * @param {number} [concurrency] - 并发线程数（默认从 config 读取）
  * @returns {object} { success, failed, total, duration }
  */
-async function fullSync(concurrency, dataFilter) {
+async function fullSync(concurrency, dataFilter, contentRange) {
   // 创建新的 abort controller
   abortController = new AbortController();
   const signal = abortController.signal;
@@ -95,13 +95,21 @@ async function fullSync(concurrency, dataFilter) {
   }
 
   emit('info', '╔══════════════════════════════════════════════╗');
-  emit('info', '║        Flathub 全量同步开始                  ║');
+  if (contentRange?.skipApps) {
+    emit('info', '║  Flathub 同步开始（仅 Meta 数据）           ║');
+  } else {
+    emit('info', '║        Flathub 全量同步开始                  ║');
+  }
   emit('info', `║        并发线程数: ${String(poolSize).padEnd(21)}║`);
   emit('info', '╚══════════════════════════════════════════════╝');
 
-  // 1. 获取应用 ID 列表
+  // 1. 获取应用 ID 列表（skipApps 时跳过）
   let appIds;
-  try {
+  if (contentRange?.skipApps) {
+    emit('info', '◉ 已跳过应用同步，仅同步 Meta 数据');
+    appIds = [];
+  } else {
+    try {
     if (dataFilter && dataFilter !== 'all') {
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
@@ -135,12 +143,37 @@ async function fullSync(concurrency, dataFilter) {
     emit('error', `✘ 获取应用列表失败: ${err.message}`);
     throw new AppError(`获取应用列表失败: ${err.message}`, 502);
   }
+  } // end of else (not skipApps)
 
-  if (!appIds || appIds.length === 0) {
+  if (!contentRange?.skipApps && (!appIds || appIds.length === 0)) {
     emit('warn', '⚠ 应用列表为空，无需同步');
     const duration = Math.round((Date.now() - startTime) / 1000);
     abortController = null;
     return { success: 0, failed: 0, total: 0, duration };
+  }
+
+  // skipApps 时直接跳到 Meta 同步
+  if (contentRange?.skipApps) {
+    const skipAborted = isAborted();
+    const duration = Math.round((Date.now() - startTime) / 1000);
+    if (!skipAborted) {
+      emit('info', '');
+      emit('info', '◉ ──── 同步 Meta 数据 ────');
+      await syncCollectionCache(signal, emit, contentRange?.collections || null);
+      await syncCategoriesCache(signal, emit, contentRange?.other?.includes('categories') ?? true);
+      await syncKeywordsCache(signal, emit, contentRange?.other?.includes('keywords') ?? true);
+      await syncDevelopersCache(signal, emit, contentRange?.other?.includes('developers') ?? true);
+      await syncAppPicksCache(signal, emit, contentRange?.picks || null);
+    }
+    emit('info', '');
+    emit('info', '╔══════════════════════════════════════════════╗');
+    emit('info', '║  Meta 数据同步完成！                        ║');
+    emit('info', `║  耗时: ${duration}s                               ║`);
+    emit('info', '╚══════════════════════════════════════════════╝');
+    emit('done', '');
+    cleanupSyncLogs().catch(err => console.error('[Sync] 清理日志失败:', err.message));
+    abortController = null;
+    return { success: 0, failed: 0, total: 0, duration, skipped: true };
   }
 
   emit('info', `◉ 启动 ${poolSize} 个并发 Worker 拉取应用详情（共 ${appIds.length} 个）`);
@@ -167,8 +200,9 @@ async function fullSync(concurrency, dataFilter) {
       INSERT INTO apps_original (
         app_id, name_en, summary_en, description_en,
         developer_name, project_license, type,
-        categories, screenshots, releases, metadata, synced_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+        categories, screenshots, releases, metadata, keywords,
+        urls, is_free_license, is_mobile_friendly, is_eol, synced_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
       ON CONFLICT (app_id) DO UPDATE SET
         name_en = EXCLUDED.name_en,
         summary_en = EXCLUDED.summary_en,
@@ -180,6 +214,11 @@ async function fullSync(concurrency, dataFilter) {
         screenshots = EXCLUDED.screenshots,
         releases = EXCLUDED.releases,
         metadata = EXCLUDED.metadata,
+        keywords = EXCLUDED.keywords,
+        urls = EXCLUDED.urls,
+        is_free_license = EXCLUDED.is_free_license,
+        is_mobile_friendly = EXCLUDED.is_mobile_friendly,
+        is_eol = EXCLUDED.is_eol,
         synced_at = NOW()
     `, [
       appId,
@@ -197,6 +236,11 @@ async function fullSync(concurrency, dataFilter) {
         _icon: detail.icon || null,
         _icons: detail.icons || [],
       }),
+      JSON.stringify(detail.keywords || []),
+      JSON.stringify(detail.urls || {}),
+      detail.is_free_license || false,
+      detail.isMobileFriendly || false,
+      detail.is_eol || false,
     ]);
 
     // 初始化 apps_localized 空记录（新应用）
@@ -305,11 +349,11 @@ async function fullSync(concurrency, dataFilter) {
   if (!aborted) {
     emit('info', '');
     emit('info', '◉ ──── 同步 Meta 数据 ────');
-    await syncCollectionCache(signal, emit);
-    await syncCategoriesCache(signal, emit);
-    await syncKeywordsCache(signal, emit);
-    await syncDevelopersCache(signal, emit);
-    await syncAppPicksCache(signal, emit);
+    await syncCollectionCache(signal, emit, contentRange?.collections || null);
+    await syncCategoriesCache(signal, emit, contentRange?.other?.includes('categories') ?? true);
+    await syncKeywordsCache(signal, emit, contentRange?.other?.includes('keywords') ?? true);
+    await syncDevelopersCache(signal, emit, contentRange?.other?.includes('developers') ?? true);
+    await syncAppPicksCache(signal, emit, contentRange?.picks || null);
   }
 
   // 清理过期日志（保留最近 1000 条）
@@ -345,7 +389,7 @@ async function cleanupSyncLogs() {
  * @param {number} [concurrency] - 并发线程数（默认从 config 读取）
  * @returns {object} { success, failed, total, duration }
  */
-async function incrementalSync(concurrency, dataFilter) {
+async function incrementalSync(concurrency, dataFilter, contentRange) {
   abortController = new AbortController();
   const signal = abortController.signal;
   const poolSize = concurrency || DEFAULT_CONCURRENCY;
@@ -361,14 +405,22 @@ async function incrementalSync(concurrency, dataFilter) {
   }
 
   emit('info', '╔══════════════════════════════════════════════╗');
-  emit('info', '║        Flathub 增量同步开始                  ║');
+  if (contentRange?.skipApps) {
+    emit('info', '║  Flathub 增量同步开始（仅 Meta 数据）       ║');
+  } else {
+    emit('info', '║        Flathub 增量同步开始                  ║');
+  }
   emit('info', `║        并发线程数: ${String(poolSize).padEnd(21)}║`);
   emit('info', '╚══════════════════════════════════════════════╝');
 
-  // 1. 获取应用 ID 列表
+  // 1. 获取应用 ID 列表（skipApps 时跳过）
   let appIds;
-  try {
-    if (dataFilter && dataFilter !== 'all') {
+  if (contentRange?.skipApps) {
+    emit('info', '◉ 已跳过应用同步，仅同步 Meta 数据');
+    appIds = [];
+  } else {
+    try {
+      if (dataFilter && dataFilter !== 'all') {
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
         const result = await pool.query(
@@ -396,6 +448,31 @@ async function incrementalSync(concurrency, dataFilter) {
     }
     emit('error', `✘ 获取应用列表失败: ${err.message}`);
     throw new AppError(`获取应用列表失败: ${err.message}`, 502);
+  }
+  } // end of else (not skipApps)
+
+  // skipApps 时直接跳到 Meta 同步
+  if (contentRange?.skipApps) {
+    const skipAborted = isAborted();
+    const duration = Math.round((Date.now() - startTime) / 1000);
+    if (!skipAborted) {
+      emit('info', '');
+      emit('info', '◉ ──── 同步 Meta 数据 ────');
+      await syncCollectionCache(signal, emit, contentRange?.collections || null);
+      await syncCategoriesCache(signal, emit, contentRange?.other?.includes('categories') ?? true);
+      await syncKeywordsCache(signal, emit, contentRange?.other?.includes('keywords') ?? true);
+      await syncDevelopersCache(signal, emit, contentRange?.other?.includes('developers') ?? true);
+      await syncAppPicksCache(signal, emit, contentRange?.picks || null);
+    }
+    emit('info', '');
+    emit('info', '╔══════════════════════════════════════════════╗');
+    emit('info', '║  Meta 数据同步完成！                        ║');
+    emit('info', `║  耗时: ${duration}s                               ║`);
+    emit('info', '╚══════════════════════════════════════════════╝');
+    emit('done', '');
+    cleanupSyncLogs().catch(err => console.error('[Sync] 清理日志失败:', err.message));
+    abortController = null;
+    return { success: 0, failed: 0, total: 0, duration, skipped: true };
   }
 
   // For dataFilter mode, use filtered appIds directly (already in DB)
@@ -440,11 +517,11 @@ async function incrementalSync(concurrency, dataFilter) {
     // 即使没有新应用，也刷新缓存数据（收藏集、精选、分类等）
     emit('info', '');
     emit('info', '◉ ──── 刷新 Meta 缓存数据 ────');
-    await syncCollectionCache(signal, emit);
-    await syncCategoriesCache(signal, emit);
-    await syncKeywordsCache(signal, emit);
-    await syncDevelopersCache(signal, emit);
-    await syncAppPicksCache(signal, emit);
+    await syncCollectionCache(signal, emit, contentRange?.collections || null);
+    await syncCategoriesCache(signal, emit, contentRange?.other?.includes('categories') ?? true);
+    await syncKeywordsCache(signal, emit, contentRange?.other?.includes('keywords') ?? true);
+    await syncDevelopersCache(signal, emit, contentRange?.other?.includes('developers') ?? true);
+    await syncAppPicksCache(signal, emit, contentRange?.picks || null);
 
     emit('info', '');
     emit('info', '╔══════════════════════════════════════════════╗');
@@ -480,8 +557,9 @@ async function incrementalSync(concurrency, dataFilter) {
           INSERT INTO apps_original (
             app_id, name_en, summary_en, description_en,
             developer_name, project_license, type,
-            categories, screenshots, releases, metadata, synced_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+            categories, screenshots, releases, metadata, keywords,
+            urls, is_free_license, is_mobile_friendly, is_eol, synced_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
           ON CONFLICT (app_id) DO UPDATE SET
             name_en = EXCLUDED.name_en,
             summary_en = EXCLUDED.summary_en,
@@ -493,6 +571,11 @@ async function incrementalSync(concurrency, dataFilter) {
             screenshots = EXCLUDED.screenshots,
             releases = EXCLUDED.releases,
             metadata = EXCLUDED.metadata,
+            keywords = EXCLUDED.keywords,
+            urls = EXCLUDED.urls,
+            is_free_license = EXCLUDED.is_free_license,
+            is_mobile_friendly = EXCLUDED.is_mobile_friendly,
+            is_eol = EXCLUDED.is_eol,
             synced_at = NOW()
         `, [
           appId,
@@ -510,6 +593,11 @@ async function incrementalSync(concurrency, dataFilter) {
             _icon: detail.icon || null,
             _icons: detail.icons || [],
           }),
+          JSON.stringify(detail.keywords || []),
+          JSON.stringify(detail.urls || {}),
+          detail.is_free_license || false,
+          detail.isMobileFriendly || false,
+          detail.is_eol || false,
         ]);
 
         await pool.query(`
@@ -602,11 +690,11 @@ async function incrementalSync(concurrency, dataFilter) {
   if (!aborted) {
     emit('info', '');
     emit('info', '◉ ──── 同步 Meta 数据 ────');
-    await syncCollectionCache(signal, emit);
-    await syncCategoriesCache(signal, emit);
-    await syncKeywordsCache(signal, emit);
-    await syncDevelopersCache(signal, emit);
-    await syncAppPicksCache(signal, emit);
+    await syncCollectionCache(signal, emit, contentRange?.collections || null);
+    await syncCategoriesCache(signal, emit, contentRange?.other?.includes('categories') ?? true);
+    await syncKeywordsCache(signal, emit, contentRange?.other?.includes('keywords') ?? true);
+    await syncDevelopersCache(signal, emit, contentRange?.other?.includes('developers') ?? true);
+    await syncAppPicksCache(signal, emit, contentRange?.picks || null);
   }
 
   // 清理过期日志（保留最近 1000 条）
@@ -621,8 +709,9 @@ async function incrementalSync(concurrency, dataFilter) {
  * 同步 Flathub 收藏集缓存（popular / trending / recently-updated / mobile）
  * 按 collection_type 逐条 GET，存入 collection_cache 表（UPSERT）
  */
-async function syncCollectionCache(signal, emit) {
-  const types = ['popular', 'trending', 'newest', 'recently-updated', 'mobile'];
+async function syncCollectionCache(signal, emit, collectionsFilter) {
+  const allTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile'];
+  const types = collectionsFilter ? allTypes.filter(t => collectionsFilter.includes(t)) : allTypes;
   emit('info', '╔══════════════════════════════════════════════╗');
   emit('info', '║  收藏集缓存同步                              ║');
   emit('info', '╚══════════════════════════════════════════════╝');
@@ -651,12 +740,13 @@ async function syncCollectionCache(signal, emit) {
 /**
  * 同步 Flathub App Picks（每日 / 每周精选）
  */
-async function syncAppPicksCache(signal, emit) {
+async function syncAppPicksCache(signal, emit, picksFilter) {
   const today = new Date().toISOString().split('T')[0];
-  const picks = [
+  const allPicks = [
     { pickType: 'day', url: `${FLATHUB_API}/app-picks/app-of-the-day/${today}` },
     { pickType: 'week', url: `${FLATHUB_API}/app-picks/apps-of-the-week/${today}` },
   ];
+  const picks = picksFilter ? allPicks.filter(p => picksFilter.includes(p.pickType)) : allPicks;
   emit('info', '◉ 正在同步 Flathub App Picks...');
 
   for (const pick of picks) {
@@ -705,12 +795,13 @@ async function syncAppPicksCache(signal, emit) {
 /**
  * 同步 Flathub 分类列表缓存 GET /collection/category
  */
-async function syncCategoriesCache(signal, emit) {
+async function syncCategoriesCache(signal, emit, enabled = true) {
+  if (!enabled) return;
   emit('info', '◉ 正在同步分类列表...');
   if (isAborted()) return;
   try {
     const data = await httpGet(`${FLATHUB_API}/collection/category`, signal);
-    const count = Array.isArray(data) ? data.length : '?';
+    const count = Array.isArray(data) ? data.length : (Array.isArray(data.categories) ? data.categories.length : '?');
     await pool.query(`
       INSERT INTO api_cache (cache_key, raw_data, synced_at)
       VALUES ($1, $2, NOW())
@@ -725,12 +816,13 @@ async function syncCategoriesCache(signal, emit) {
 /**
  * 同步 Flathub 关键词列表缓存 GET /collection/keywords
  */
-async function syncKeywordsCache(signal, emit) {
+async function syncKeywordsCache(signal, emit, enabled = true) {
+  if (!enabled) return;
   emit('info', '◉ 正在同步关键词列表...');
   if (isAborted()) return;
   try {
     const data = await httpGet(`${FLATHUB_API}/collection/keywords`, signal);
-    const count = Array.isArray(data) ? data.length : '?';
+    const count = data.total || (Array.isArray(data.keywords) ? data.keywords.length : '?');
     await pool.query(`
       INSERT INTO api_cache (cache_key, raw_data, synced_at)
       VALUES ($1, $2, NOW())
@@ -745,12 +837,13 @@ async function syncKeywordsCache(signal, emit) {
 /**
  * 同步 Flathub 开发者列表缓存 GET /collection/developer
  */
-async function syncDevelopersCache(signal, emit) {
+async function syncDevelopersCache(signal, emit, enabled = true) {
+  if (!enabled) return;
   emit('info', '◉ 正在同步开发者列表...');
   if (isAborted()) return;
   try {
     const data = await httpGet(`${FLATHUB_API}/collection/developer`, signal);
-    const count = Array.isArray(data) ? data.length : '?';
+    const count = data.total || (Array.isArray(data.developers) ? data.developers.length : '?');
     await pool.query(`
       INSERT INTO api_cache (cache_key, raw_data, synced_at)
       VALUES ($1, $2, NOW())

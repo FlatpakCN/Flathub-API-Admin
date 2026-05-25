@@ -63,6 +63,14 @@ router.post('/app/:app_id/upload-logo', upload.single('logo'), adminCtrl.uploadL
 router.post('/app/:app_id/upload-screenshot', upload.single('screenshot'), adminCtrl.uploadScreenshot);
 router.delete('/app/:app_id/screenshot', adminCtrl.deleteCustomScreenshot);
 
+// ========== 缓存数据查询 ==========
+router.get('/cache/:key', adminCtrl.getApiCache);
+
+// ========== 元数据本地化 ==========
+router.put('/meta/localized', adminCtrl.updateMetaLocalized);
+router.delete('/meta/localized', adminCtrl.deleteMetaLocalized);
+router.get('/meta/associated-apps', adminCtrl.getMetaAssociatedApps);
+
 // ========== 收藏集本地化 ==========
 router.get('/collection/localized', adminCtrl.getCollectionLocalized);
 router.put('/collection/localized', adminCtrl.updateCollectionLocalized);

@@ -12,6 +12,8 @@
 - 🌏 **中文本地化** — 为每个应用编辑中文名称、简介、描述、分类标签
 - 🎯 **精选推荐** — 自定义「今日推荐」「本周精选」应用列表
 - 📦 **收藏集管理** — 本地化热门/趋势/最新等收藏集的标题与描述
+- 🏷️ **元数据本地化** — 为分类、关键词、开发者设置中文名称
+- 🔍 **应用搜索** — 按名称、分类、关键词、开发者、许可证等条件搜索
 - 🔐 **用户与权限管理** — 多用户、角色、权限的细粒度管理
 - 💾 **数据备份/恢复** — 全量数据备份（数据库 + 媒体文件），支持上传恢复
 
@@ -43,7 +45,8 @@
 │            PostgreSQL 数据库 (flathub)                     │
 │   apps_original ｜ apps_localized ｜ sync_logs            │
 │   users ｜ roles ｜ permissions ｜ collection_cache        │
-│   app_picks ｜ system_config ｜ operation_logs            │
+│   app_picks ｜ meta_localized ｜ api_cache                │
+│   system_config ｜ operation_logs ｜ backup                │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -131,7 +134,7 @@ flathub/
 │   │   │   ├── index.js            # 环境变量统一导出
 │   │   │   └── database.js         # PostgreSQL 连接池
 │   │   ├── controllers/
-│   │   │   ├── adminController.js  # 仪表盘 / 应用管理 / 本地化 / 收藏集
+│   │   │   ├── adminController.js  # 仪表盘 / 应用管理 / 本地化 / 收藏集 / 元数据本地化 / 关联应用
 │   │   │   ├── authController.js   # 登录 / 修改密码
 │   │   │   ├── backupController.js # 备份创建/列表/恢复/删除/上传
 │   │   │   ├── publicController.js # 对外 API（镜像加速）
@@ -167,12 +170,11 @@ flathub/
 │   │   ├── views/
 │   │   │   ├── Dashboard.vue            # 仪表盘
 │   │   │   ├── AppList.vue              # 应用列表（筛选/排序/批量操作）
-│   │   │   ├── AppEdit.vue              # 应用编辑（本地化+媒体上传）
+│   │   │   ├── AppEdit.vue              # 应用编辑（本地化+媒体上传+API预览）
 │   │   │   ├── CollectionLocalize.vue   # 收藏集本地化
 │   │   │   ├── AppPicksLocalize.vue     # 精选应用本地化
-│   │   │   ├── SyncManage.vue           # 同步管理（触发/中止/筛选）
-│   │   │   ├── SyncLog.vue              # 同步日志查看
-│   │   │   ├── SyncSettings.vue         # 同步设置（Cron/并发）
+│   │   │   ├── DataView.vue             # 数据浏览（分类/关键词/开发者）
+│   │   │   ├── SyncManage.vue           # 同步管理（触发/中止/范围筛选）
 │   │   │   ├── SystemConfig.vue         # 系统配置（备份+配置展示）
 │   │   │   ├── Login.vue                # 登录页
 │   │   │   ├── UserAccounts.vue         # 账号管理
@@ -216,6 +218,7 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 | **全量同步** | 拉取 Flathub 完整应用列表 + 逐应用详情 | 应用数据、图片、收藏集、App Picks、分类、关键词、开发者 |
 | **增量同步** | 仅同步本地不存在的应用 | 同上（仅新应用） |
 | **筛选同步** | 只同步缺少指定字段的应用 | `logo` / `screenshot` 筛选条件 |
+| **范围同步** | 控制同步哪些 Meta 数据 | `contentRange` 指定收藏集/精选/其他，`skipApps` 跳过应用 |
 
 同步日志通过 WebSocket 实时推送到前端，支持并发数调节和中止操作。
 
@@ -223,7 +226,7 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 
 - 备份内容：`apps_original` + `apps_localized` 两张表 + 全部媒体文件
 - 备份格式：`.tar.gz` 压缩包
-- 三种操作：创建备份 / 从备份恢复 / 上传备份文件并恢复
+- 四种操作：创建备份 / 下载备份 / 从备份恢复 / 上传备份文件并恢复
 - 上传校验：自动解压验证 JSON 文件格式 + `uploads/` 目录完整性
 - tar 命令执行限时 5 分钟，超大备份不阻塞主进程
 
@@ -249,6 +252,7 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 |------|------|------|
 | GET | `/api/v2/appstream` | 应用 ID 列表 |
 | GET | `/api/v2/appstream/:app_id` | 应用详情（含本地化数据） |
+| GET | `/api/v2/search` | 搜索应用（名称/分类/关键词/开发者/许可证/移动端等筛选） |
 | GET | `/api/v2/collection/:type` | 收藏集数据 |
 | GET | `/api/v2/app-picks/:type` | App Picks |
 

@@ -26,6 +26,11 @@ CREATE TABLE apps_original (
   screenshots JSONB,
   releases JSONB,
   metadata JSONB,
+  keywords JSONB,
+  urls JSONB,
+  is_free_license BOOLEAN,
+  is_mobile_friendly BOOLEAN,
+  is_eol BOOLEAN,
   synced_at TIMESTAMP DEFAULT NOW(),
   created_at TIMESTAMP DEFAULT NOW()
 );
@@ -46,6 +51,11 @@ CREATE TABLE apps_original (
 | `screenshots` | JSONB | 截图数组 | Flathub 原始数据 |
 | `releases` | JSONB | 发布版本数组 | Flathub 原始数据 |
 | `metadata` | JSONB | 元数据对象 | Flathub 原始数据 |
+| `keywords` | JSONB | 关键词数组 | Flathub 原始数据 |
+| `urls` | JSONB | 应用链接对象 | homepage, bugtracker, donation 等 |
+| `is_free_license` | BOOLEAN | 是否自由许可 | Flathub 原始数据 |
+| `is_mobile_friendly` | BOOLEAN | 是否移动端适配 | Flathub 原始数据 |
+| `is_eol` | BOOLEAN | 是否停止维护 | Flathub 原始数据 |
 | `synced_at` | TIMESTAMP | 最后同步时间 | 同步时自动更新 |
 | `created_at` | TIMESTAMP | 创建时间 | 首次插入时自动设置 |
 
@@ -220,7 +230,7 @@ CREATE TABLE collection_cache (
 |------|------|
 | `popular` | 热门应用 |
 | `trending` | 趋势应用 |
-| `newest` | 最新应用 |
+| `recently-added` | 最新应用 |
 | `recently-updated` | 最近更新 |
 | `mobile` | 手机应用 |
 
@@ -404,6 +414,37 @@ CREATE INDEX idx_app_picks_localized_title_zh ON app_picks_localized(title_zh);
 **使用说明**：
 - 当 `app_ids` 不为空时，外部 API 应优先使用此字段作为精选 app 列表
 - 当 `app_ids` 为空时，回退到 `app_picks` 表中的原始 `app_id` 数据
+
+---
+
+### 11. meta_localized（元数据本地化表）
+
+**说明**：存储分类、关键词、开发者的中文本地化名称。
+
+**建表 SQL**：
+```sql
+CREATE TABLE meta_localized (
+  type VARCHAR(20) NOT NULL,
+  key VARCHAR(255) NOT NULL,
+  name_zh VARCHAR(255),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  PRIMARY KEY (type, key)
+);
+```
+
+**字段说明**：
+
+| 字段 | 类型 | 说明 | 备注 |
+|------|------|------|------|
+| `type` | VARCHAR(20) | 元数据类型 | `categories` / `keywords` / `developers` |
+| `key` | VARCHAR(255) | 原始名称 | 如 `"Game"`、`"audio"`、`"Mozilla"` |
+| `name_zh` | VARCHAR(255) | 中文名称 | 管理员编辑 |
+| `updated_at` | TIMESTAMP | 最后更新时间 | 编辑时自动更新 |
+
+**索引**：
+```sql
+CREATE INDEX idx_meta_localized_type ON meta_localized(type);
+```
 
 ---
 
@@ -599,4 +640,4 @@ WHERE app_id IN ('app1', 'app2', 'app3');
 
 ---
 
-**最后更新**：2024-12-15
+**最后更新**：2026-05-25

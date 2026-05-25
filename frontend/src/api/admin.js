@@ -4,6 +4,22 @@
 import request from './public';
 
 const admin = {
+  // ===== 缓存数据 =====
+  getApiCache(key) {
+    return request.get(`/admin/cache/${key}`);
+  },
+
+  // ===== 元数据本地化 =====
+  updateMetaLocalized(data) {
+    return request.put('/admin/meta/localized', data);
+  },
+  deleteMetaLocalized(data) {
+    return request.delete('/admin/meta/localized', { data });
+  },
+  getMetaAssociatedApps(params) {
+    return request.get('/admin/meta/associated-apps', { params });
+  },
+
   // ===== 仪表盘 =====
   getDashboardStats() {
     return request.get('/admin/dashboard/stats');
@@ -46,11 +62,11 @@ const admin = {
   },
 
   // ===== 同步管理 =====
-  triggerSync(concurrency, dataFilter = 'all') {
-    return request.post('/admin/sync/trigger', { concurrency, dataFilter });
+  triggerSync(concurrency, dataFilter = 'all', contentRange = null) {
+    return request.post('/admin/sync/trigger', { concurrency, dataFilter, contentRange });
   },
-  triggerIncrementalSync(concurrency, dataFilter = 'all') {
-    return request.post('/admin/sync/trigger-incremental', { concurrency, dataFilter });
+  triggerIncrementalSync(concurrency, dataFilter = 'all', contentRange = null) {
+    return request.post('/admin/sync/trigger-incremental', { concurrency, dataFilter, contentRange });
   },
   abortSync() {
     return request.post('/admin/sync/abort');

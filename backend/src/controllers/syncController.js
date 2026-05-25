@@ -26,6 +26,7 @@ function setScheduleRef(ref) {
 async function triggerSync(req, res) {
   const concurrency = parseInt(req.body.concurrency, 10) || undefined;
   const dataFilter = req.body.dataFilter || 'all';
+  const contentRange = req.body.contentRange || null;
 
   // 立即返回：同步在后台执行，日志通过 socket.io 推送
   success(res, { syncId: Date.now().toString(36) }, '全量同步任务已启动，请查看实时日志');
@@ -33,10 +34,17 @@ async function triggerSync(req, res) {
   // 后台异步执行（不阻塞响应）
   process.nextTick(async () => {
     try {
-      await fullSync(concurrency, dataFilter);
+      await fullSync(concurrency, dataFilter, contentRange);
       console.log('[Sync] triggerSync 后台全量同步完成');
     } catch (err) {
       console.error('[Sync] triggerSync 后台全量同步失败:', err.message);
+    } finally {
+      // 确保异常时也清理状态
+      const { getSyncStatus } = require('../services/syncService');
+      if (getSyncStatus().syncing) {
+        const { abortSync } = require('../services/syncService');
+        abortSync();
+      }
     }
   });
 }
@@ -49,15 +57,22 @@ async function triggerSync(req, res) {
 async function triggerIncrementalSync(req, res) {
   const concurrency = parseInt(req.body.concurrency, 10) || undefined;
   const dataFilter = req.body.dataFilter || 'all';
+  const contentRange = req.body.contentRange || null;
 
   success(res, { syncId: Date.now().toString(36) }, '增量同步任务已启动，请查看实时日志');
 
   process.nextTick(async () => {
     try {
-      await incrementalSync(concurrency, dataFilter);
+      await incrementalSync(concurrency, dataFilter, contentRange);
       console.log('[Sync] triggerIncrementalSync 后台增量同步完成');
     } catch (err) {
       console.error('[Sync] triggerIncrementalSync 后台增量同步失败:', err.message);
+    } finally {
+      const { getSyncStatus } = require('../services/syncService');
+      if (getSyncStatus().syncing) {
+        const { abortSync } = require('../services/syncService');
+        abortSync();
+      }
     }
   });
 }

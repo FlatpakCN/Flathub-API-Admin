@@ -149,6 +149,7 @@
                   <a-popconfirm title="确定要重置为原始英文数据吗？这将清空所有本地化内容。" @confirm="handleReset">
                     <a-button danger>一键重置</a-button>
                   </a-popconfirm>
+                  <a-button @click="showApiPreview">API 输出预览</a-button>
                   <a-button @click="goBack">返回</a-button>
                 </a-space>
               </a-form-item>
@@ -190,6 +191,37 @@
                   <a-tag v-for="cat in original.categories" :key="cat">{{ cat }}</a-tag>
                   <span v-if="!original.categories?.length">-</span>
                 </a-descriptions-item>
+                <a-descriptions-item label="关键词">
+                  <a-tag v-for="kw in original.keywords" :key="kw">{{ kw }}</a-tag>
+                  <span v-if="!original.keywords?.length">-</span>
+                </a-descriptions-item>
+                <a-descriptions-item label="自由许可">
+                  <a-tag :color="original.is_free_license ? 'green' : 'red'">
+                    {{ original.is_free_license ? '是' : '否' }}
+                  </a-tag>
+                </a-descriptions-item>
+                <a-descriptions-item label="移动端适配">
+                  <a-tag :color="original.is_mobile_friendly ? 'blue' : 'default'">
+                    {{ original.is_mobile_friendly ? '是' : '否' }}
+                  </a-tag>
+                </a-descriptions-item>
+                <a-descriptions-item label="已停止维护">
+                  <a-tag :color="original.is_eol ? 'red' : 'default'">
+                    {{ original.is_eol ? '是' : '否' }}
+                  </a-tag>
+                </a-descriptions-item>
+                <a-descriptions-item label="链接">
+                  <div v-if="original.urls && Object.values(original.urls).some(v => v)" style="display: flex; flex-wrap: wrap; gap: 4px;">
+                    <a v-for="(url, key) in original.urls" :key="key"
+                      v-show="url"
+                      :href="url" target="_blank"
+                      style="font-size: 12px;"
+                    >
+                      <a-tag color="blue">{{ urlLabel(key) }}</a-tag>
+                    </a>
+                  </div>
+                  <span v-else>-</span>
+                </a-descriptions-item>
               </a-descriptions>
               <!-- 官方截图预览 -->
               <div v-if="original.screenshots.length > 0" style="margin-top: 16px;">
@@ -220,6 +252,23 @@
         >
           <img :src="previewScreenshot" style="width: 100%; border-radius: 4px;" alt="screenshot preview" />
         </a-modal>
+
+        <!-- API 输出预览 Modal -->
+        <a-modal
+          v-model:visible="apiPreviewVisible"
+          title="API 输出预览（本地化后）"
+          width="800px"
+          centered
+          destroyOnClose
+          :footer="null"
+        >
+          <a-spin :spinning="apiPreviewLoading">
+            <div style="position: relative;">
+              <a-button size="small" type="link" @click="copyApiPreview" style="position: absolute; top: -4px; right: 0; z-index: 1;">复制</a-button>
+              <pre class="api-preview-code">{{ apiPreviewData }}</pre>
+            </div>
+          </a-spin>
+        </a-modal>
       </a-spin>
     </a-card>
   </div>
@@ -246,6 +295,11 @@ const logoUploading = ref(false);
 const previewVisible = ref(false);
 const previewScreenshot = ref('');
 
+// API 输出预览
+const apiPreviewVisible = ref(false);
+const apiPreviewLoading = ref(false);
+const apiPreviewData = ref('');
+
 const form = reactive({
   name_zh: '',
   summary_zh: '',
@@ -268,6 +322,11 @@ const original = reactive({
   project_license: '',
   type: '',
   categories: [],
+  keywords: [],
+  urls: {},
+  is_free_license: false,
+  is_mobile_friendly: false,
+  is_eol: false,
   icon: null,          // Flathub 远程图标 URL
   icons: [],
   syncedLogo: null,    // 本地同步的官方 LOGO 路径
@@ -309,6 +368,22 @@ function previewImage(url) {
   previewVisible.value = true;
 }
 
+const urlLabelMap = {
+  homepage: '主页',
+  bugtracker: 'Bug 追踪',
+  translate: '翻译',
+  donation: '捐赠',
+  help: '帮助',
+  faq: 'FAQ',
+  contact: '联系',
+  contribute: '贡献',
+  vcs_browser: '源码',
+};
+
+function urlLabel(key) {
+  return urlLabelMap[key] || key;
+}
+
 /**
  * 获取官方截图显示 URL：仅使用本地截图，无远程回退
  */
@@ -338,6 +413,11 @@ async function loadApp() {
     original.project_license = data.project_license;
     original.type = data.type;
     original.categories = Array.isArray(data.categories) ? data.categories : [];
+    original.keywords = Array.isArray(data.keywords) ? data.keywords : [];
+    original.urls = (data.urls && typeof data.urls === 'object') ? data.urls : {};
+    original.is_free_license = !!data.is_free_license;
+    original.is_mobile_friendly = !!data.is_mobile_friendly;
+    original.is_eol = !!data.is_eol;
     original.screenshots = Array.isArray(data.screenshots) ? data.screenshots : [];
     original.icon = data.icon || data._icon || null;
     original.icons = Array.isArray(data.icons) ? data.icons : [];
@@ -469,6 +549,28 @@ async function deleteCustomScreenshot(cs) {
   }
 }
 
+async function showApiPreview() {
+  apiPreviewVisible.value = true;
+  apiPreviewLoading.value = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/v2/appstream/${encodeURIComponent(appId)}`);
+    const json = await res.json();
+    apiPreviewData.value = JSON.stringify(json, null, 2);
+  } catch (err) {
+    apiPreviewData.value = '获取失败: ' + err.message;
+  } finally {
+    apiPreviewLoading.value = false;
+  }
+}
+
+function copyApiPreview() {
+  navigator.clipboard.writeText(apiPreviewData.value).then(() => {
+    message.success('已复制到剪贴板');
+  }).catch(() => {
+    message.error('复制失败');
+  });
+}
+
 onMounted(() => {
   loadApp();
 });
@@ -489,5 +591,17 @@ onMounted(() => {
   padding: 8px;
   border-radius: 4px;
   border: 1px solid #f0f0f0;
+}
+.api-preview-code {
+  max-height: 600px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  background: #1e1e1e;
+  color: #d4d4d4;
+  padding: 16px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 </style>

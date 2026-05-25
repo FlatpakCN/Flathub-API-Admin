@@ -20,3 +20,13 @@ CREATE TABLE IF NOT EXISTS app_picks_localized (
 
 -- 创建索引
 CREATE INDEX IF NOT EXISTS idx_app_picks_localized_title_zh ON app_picks_localized(title_zh);
+
+-- 分类/关键词/开发者本地化表
+CREATE TABLE IF NOT EXISTS meta_localized (
+  type VARCHAR(20) NOT NULL,
+  key VARCHAR(255) NOT NULL,
+  name_zh VARCHAR(255),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  PRIMARY KEY (type, key)
+);
+CREATE INDEX IF NOT EXISTS idx_meta_localized_type ON meta_localized(type);

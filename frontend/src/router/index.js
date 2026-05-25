@@ -47,12 +47,6 @@ const routes = [
         meta: { title: '同步日志', icon: 'FileTextOutlined' },
       },
       {
-        path: 'sync-settings',
-        name: 'SyncSettings',
-        component: () => import('../views/SyncSettings.vue'),
-        meta: { title: '同步设置', icon: 'SettingOutlined' },
-      },
-      {
         path: 'config',
         name: 'SystemConfig',
         component: () => import('../views/SystemConfig.vue'),
@@ -63,6 +57,12 @@ const routes = [
         name: 'CollectionLocalize',
         component: () => import('../views/CollectionLocalize.vue'),
         meta: { title: '收藏集', icon: 'TagsOutlined' },
+      },
+      {
+        path: 'data-view',
+        name: 'DataView',
+        component: () => import('../views/DataView.vue'),
+        meta: { title: '数据浏览', icon: 'DatabaseOutlined' },
       },
       {
         path: 'app-picks',

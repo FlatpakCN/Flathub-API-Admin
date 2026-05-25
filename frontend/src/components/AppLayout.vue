@@ -29,6 +29,10 @@
             <template #icon><tags-outlined /></template>
             收藏集
           </a-menu-item>
+          <a-menu-item key="data-view">
+            <template #icon><database-outlined /></template>
+            数据浏览
+          </a-menu-item>
           <a-menu-item key="app-picks">
             <template #icon><star-outlined /></template>
             精选应用
@@ -44,10 +48,6 @@
           <a-menu-item key="sync-logs">
             <template #icon><file-text-outlined /></template>
             同步日志
-          </a-menu-item>
-          <a-menu-item key="sync-settings">
-            <template #icon><setting-outlined /></template>
-            同步设置
           </a-menu-item>
         </a-sub-menu>
         <a-menu-item key="config">
@@ -166,9 +166,9 @@ const menuRouteMap = {
   apps: 'AppList',
   sync: 'SyncManage',
   'sync-logs': 'SyncLog',
-  'sync-settings': 'SyncSettings',
   config: 'SystemConfig',
   collection: 'CollectionLocalize',
+  'data-view': 'DataView',
   'app-picks': 'AppPicksLocalize',
   users: 'UserAccounts',
   roles: 'UserRoles',
@@ -192,9 +192,9 @@ function syncMenuWithRoute() {
     selectedKeys.value = [entry[0]];
   }
   const key = selectedKeys.value[0];
-  if (['apps', 'collection', 'app-picks'].includes(key)) {
+  if (['apps', 'collection', 'data-view', 'app-picks'].includes(key)) {
     openKeys.value = ['data-management'];
-  } else if (['sync', 'sync-logs', 'sync-settings'].includes(key)) {
+  } else if (['sync', 'sync-logs'].includes(key)) {
     openKeys.value = ['data-sync'];
   } else if (['users', 'roles', 'user-logs', 'permissions', 'operations'].includes(key)) {
     openKeys.value = ['user-management'];

@@ -114,10 +114,6 @@
               <template #icon><file-text-outlined /></template>
               同步日志
             </a-button>
-            <a-button @click="goToSyncSettings">
-              <template #icon><setting-outlined /></template>
-              同步设置
-            </a-button>
             <a-button @click="triggerSync" :loading="syncing" type="dashed">
               <template #icon><reload-outlined /></template>
               手动同步
@@ -181,7 +177,7 @@ const pickCards = computed(() => [
 const collectionLabels = {
   popular: '热门',
   trending: '趋势',
-  newest: '最新',
+  'recently-added': '最新',
   'recently-updated': '最近更新',
   mobile: '手机应用',
 };
@@ -207,9 +203,6 @@ function goToCollection() {
 }
 function goToSyncLog() {
   router.push({ name: 'SyncLog' });
-}
-function goToSyncSettings() {
-  router.push({ name: 'SyncSettings' });
 }
 function goToConfig() {
   router.push({ name: 'SystemConfig' });

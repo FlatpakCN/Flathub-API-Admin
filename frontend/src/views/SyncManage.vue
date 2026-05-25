@@ -37,6 +37,10 @@
               <template #icon><delete-outlined /></template>
               清空输出
             </a-button>
+            <a-button @click="showSettingsModal">
+              <template #icon><setting-outlined /></template>
+              同步设置
+            </a-button>
           </a-space>
         </a-col>
         <a-col>
@@ -85,6 +89,89 @@
         </a-col>
       </a-row>
     </a-card>
+
+    <!-- 同步设置模态框 -->
+    <a-modal
+      v-model:open="settingsVisible"
+      title="同步设置"
+      :footer="null"
+      width="600px"
+    >
+      <a-card size="small" :bordered="false" style="margin-bottom: 16px">
+        <template #title>
+          <span><setting-outlined /> 基本设置</span>
+        </template>
+
+        <a-form :label-col="{ span: 6 }" :wrapper-col="{ span: 14 }">
+          <a-form-item label="自动同步">
+            <a-switch v-model:checked="syncConfig.enabled" :loading="settingsSaving" @change="saveSyncConfig" />
+            <span style="margin-left: 8px; color: #888">
+              {{ syncConfig.enabled ? '已启用（按 Cron 表达式自动触发）' : '已禁用（需手动触发同步）' }}
+            </span>
+          </a-form-item>
+
+          <a-form-item label="Cron 表达式">
+            <a-input-group compact>
+              <a-input
+                v-model:value="syncConfig.cron"
+                placeholder="0 */6 * * *"
+                style="width: 200px; font-family: monospace"
+                :disabled="settingsSaving"
+              />
+              <a-button @click="saveSyncConfig" :loading="settingsSaving" type="primary">保存</a-button>
+            </a-input-group>
+            <span style="display: block; color: #999; font-size: 12px; margin-top: 4px">
+              格式: 分 时 日 月 周（例如 <code>0 */6 * * *</code> 每6小时）
+            </span>
+          </a-form-item>
+
+          <a-form-item label="下次运行">
+            <span v-if="syncConfig.nextRun">{{ new Date(syncConfig.nextRun).toLocaleString() }}</span>
+            <span v-else style="color: #999">—</span>
+          </a-form-item>
+        </a-form>
+      </a-card>
+
+      <a-card size="small" :bordered="false">
+        <template #title>
+          <span><database-outlined /> 同步内容范围</span>
+        </template>
+
+        <a-form :label-col="{ span: 6 }" :wrapper-col="{ span: 14 }">
+          <a-form-item label="同步应用">
+            <a-switch v-model:checked="contentRange.syncApps" />
+            <span style="margin-left: 8px; color: #888">
+              {{ contentRange.syncApps ? '同步应用数据（全量/增量拉取）' : '仅同步 Meta 数据，跳过应用' }}
+            </span>
+          </a-form-item>
+
+          <a-form-item label="收藏集">
+            <a-checkbox-group v-model:value="contentRange.collections">
+              <a-row>
+                <a-col v-for="c in collectionOptions" :key="c.value" :span="8">
+                  <a-checkbox :value="c.value">{{ c.label }}</a-checkbox>
+                </a-col>
+              </a-row>
+            </a-checkbox-group>
+          </a-form-item>
+
+          <a-form-item label="精选">
+            <a-checkbox-group v-model:value="contentRange.picks">
+              <a-checkbox value="day">每日精选 (App of the Day)</a-checkbox>
+              <a-checkbox value="week">每周精选 (Apps of the Week)</a-checkbox>
+            </a-checkbox-group>
+          </a-form-item>
+
+          <a-form-item label="其他">
+            <a-checkbox-group v-model:value="contentRange.other">
+              <a-checkbox value="categories">分类列表</a-checkbox>
+              <a-checkbox value="keywords">关键词列表</a-checkbox>
+              <a-checkbox value="developers">开发者列表</a-checkbox>
+            </a-checkbox-group>
+          </a-form-item>
+        </a-form>
+      </a-card>
+    </a-modal>
 
     <!-- 类终端日志输出（进度条位于内部上方） -->
     <a-card :bordered="false" class="terminal-card">
@@ -180,6 +267,7 @@ import {
   CodeOutlined,
   StopOutlined,
   DatabaseOutlined,
+  SettingOutlined,
 } from '@ant-design/icons-vue';
 
 // ====== 状态 ======
@@ -193,9 +281,71 @@ const progressTotal = ref(0);
 const terminalRef = ref(null);
 const concurrency = ref(undefined);
 
+// ====== 同步设置模态框 ======
+const settingsVisible = ref(false);
+const settingsSaving = ref(false);
+const syncConfig = reactive({
+  cron: '0 */6 * * *',
+  enabled: true,
+  concurrency: 3,
+  nextRun: null,
+});
+
+const collectionOptions = [
+  { value: 'popular', label: '热门 (Popular)' },
+  { value: 'trending', label: '趋势 (Trending)' },
+  { value: 'recently-added', label: '最新 (Recently Added)' },
+  { value: 'recently-updated', label: '最近更新' },
+  { value: 'mobile', label: '移动端' },
+];
+
+const contentRange = reactive({
+  syncApps: true,
+  collections: collectionOptions.map(c => c.value),
+  picks: ['day', 'week'],
+  other: ['categories', 'keywords', 'developers'],
+});
+
+function showSettingsModal() {
+  settingsVisible.value = true;
+}
+
+async function loadSyncConfig() {
+  try {
+    const res = await admin.getSyncConfig();
+    if (res?.data) {
+      syncConfig.cron = res.data.cron || '0 */6 * * *';
+      syncConfig.enabled = res.data.enabled !== false;
+      syncConfig.concurrency = res.data.concurrency || 3;
+      syncConfig.nextRun = res.data.nextRun || null;
+    }
+  } catch (err) {
+    console.log('[SyncManage] 加载配置失败:', err.message);
+  }
+}
+
+async function saveSyncConfig() {
+  settingsSaving.value = true;
+  try {
+    await admin.updateSyncConfig({
+      cron: syncConfig.cron,
+      enabled: syncConfig.enabled,
+      concurrency: syncConfig.concurrency,
+    });
+    message.success('同步配置已保存');
+    const res = await admin.getSyncConfig();
+    if (res?.data?.nextRun) syncConfig.nextRun = res.data.nextRun;
+  } catch (err) {
+    message.error('保存配置失败: ' + err.message);
+  } finally {
+    settingsSaving.value = false;
+  }
+}
+
 // ====== localStorage 持久化 ======
 const LOGS_STORAGE_KEY = 'sync_logs';
 const CONCURRENCY_STORAGE_KEY = 'sync_concurrency';
+const CONTENT_RANGE_STORAGE_KEY = 'sync_content_range';
 const MAX_SAVED_LOGS = 500;
 
 function saveLogsToStorage() {
@@ -217,6 +367,30 @@ function restoreLogsFromStorage() {
   } catch (_) {
     // ignore
   }
+}
+
+function saveContentRangeToStorage() {
+  try {
+    localStorage.setItem(CONTENT_RANGE_STORAGE_KEY, JSON.stringify({
+      syncApps: contentRange.syncApps,
+      collections: contentRange.collections,
+      picks: contentRange.picks,
+      other: contentRange.other,
+    }));
+  } catch (_) { /* ignore */ }
+}
+
+function restoreContentRangeFromStorage() {
+  try {
+    const raw = localStorage.getItem(CONTENT_RANGE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed.syncApps !== undefined) contentRange.syncApps = parsed.syncApps;
+      if (parsed.collections) contentRange.collections = parsed.collections;
+      if (parsed.picks) contentRange.picks = parsed.picks;
+      if (parsed.other) contentRange.other = parsed.other;
+    }
+  } catch (_) { /* ignore */ }
 }
 
 let socket = null;
@@ -307,6 +481,11 @@ watch(concurrency, (val) => {
     localStorage.setItem(CONCURRENCY_STORAGE_KEY, String(val));
   } catch (_) { /* ignore */ }
 });
+
+// contentRange 变动时保存到 localStorage
+watch(contentRange, () => {
+  saveContentRangeToStorage();
+}, { deep: true });
 
 // ====== 日志行处理 ======
 function addLog(type, rawMessage) {
@@ -406,6 +585,33 @@ function waitForSocket(maxWaitMs = 5000) {
   });
 }
 
+// ====== 构建同步范围描述 ======
+function getContentRangeLabel() {
+  const parts = [];
+  if (!contentRange.syncApps) {
+    parts.push('跳过应用');
+  }
+  if (contentRange.collections.length < collectionOptions.length) {
+    parts.push(`收藏集(${contentRange.collections.length}/${collectionOptions.length})`);
+  }
+  if (contentRange.picks.length < 2) {
+    parts.push(`精选(${contentRange.picks.length}/2)`);
+  }
+  if (contentRange.other.length < 3) {
+    parts.push(`其他(${contentRange.other.length}/3)`);
+  }
+  return parts.length > 0 ? parts.join(', ') : '全部';
+}
+
+function buildContentRangePayload() {
+  return {
+    skipApps: !contentRange.syncApps,
+    collections: contentRange.collections,
+    picks: contentRange.picks,
+    other: contentRange.other,
+  };
+}
+
 // ====== 同步操作 ======
 async function handleStartSync() {
   if (syncing.value) return;
@@ -420,13 +626,14 @@ async function handleStartSync() {
     await waitForSocket();
   }
 
-  admin.triggerSync(concurrency.value, dataFilter.value)
+  admin.triggerSync(concurrency.value, dataFilter.value, buildContentRangePayload())
     .then((res) => {
       message.success(res.msg || '同步任务已启动');
       const filterLabel = dataFilter.value === 'all'
         ? '全量'
         : `仅缺失${dataFilterOptions.find(o => o.value === dataFilter.value)?.label || dataFilter.value}`;
-      addLog('info', `[${new Date().toLocaleTimeString()}] ◉ 同步任务已启动 (ID: ${res.data?.syncId}, 并发: ${concurrency.value} 线程, 范围: ${filterLabel})`);
+      const rangeLabel = getContentRangeLabel();
+      addLog('info', `[${new Date().toLocaleTimeString()}] ◉ 同步任务已启动 (ID: ${res.data?.syncId}, 并发: ${concurrency.value} 线程, 范围: ${filterLabel}, Meta: ${rangeLabel})`);
     })
     .catch((err) => {
       message.error('启动同步失败: ' + err.message);
@@ -447,13 +654,14 @@ async function handleStartIncrementalSync() {
     await waitForSocket();
   }
 
-  admin.triggerIncrementalSync(concurrency.value, dataFilter.value)
+  admin.triggerIncrementalSync(concurrency.value, dataFilter.value, buildContentRangePayload())
     .then((res) => {
       message.success(res.msg || '增量同步任务已启动');
       const filterLabel = dataFilter.value === 'all'
         ? '全量'
         : `仅缺失${dataFilterOptions.find(o => o.value === dataFilter.value)?.label || dataFilter.value}`;
-      addLog('info', `[${new Date().toLocaleTimeString()}] ◉ 增量同步任务已启动 (ID: ${res.data?.syncId}, 并发: ${concurrency.value} 线程, 范围: ${filterLabel})`);
+      const rangeLabel = getContentRangeLabel();
+      addLog('info', `[${new Date().toLocaleTimeString()}] ◉ 增量同步任务已启动 (ID: ${res.data?.syncId}, 并发: ${concurrency.value} 线程, 范围: ${filterLabel}, Meta: ${rangeLabel})`);
     })
     .catch((err) => {
       message.error('启动增量同步失败: ' + err.message);
@@ -501,9 +709,11 @@ async function checkSyncStatus() {
 onMounted(() => {
   // 从 localStorage 恢复上次的日志和线程数
   restoreLogsFromStorage();
+  restoreContentRangeFromStorage();
   // concurrency 已在 ref 初始化时从 localStorage 读取
   connectSocket();
   loadConfig();
+  loadSyncConfig();
   loadAppData();
   const el = terminalRef.value;
   if (el) {

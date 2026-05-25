@@ -315,7 +315,7 @@ async function getCollectionLocalized(req, res) {
     const cacheResult = await pool.query('SELECT * FROM collection_cache ORDER BY collection_type');
 
     // 如果缓存为空，返回已知类型的默认数据
-    const knownTypes = ['popular', 'trending', 'newest', 'recently-updated', 'mobile'];
+    const knownTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile'];
 
     // 从 raw_data 解析 app_ids
     function parseCacheAppIds(rawData) {
@@ -693,13 +693,208 @@ async function deleteCustomScreenshot(req, res) {
   }
 }
 
-module.exports = { 
-  dashboardStats, 
-  listApps, 
-  getApp, 
-  localizeApp, 
-  resetApp, 
-  batchResetApps, 
+/**
+ * GET /api/admin/cache/:key
+ * 获取 api_cache 中的缓存数据（categories/keywords/developers）
+ */
+async function getApiCache(req, res) {
+  try {
+    const { key } = req.params;
+    const validKeys = ['categories', 'keywords', 'developers'];
+    if (!validKeys.includes(key)) {
+      return fail(res, '无效的缓存键', 400);
+    }
+    const result = await pool.query(
+      'SELECT raw_data, synced_at FROM api_cache WHERE cache_key = $1',
+      [key]
+    );
+    if (result.rows.length === 0) {
+      return success(res, { data: [], total: 0, syncedAt: null });
+    }
+    const raw = result.rows[0].raw_data;
+    // keywords/developers 返回 { xxx: [...], total: N }，categories 可能是数组
+    let items = [];
+    let total = 0;
+    if (Array.isArray(raw)) {
+      items = raw;
+      total = raw.length;
+    } else if (raw && typeof raw === 'object') {
+      const listKey = key === 'categories' ? 'categories' : key === 'keywords' ? 'keywords' : 'developers';
+      items = raw[listKey] || [];
+      total = raw.total || items.length;
+    }
+
+    // 查询本地化数据并合并
+    const locResult = await pool.query(
+      'SELECT key, name_zh FROM meta_localized WHERE type = $1',
+      [key]
+    );
+    const locMap = {};
+    for (const row of locResult.rows) {
+      locMap[row.key] = row.name_zh;
+    }
+
+    if (key === 'categories') {
+      items = items.map(name => ({ name, name_zh: locMap[name] || null }));
+    } else if (key === 'keywords') {
+      items = items.map(item => ({
+        ...(typeof item === 'object' ? item : { keyword: item }),
+        name_zh: locMap[item.keyword || item] || null,
+      }));
+    } else if (key === 'developers') {
+      items = items.map(name => ({ name, name_zh: locMap[name] || null }));
+    }
+
+    return success(res, { data: items, total, syncedAt: result.rows[0].synced_at });
+  } catch (err) {
+    console.error('[Admin] getApiCache error:', err.message);
+    return fail(res, '获取缓存数据失败');
+  }
+}
+
+/**
+ * PUT /api/admin/meta/localized
+ * 更新元数据本地化（单个）
+ */
+async function updateMetaLocalized(req, res) {
+  try {
+    const { type, key, name_zh } = req.body;
+    const validTypes = ['categories', 'keywords', 'developers'];
+    if (!validTypes.includes(type)) {
+      return fail(res, '无效的 type 参数', 400);
+    }
+    if (!key) {
+      return fail(res, '缺少 key 参数', 400);
+    }
+    if (name_zh && name_zh.trim()) {
+      await pool.query(`
+        INSERT INTO meta_localized (type, key, name_zh, updated_at)
+        VALUES ($1, $2, $3, NOW())
+        ON CONFLICT (type, key) DO UPDATE SET
+          name_zh = EXCLUDED.name_zh,
+          updated_at = NOW()
+      `, [type, key, name_zh.trim()]);
+    } else {
+      // 清空中文名称时删除记录
+      await pool.query('DELETE FROM meta_localized WHERE type = $1 AND key = $2', [type, key]);
+    }
+    return success(res, null, '本地化数据保存成功');
+  } catch (err) {
+    console.error('[Admin] updateMetaLocalized error:', err.message);
+    return fail(res, '保存本地化数据失败');
+  }
+}
+
+/**
+ * DELETE /api/admin/meta/localized
+ * 删除元数据本地化（单个）
+ */
+async function deleteMetaLocalized(req, res) {
+  try {
+    const { type, key } = req.body;
+    await pool.query('DELETE FROM meta_localized WHERE type = $1 AND key = $2', [type, key]);
+    return success(res, null, '本地化数据已删除');
+  } catch (err) {
+    console.error('[Admin] deleteMetaLocalized error:', err.message);
+    return fail(res, '删除本地化数据失败');
+  }
+}
+
+/**
+ * GET /api/admin/meta/associated-apps?type=categories|keywords|developers&key=...&page=1&pageSize=20
+ * 查询分类/关键词/开发者关联的应用列表
+ */
+async function getMetaAssociatedApps(req, res) {
+  try {
+    const { type, key, page = 1, pageSize = 20 } = req.query;
+    const offset = (parseInt(page) - 1) * parseInt(pageSize);
+
+    if (!key) {
+      return fail(res, '缺少 key 参数', 400);
+    }
+
+    let countQuery, dataQuery, params;
+
+    if (type === 'categories') {
+      // api_cache 分类用小写 slug (如 "game")，apps_original.categories 用 FreeDesktop 名称 (如 "Game")
+      // 使用 jsonb_array_elements_text + ILIKE 进行大小写不敏感匹配
+      countQuery = `
+        SELECT COUNT(*) FROM apps_original o
+        WHERE EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(o.categories) AS cat
+          WHERE cat ILIKE $1
+        )
+      `;
+      dataQuery = `
+        SELECT o.app_id, o.name_en, o.summary_en, o.developer_name,
+               l.name_zh, l.summary_zh, l.is_recommended, l.is_hidden
+        FROM apps_original o
+        LEFT JOIN apps_localized l ON o.app_id = l.app_id
+        WHERE EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(o.categories) AS cat
+          WHERE cat ILIKE $1
+        )
+        ORDER BY o.name_en
+        LIMIT $2 OFFSET $3
+      `;
+      params = [key, parseInt(pageSize), offset];
+    } else if (type === 'keywords') {
+      // apps_original.keywords 存储 JSONB 数组，使用 ILIKE 进行大小写不敏感匹配
+      countQuery = `
+        SELECT COUNT(*) FROM apps_original o
+        WHERE EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(o.keywords) AS kw
+          WHERE kw ILIKE $1
+        )
+      `;
+      dataQuery = `
+        SELECT o.app_id, o.name_en, o.summary_en, o.developer_name,
+               l.name_zh, l.summary_zh, l.is_recommended, l.is_hidden
+        FROM apps_original o
+        LEFT JOIN apps_localized l ON o.app_id = l.app_id
+        WHERE EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(o.keywords) AS kw
+          WHERE kw ILIKE $1
+        )
+        ORDER BY o.name_en
+        LIMIT $2 OFFSET $3
+      `;
+      params = [key, parseInt(pageSize), offset];
+    } else if (type === 'developers') {
+      countQuery = `SELECT COUNT(*) FROM apps_original WHERE developer_name = $1`;
+      dataQuery = `
+        SELECT o.app_id, o.name_en, o.summary_en, o.developer_name,
+               l.name_zh, l.summary_zh, l.is_recommended, l.is_hidden
+        FROM apps_original o
+        LEFT JOIN apps_localized l ON o.app_id = l.app_id
+        WHERE o.developer_name = $1
+        ORDER BY o.name_en
+        LIMIT $2 OFFSET $3
+      `;
+      params = [key, parseInt(pageSize), offset];
+    } else {
+      return fail(res, '无效的 type 参数', 400);
+    }
+
+    const [countResult, dataResult] = await Promise.all([
+      pool.query(countQuery, [params[0]]),
+      pool.query(dataQuery, params),
+    ]);
+    const total = parseInt(countResult.rows[0].count);
+    return paginate(res, dataResult.rows, total, parseInt(page), parseInt(pageSize));
+  } catch (err) {
+    console.error('[Admin] getMetaAssociatedApps error:', err.message);
+    return fail(res, '获取关联应用失败');
+  }
+}
+
+module.exports = {
+  dashboardStats,
+  listApps,
+  getApp,
+  localizeApp,
+  resetApp,
+  batchResetApps,
   batchToggleHidden,
   getCollectionLocalized,
   updateCollectionLocalized,
@@ -708,4 +903,8 @@ module.exports = {
   uploadLogo,
   uploadScreenshot,
   deleteCustomScreenshot,
+  getApiCache,
+  updateMetaLocalized,
+  deleteMetaLocalized,
+  getMetaAssociatedApps,
 };
