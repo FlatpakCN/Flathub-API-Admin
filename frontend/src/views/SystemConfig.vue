@@ -112,6 +112,9 @@
           </template>
           <template v-if="column.key === 'action'">
             <a-space>
+              <a-button size="small" @click="handleDownloadBackup(record.filename)">
+                下载
+              </a-button>
               <a-popconfirm
                 title="确定要恢复此备份吗？当前数据将被覆盖！"
                 @confirm="handleRestoreBackup(record.filename)"
@@ -181,7 +184,7 @@ const backupColumns = [
   { title: '备份文件', key: 'filename', ellipsis: true },
   { title: '文件大小', key: 'size', width: 120 },
   { title: '创建时间', key: 'createdAt', width: 180 },
-  { title: '操作', key: 'action', width: 180 },
+  { title: '操作', key: 'action', width: 240 },
 ];
 
 async function loadBackups() {
@@ -291,5 +294,20 @@ async function handleDeleteBackup(filename) {
   } catch (err) {
     message.error('删除备份失败: ' + (err.message || '未知错误'));
   }
+}
+
+function handleDownloadBackup(filename) {
+  const token = localStorage.getItem('admin_token');
+  if (!token) {
+    message.error('未登录，请重新登录');
+    return;
+  }
+  const url = `/api/admin/backup/download/${encodeURIComponent(filename)}?token=${encodeURIComponent(token)}`;
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 }
 </script>

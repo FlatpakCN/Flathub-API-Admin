@@ -311,4 +311,30 @@ async function uploadBackup(req, res) {
   }
 }
 
-module.exports = { createBackup, listBackups, restoreBackup, deleteBackup, uploadBackup };
+/**
+ * GET /api/admin/backup/download/:filename
+ * 下载备份文件
+ */
+async function downloadBackup(req, res) {
+  try {
+    const { filename } = req.params;
+    const backupPath = path.join(BACKUP_DIR, filename);
+
+    // 防止路径穿越
+    const resolved = path.resolve(backupPath);
+    if (!resolved.startsWith(BACKUP_DIR)) {
+      return fail(res, '非法的文件名', 400);
+    }
+
+    if (!fs.existsSync(backupPath)) {
+      return fail(res, '备份文件不存在', 404);
+    }
+
+    return res.download(backupPath, filename);
+  } catch (err) {
+    console.error('[Backup] 下载备份失败:', err.message);
+    return fail(res, '下载备份失败');
+  }
+}
+
+module.exports = { createBackup, listBackups, restoreBackup, deleteBackup, uploadBackup, downloadBackup };

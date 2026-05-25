@@ -110,6 +110,7 @@ router.delete('/operations/:id', userCtrl.deleteOperation);
 // ========== 数据备份与恢复 ==========
 router.post('/backup/create', backupCtrl.createBackup);
 router.get('/backup/list', backupCtrl.listBackups);
+router.get('/backup/download/:filename', backupCtrl.downloadBackup);
 router.post('/backup/restore', backupCtrl.restoreBackup);
 router.delete('/backup/:filename', backupCtrl.deleteBackup);
 

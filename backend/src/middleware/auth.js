@@ -7,12 +7,18 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 
 function authMiddleware(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ code: 401, message: '未授权：缺少认证令牌' });
+  // 优先从 query 参数读取 token（支持浏览器直接下载等场景）
+  let token = req.query.token;
+  if (!token) {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      token = authHeader.slice(7);
+    }
   }
 
-  const token = authHeader.slice(7);
+  if (!token) {
+    return res.status(401).json({ code: 401, message: '未授权：缺少认证令牌' });
+  }
   try {
     const decoded = jwt.verify(token, config.JWT_SECRET);
     req.user = {
