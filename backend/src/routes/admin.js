@@ -116,11 +116,18 @@ router.put('/operations/:id', userCtrl.updateOperation);
 router.delete('/operations/:id', userCtrl.deleteOperation);
 
 // ========== 数据备份与恢复 ==========
-router.post('/backup/create', backupCtrl.createBackup);
+router.post('/backup/create', backupCtrl.createBackupTask);
 router.get('/backup/list', backupCtrl.listBackups);
 router.get('/backup/download/:filename', backupCtrl.downloadBackup);
-router.post('/backup/restore', backupCtrl.restoreBackup);
+router.post('/backup/restore', backupCtrl.createRestoreTask);
 router.delete('/backup/:filename', backupCtrl.deleteBackup);
+
+// ========== 异步备份任务管理 ==========
+router.post('/backup/task', backupCtrl.createBackupTask);
+router.post('/backup/restore-task', backupCtrl.createRestoreTask);
+router.get('/backup/tasks', backupCtrl.listBackupTasks);
+router.get('/backup/task/:id', backupCtrl.getBackupTask);
+router.delete('/backup/task/:id', backupCtrl.deleteBackupTask);
 
 // ========== 备份上传配置（使用磁盘存储，因为后续需要文件路径解压校验） ==========
 const backupDir = path.resolve(__dirname, '../../backups');
@@ -145,5 +152,16 @@ const backupUpload = multer({
 });
 
 router.post('/backup/upload', backupUpload.single('backup'), backupCtrl.uploadBackup);
+
+// ========== AI 翻译 ==========
+router.post('/app/:appId/ai-translate', adminCtrl.aiTranslate);
+router.post('/apps/batch-ai-translate', adminCtrl.batchAiTranslate);
+router.post('/apps/ai-translate-all', adminCtrl.startAllAiTranslate);
+router.get('/apps/ai-translate-status/:jobId', adminCtrl.getAiTranslateStatus);
+router.post('/apps/ai-translate-cancel', adminCtrl.cancelAiTranslate);
+
+// ========== 系统配置 ==========
+router.get('/system/config', adminCtrl.getSystemConfig);
+router.put('/system/config', adminCtrl.updateSystemConfig);
 
 module.exports = router;

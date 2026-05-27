@@ -7,6 +7,7 @@ const http = require('http');
 const path = require('path');
 const { Server } = require('socket.io');
 const cors = require('cors');
+const helmet = require('helmet');
 const cron = require('node-cron');
 const config = require('./config');
 const pool = require('./config/database');
@@ -22,8 +23,9 @@ const io = new Server(server, {
 });
 
 // 中间件
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } })); // 安全头
 app.use(cors());                                     // 跨域
-app.use(express.json({ limit: '10mb' }));            // JSON 解析
+app.use(express.json({ limit: '10mb' }));            // JSON 解析（限制 10MB）
 app.use(express.urlencoded({ extended: true }));
 
 // 静态文件托管：让前端能访问上传的图片
@@ -114,7 +116,53 @@ async function initDatabase() {
     );
   `);
 
-  // 2b. 迁移：给 apps_localized 添加 screenshots_zh 列（兼容旧库）
+  // 2a. 迁移：给 apps_original 添加 keywords 列（兼容旧库）
+  try {
+    await pool.query(`
+      ALTER TABLE apps_original
+      ADD COLUMN IF NOT EXISTS keywords JSONB
+    `);
+  } catch (e) {
+    if (!e.message.includes('already exists') && !e.message.includes('does not exist')) throw e;
+  }
+
+  // 2b. 迁移：给 apps_original 添加 urls 列（兼容旧库）
+  try {
+    await pool.query(`
+      ALTER TABLE apps_original
+      ADD COLUMN IF NOT EXISTS urls JSONB
+    `);
+  } catch (e) {
+    if (!e.message.includes('already exists') && !e.message.includes('does not exist')) throw e;
+  }
+
+  // 2c. 迁移：给 apps_original 添加 is_free_license / is_mobile_friendly / is_eol 列（兼容旧库）
+  try {
+    await pool.query(`
+      ALTER TABLE apps_original
+      ADD COLUMN IF NOT EXISTS is_free_license BOOLEAN
+    `);
+  } catch (e) {
+    if (!e.message.includes('already exists') && !e.message.includes('does not exist')) throw e;
+  }
+  try {
+    await pool.query(`
+      ALTER TABLE apps_original
+      ADD COLUMN IF NOT EXISTS is_mobile_friendly BOOLEAN
+    `);
+  } catch (e) {
+    if (!e.message.includes('already exists') && !e.message.includes('does not exist')) throw e;
+  }
+  try {
+    await pool.query(`
+      ALTER TABLE apps_original
+      ADD COLUMN IF NOT EXISTS is_eol BOOLEAN
+    `);
+  } catch (e) {
+    if (!e.message.includes('already exists') && !e.message.includes('does not exist')) throw e;
+  }
+
+  // 2d. 迁移：给 apps_localized 添加 screenshots_zh 列（兼容旧库）
   try {
     await pool.query(`
       ALTER TABLE apps_localized
@@ -298,6 +346,21 @@ async function initDatabase() {
       description TEXT,
       is_system BOOLEAN DEFAULT false,
       created_at TIMESTAMP DEFAULT NOW()
+    );
+  `);
+
+  // 18. 备份任务表（持久化后台任务状态）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS backup_tasks (
+      id VARCHAR(36) PRIMARY KEY,
+      type VARCHAR(20) NOT NULL DEFAULT 'backup',
+      status VARCHAR(20) NOT NULL DEFAULT 'pending',
+      progress INTEGER NOT NULL DEFAULT 0,
+      message TEXT DEFAULT '',
+      task_data JSONB DEFAULT '{}',
+      result JSONB DEFAULT NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
     );
   `);
 

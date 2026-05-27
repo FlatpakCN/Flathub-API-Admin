@@ -37,6 +37,7 @@ async function buildAppDetail(appId) {
       l.is_recommended,
       l.is_hidden,
       l.admin_note,
+      l.screenshots_zh,
       l.updated_at AS localized_updated_at
     FROM apps_original o
     LEFT JOIN apps_localized l ON o.app_id = l.app_id
@@ -67,12 +68,57 @@ async function buildAppDetail(appId) {
       ? JSON.parse(row.categories_zh) : row.categories_zh)
     : null;
 
-  // 本地化图片
+  // 解析截图管理数据：{ official: { hidden: boolean }[], custom: { url, caption }[] }
+  const screenshotsZh = row.screenshots_zh
+    ? (typeof row.screenshots_zh === 'string'
+      ? JSON.parse(row.screenshots_zh) : row.screenshots_zh)
+    : null;
+
+  // 本地化图片：仅返回本地资源，无则 null/[]，不暴露原始 Flathub 图片
   const localLogo = metadata._localLogo || null;
-  const localScreenshots = Array.isArray(metadata._localScreenshots) ? metadata._localScreenshots : [];
+
+  // 本地截图（完整结构，含所有尺寸的本地相对路径），优先于原始 Flathub 截图
+  const localScreenshots = (metadata._localScreenshots && Array.isArray(metadata._localScreenshots))
+    ? metadata._localScreenshots
+    : null;
+
+  // 构建截图数组：优先本地截图，回退原始截图，均需排除隐藏 + 追加自定义上传
+  let baseScreenshots = screenshots; // 原始 Flathub 截图
+  if (localScreenshots && localScreenshots.length > 0 && localScreenshots[0] && Array.isArray(localScreenshots[0].sizes)) {
+    // 本地截图可用（新格式），用它替换原始截图
+    baseScreenshots = localScreenshots;
+  }
+  let finalScreenshots = [];
+  if (screenshotsZh && typeof screenshotsZh === 'object' && !Array.isArray(screenshotsZh)) {
+    // 有截图管理数据：过滤隐藏的原始截图，追加自定义上传
+    // 前端格式：official = [{ hidden: boolean }, ...] → 计算隐藏索引
+    const official = Array.isArray(screenshotsZh.official) ? screenshotsZh.official : [];
+    const hiddenIndices = new Set();
+    official.forEach((item, idx) => { if (item && item.hidden) hiddenIndices.add(idx); });
+    const filtered = baseScreenshots.filter((_, i) => !hiddenIndices.has(i));
+    const custom = Array.isArray(screenshotsZh.custom) ? screenshotsZh.custom : [];
+    finalScreenshots = [
+      ...filtered,
+      ...custom.map(c => ({
+        sizes: [{
+          src: c.url,
+          scale: '1x',
+          width: '1280',
+          height: '720',
+        }],
+        caption: c.caption || '',
+        default: false,
+      })),
+    ];
+  } else {
+    // 无截图管理数据，返回原始/本地截图（全部显示）
+    finalScreenshots = baseScreenshots;
+  }
 
   // 构建兼容 Flathub 原生格式的响应
   // 规则：本地化字段（name_zh / summary_zh / description_zh）> 原始英文
+  //       图片：本地 LOGO 相对路径，无则 null
+  //       截图：本地截图（含所有尺寸）> 原始截图，均需隐藏过滤 + 自定义上传
   const detail = {
     type: row.type || 'desktop-application',
     id: row.app_id,
@@ -81,20 +127,11 @@ async function buildAppDetail(appId) {
     description: row.description_zh || row.description_en,
     developer_name: row.developer_name,
     project_license: row.project_license,
-    icon: localLogo || null,            // 仅返回本地 LOGO，无本地资源则为空
-    icons: [],                          // 不暴露远程图标
-    screenshots: localScreenshots.length > 0
-      ? localScreenshots.map((url, i) => ({
-          sizes: [{
-            src: url,
-            scale: '1x',
-            width: '1280',
-            height: '720',
-          }],
-          caption: screenshots[i]?.caption || '',
-          default: screenshots[i]?.default || false,
-        }))
-      : [],                             // 无本地截图时返回空数组
+    icon: localLogo, // 相对路径，无绝对 URL
+    icons: localLogo
+      ? [{ url: localLogo, width: 128, height: 128, scale: 1, type: 'remote' }]
+      : [],
+    screenshots: finalScreenshots,
     releases: releases,
     urls: urls,
     categories: categoriesZh || categories,
@@ -102,18 +139,6 @@ async function buildAppDetail(appId) {
     is_free_license: row.is_free_license || false,
     isMobileFriendly: row.is_mobile_friendly || false,
     is_eol: row.is_eol || false,
-    // 本地化图片信息，方便前端直接使用
-    _local: {
-      logo: localLogo,
-      screenshots: localScreenshots,
-    },
-    // 附加原始元数据，方便对比调试
-    _raw: {
-      name_en: row.name_en,
-      summary_en: row.summary_en,
-      description_en: row.description_en,
-      categories_en: categories,
-    },
   };
 
   return detail;
@@ -125,7 +150,7 @@ async function buildAppDetail(appId) {
  * @returns {object} { list, total }
  */
 async function getAppList(params) {
-  const { page = 1, pageSize = 20, keyword, localized, recommended, hidden, sortField, sortOrder, dataFilter } = params;
+  const { page = 1, pageSize = 20, keyword, localized, nameLocalized, recommended, hidden, sortField, sortOrder, dataFilter, hasLogo, screenshotStatus } = params;
   const offset = (page - 1) * pageSize;
 
   let where = [];
@@ -138,8 +163,13 @@ async function getAppList(params) {
     idx++;
   }
   if (localized === 'yes') {
-    where.push(`l.name_zh IS NOT NULL AND l.name_zh != ''`);
+    where.push(`(l.name_zh IS NOT NULL AND l.name_zh != '') OR (l.summary_zh IS NOT NULL AND l.summary_zh != '') OR (l.description_zh IS NOT NULL AND l.description_zh != '')`);
   } else if (localized === 'no') {
+    where.push(`(l.name_zh IS NULL OR l.name_zh = '') AND (l.summary_zh IS NULL OR l.summary_zh = '') AND (l.description_zh IS NULL OR l.description_zh = '')`);
+  }
+  if (nameLocalized === 'yes') {
+    where.push(`l.name_zh IS NOT NULL AND l.name_zh != ''`);
+  } else if (nameLocalized === 'no') {
     where.push(`(l.name_zh IS NULL OR l.name_zh = '')`);
   }
   if (recommended === 'true') {
@@ -156,6 +186,23 @@ async function getAppList(params) {
     where.push(`o.metadata->>'_localLogo' IS NOT NULL AND o.metadata->>'_localLogo' != ''`);
   } else if (dataFilter === 'screenshot') {
     where.push(`o.metadata->'_localScreenshots' IS NOT NULL AND jsonb_array_length(o.metadata->'_localScreenshots') > 0`);
+  }
+  // 新增 logo / 截图独立筛选（与 dataFilter 互不影响，可叠加使用）
+  if (hasLogo === 'yes') {
+    where.push(`o.metadata->>'_localLogo' IS NOT NULL AND o.metadata->>'_localLogo' != ''`);
+  } else if (hasLogo === 'no') {
+    where.push(`(o.metadata->>'_localLogo' IS NULL OR o.metadata->>'_localLogo' = '')`);
+  }
+  if (screenshotStatus === 'has') {
+    where.push(`o.metadata->'_localScreenshots' IS NOT NULL AND jsonb_array_length(o.metadata->'_localScreenshots') > 0`);
+  } else if (screenshotStatus === 'incomplete') {
+    // 原始截图存在但本地截图缺失或数量不足
+    where.push(`o.screenshots IS NOT NULL AND jsonb_array_length(o.screenshots) > 0`);
+    where.push(`(
+      o.metadata->'_localScreenshots' IS NULL
+      OR jsonb_array_length(o.metadata->'_localScreenshots') = 0
+      OR jsonb_array_length(o.metadata->'_localScreenshots') < jsonb_array_length(o.screenshots)
+    )`);
   }
 
   const whereClause = where.length > 0 ? 'WHERE ' + where.join(' AND ') : '';
@@ -214,7 +261,7 @@ async function getDashboardStats() {
 
   // 已汉化数量
   const localizedApps = await pool.query(
-    `SELECT COUNT(*) AS count FROM apps_localized WHERE name_zh IS NOT NULL AND name_zh != ''`
+    `SELECT COUNT(*) AS count FROM apps_localized WHERE (name_zh IS NOT NULL AND name_zh != '') OR (summary_zh IS NOT NULL AND summary_zh != '') OR (description_zh IS NOT NULL AND description_zh != '')`
   );
 
   // 最近同步时间

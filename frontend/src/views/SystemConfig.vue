@@ -42,6 +42,22 @@
 
         <a-divider />
 
+        <h4>DeepSeek AI 配置</h4>
+        <a-form-item label="API Key">
+          <a-input-password v-model:value="configForm.deepseekApiKey" placeholder="sk-..." />
+        </a-form-item>
+        <a-form-item label="API Base URL">
+          <a-input v-model:value="configForm.deepseekApiBase" placeholder="https://api.deepseek.com" />
+        </a-form-item>
+        <a-form-item label="Model">
+          <a-input v-model:value="configForm.deepseekModel" placeholder="deepseek-chat" />
+        </a-form-item>
+        <a-form-item>
+          <a-button type="primary" @click="handleSaveDeepSeek">保存 DeepSeek 配置</a-button>
+        </a-form-item>
+
+        <a-divider />
+
         <h4>系统信息</h4>
         <a-descriptions :column="1" size="small">
           <a-descriptions-item label="系统版本">v1.0.0</a-descriptions-item>
@@ -61,7 +77,7 @@
             :loading="backupCreating"
             @click="handleCreateBackup"
           >
-            创建备份
+            {{ backupCreating ? '提交中...' : '创建备份' }}
           </a-button>
           <a-button
             style="margin-left: 8px"
@@ -85,6 +101,57 @@
           </a-button>
         </a-col>
       </a-row>
+
+      <!-- 任务面板 -->
+      <a-card
+        v-if="backupTasks.length > 0"
+        title="备份任务"
+        size="small"
+        style="margin-bottom: 16px; background: #fafafa"
+      >
+        <a-list :data-source="backupTasks" size="small">
+          <template #renderItem="{ item }">
+            <a-list-item>
+              <a-list-item-meta>
+                <template #title>
+                  <span>
+                    <a-tag :color="statusColor(item.status)">{{ statusLabel(item) }}</a-tag>
+                    <span>{{ item.type === 'backup' ? '备份' : '恢复' }}</span>
+                    <span style="color: #999; font-size: 12px; margin-left: 8px">
+                      {{ new Date(item.created_at).toLocaleString() }}
+                    </span>
+                  </span>
+                </template>
+                <template #description>
+                  <div style="display: flex; align-items: center; gap: 12px">
+                    <a-progress
+                      v-if="item.status === 'running' || item.status === 'pending'"
+                      :percent="item.progress"
+                      size="small"
+                      style="width: 200px; margin: 0"
+                    />
+                    <span v-else style="font-size: 12px">{{ item.message }}</span>
+                    <span v-if="item.result?.filename" style="font-size: 12px; color: #666">
+                      文件: {{ item.result.filename }}
+                      （{{ item.result.sizeText }}）
+                    </span>
+                    <a-button
+                      v-if="item.status === 'failed' || item.status === 'completed'"
+                      type="link"
+                      size="small"
+                      danger
+                      @click="handleDeleteTask(item.id)"
+                    >
+                      删除记录
+                    </a-button>
+                  </div>
+                </template>
+              </a-list-item-meta>
+            </a-list-item>
+          </template>
+        </a-list>
+      </a-card>
+
       <!-- 上传进度条 -->
       <a-row v-if="uploadProgress > 0 && uploadProgress < 100" :gutter="[12, 12]" style="margin-bottom: 16px">
         <a-col :span="12">
@@ -138,7 +205,7 @@
 </template>
 
 <script setup>
-import { reactive, ref, onMounted } from 'vue';
+import { reactive, ref, onMounted, onUnmounted } from 'vue';
 import admin from '../api/admin';
 import { message } from 'ant-design-vue';
 
@@ -153,7 +220,105 @@ const configForm = reactive({
   syncEnabled: false,
   syncConcurrency: 3,
   syncNextRun: null,
+  // DeepSeek 配置
+  deepseekApiKey: '',
+  deepseekApiBase: '',
+  deepseekModel: '',
 });
+
+// ===== 任务面板 =====
+const backupTasks = ref([]);
+let taskPollTimer = null;
+
+function statusColor(status) {
+  const map = { pending: 'default', running: 'processing', completed: 'success', failed: 'error' };
+  return map[status] || 'default';
+}
+
+function statusLabel(item) {
+  const statusMap = {
+    pending: '等待中',
+    running: `${item.progress}%`,
+    completed: '已完成',
+    failed: '失败',
+  };
+  return statusMap[item.status] || item.status;
+}
+
+async function loadBackupTasks() {
+  try {
+    const res = await admin.listBackupTasks();
+    if (res?.code === 0) {
+      backupTasks.value = res.data || [];
+
+      // 检查是否有正在执行的任务
+      const hasActive = backupTasks.value.some(t => t.status === 'running' || t.status === 'pending');
+      if (hasActive) {
+        startTaskPolling();
+      } else {
+        stopTaskPolling();
+      }
+    }
+  } catch (err) {
+    console.error('获取任务列表失败:', err.message);
+  }
+}
+
+function startTaskPolling() {
+  if (taskPollTimer) return;
+  taskPollTimer = setInterval(async () => {
+    await loadBackupTasks();
+
+    // 检查是否所有任务都结束了
+    const hasActive = backupTasks.value.some(t => t.status === 'running' || t.status === 'pending');
+    if (!hasActive) {
+      stopTaskPolling();
+      // 如果有新完成的备份任务，刷新文件列表
+      const hasNewCompleted = backupTasks.value.some(
+        t => t.type === 'backup' && t.status === 'completed'
+      );
+      if (hasNewCompleted) {
+        await loadBackups();
+      }
+    }
+  }, 2000);
+}
+
+function stopTaskPolling() {
+  if (taskPollTimer) {
+    clearInterval(taskPollTimer);
+    taskPollTimer = null;
+  }
+}
+
+async function handleDeleteTask(id) {
+  try {
+    const res = await admin.deleteBackupTask(id);
+    if (res?.code === 0) {
+      backupTasks.value = backupTasks.value.filter(t => t.id !== id);
+    }
+  } catch (err) {
+    console.error('删除任务失败:', err.message);
+  }
+}
+
+// ===== DeepSeek 配置保存 =====
+async function handleSaveDeepSeek() {
+  try {
+    const res = await admin.updateSystemConfig({
+      deepseek_api_key: configForm.deepseekApiKey,
+      deepseek_api_base: configForm.deepseekApiBase,
+      deepseek_model: configForm.deepseekModel,
+    });
+    if (res?.code === 0) {
+      message.success('DeepSeek 配置保存成功');
+    } else {
+      message.error(res?.message || '保存失败');
+    }
+  } catch (err) {
+    message.error('保存 DeepSeek 配置失败: ' + (err.message || '未知错误'));
+  }
+}
 
 onMounted(async () => {
   try {
@@ -165,9 +330,27 @@ onMounted(async () => {
       configForm.syncNextRun = res.data.nextRun || null;
     }
   } catch (err) {
-    console.error('加载配置失败:', err.message);
+    console.error('加载同步配置失败:', err.message);
   }
+
+  // 加载 DeepSeek 配置
+  try {
+    const sysRes = await admin.getSystemConfig();
+    if (sysRes?.data) {
+      configForm.deepseekApiKey = sysRes.data.deepseek_api_key || '';
+      configForm.deepseekApiBase = sysRes.data.deepseek_api_base || '';
+      configForm.deepseekModel = sysRes.data.deepseek_model || '';
+    }
+  } catch (err) {
+    console.error('加载系统配置失败:', err.message);
+  }
+
   loadBackups();
+  loadBackupTasks();
+});
+
+onUnmounted(() => {
+  stopTaskPolling();
 });
 
 // ===== 备份功能 =====
@@ -204,13 +387,14 @@ async function handleCreateBackup() {
   try {
     const res = await admin.createBackup();
     if (res?.code === 0) {
-      message.success('备份创建成功');
-      await loadBackups();
+      message.success('备份任务已提交，正在后台执行...');
+      // 添加到任务列表并开始轮询
+      await loadBackupTasks();
     } else {
-      message.error(res?.message || '备份创建失败');
+      message.error(res?.message || '备份任务提交失败');
     }
   } catch (err) {
-    message.error('备份创建失败: ' + (err.message || '未知错误'));
+    message.error('备份任务提交失败: ' + (err.message || '未知错误'));
   } finally {
     backupCreating.value = false;
   }
@@ -271,12 +455,13 @@ async function handleRestoreBackup(filename) {
   try {
     const res = await admin.restoreBackup(filename);
     if (res?.code === 0) {
-      message.success('数据恢复成功，应用管理页面数据已恢复为备份版本');
+      message.success('恢复任务已提交，正在后台执行...');
+      await loadBackupTasks();
     } else {
-      message.error(res?.message || '数据恢复失败');
+      message.error(res?.message || '数据恢复任务提交失败');
     }
   } catch (err) {
-    message.error('数据恢复失败: ' + (err.message || '未知错误'));
+    message.error('数据恢复任务提交失败: ' + (err.message || '未知错误'));
   } finally {
     restoringFilename.value = '';
   }

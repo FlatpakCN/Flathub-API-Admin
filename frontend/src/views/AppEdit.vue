@@ -145,13 +145,14 @@
               </a-form-item>
               <a-form-item>
                 <a-space>
-                  <a-button type="primary" @click="handleSave" :loading="saving">保存</a-button>
-                  <a-popconfirm title="确定要重置为原始英文数据吗？这将清空所有本地化内容。" @confirm="handleReset">
-                    <a-button danger>一键重置</a-button>
-                  </a-popconfirm>
-                  <a-button @click="showApiPreview">API 输出预览</a-button>
-                  <a-button @click="goBack">返回</a-button>
-                </a-space>
+                <a-button type="primary" @click="handleSave" :loading="saving">保存</a-button>
+                <a-popconfirm title="确定要重置为原始英文数据吗？这将清空所有本地化内容。" @confirm="handleReset">
+                  <a-button danger>一键重置</a-button>
+                </a-popconfirm>
+                <a-button type="dashed" @click="handleAiTranslate" :loading="aiTranslating">🤖 AI 生成</a-button>
+                <a-button @click="showApiPreview">API 输出预览</a-button>
+                <a-button @click="goBack">返回</a-button>
+              </a-space>
               </a-form-item>
             </a-form>
           </a-col>
@@ -244,7 +245,7 @@
 
         <!-- 截图大图预览 Modal -->
         <a-modal
-          v-model:visible="previewVisible"
+          v-model:open="previewVisible"
           :footer="null"
           width="800px"
           centered
@@ -255,7 +256,7 @@
 
         <!-- API 输出预览 Modal -->
         <a-modal
-          v-model:visible="apiPreviewVisible"
+          v-model:open="apiPreviewVisible"
           title="API 输出预览（本地化后）"
           width="800px"
           centered
@@ -289,6 +290,7 @@ const appId = route.params.appId;
 
 const loading = ref(false);
 const saving = ref(false);
+const aiTranslating = ref(false);
 const logoUploading = ref(false);
 
 // 截图大图预览
@@ -385,11 +387,23 @@ function urlLabel(key) {
 }
 
 /**
- * 获取官方截图显示 URL：仅使用本地截图，无远程回退
+ * 获取官方截图显示 URL：
+ * 1. 优先使用本地截图（新格式：{ sizes: [{ src, ... }], ... } 或旧格式：URL 字符串）
+ * 2. 回退使用原始 Flathub 截图 URL
  */
 function getOfficialScreenshotUrl(ss, idx) {
-  if (original.localScreenshots && original.localScreenshots[idx]) {
-    return API_BASE + original.localScreenshots[idx];
+  const localSs = original.localScreenshots?.[idx];
+  if (localSs) {
+    if (typeof localSs === 'string') {
+      // 旧格式：直接是 URL 字符串
+      return API_BASE + localSs;
+    }
+    // 新格式：从 sizes 中取第一张
+    const src = localSs.sizes?.[0]?.src;
+    if (src) {
+      if (src.startsWith('http://') || src.startsWith('https://')) return src;
+      return API_BASE + src;
+    }
   }
   return '';
 }
@@ -483,6 +497,26 @@ async function handleReset() {
     await loadApp();
   } catch (err) {
     message.error('重置失败: ' + err.message);
+  }
+}
+
+/** AI 智能生成中文本地化数据 */
+async function handleAiTranslate() {
+  aiTranslating.value = true;
+  try {
+    const res = await admin.aiTranslate(appId);
+    if (res?.data) {
+      if (res.data.name_zh) form.name_zh = res.data.name_zh;
+      if (res.data.summary_zh) form.summary_zh = res.data.summary_zh;
+      if (res.data.description_zh) form.description_zh = res.data.description_zh;
+      message.success('AI 生成成功，请检查并保存');
+    } else {
+      message.error('AI 返回数据为空');
+    }
+  } catch (err) {
+    message.error('AI 生成失败: ' + err.message);
+  } finally {
+    aiTranslating.value = false;
   }
 }
 

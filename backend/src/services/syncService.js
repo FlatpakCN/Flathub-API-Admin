@@ -259,13 +259,12 @@ async function fullSync(concurrency, dataFilter, contentRange) {
           ssList.length > 0 ? downloadScreenshots(appId, ssList) : Promise.resolve([]),
         ]);
         const localLogo = logoResult.localUrl;
-        const localScreenshots = ssResults.map(s => s.localUrl).filter(Boolean);
-        if (localLogo || localScreenshots.length > 0) {
+        if (localLogo || (Array.isArray(ssResults) && ssResults.length > 0)) {
           await pool.query(`
             UPDATE apps_original SET
               metadata = metadata || $1::jsonb
             WHERE app_id = $2
-          `, [JSON.stringify({ _localLogo: localLogo, _localScreenshots: localScreenshots }), appId]);
+          `, [JSON.stringify({ _localLogo: localLogo, _localScreenshots: ssResults }), appId]);
         }
       }
     } catch (err) {
@@ -615,13 +614,12 @@ async function incrementalSync(concurrency, dataFilter, contentRange) {
               ssList.length > 0 ? downloadScreenshots(appId, ssList) : Promise.resolve([]),
             ]);
             const localLogo = logoResult.localUrl;
-            const localScreenshots = ssResults.map(s => s.localUrl).filter(Boolean);
-            if (localLogo || localScreenshots.length > 0) {
+            if (localLogo || (Array.isArray(ssResults) && ssResults.length > 0)) {
               await pool.query(`
                 UPDATE apps_original SET
                   metadata = metadata || $1::jsonb
                 WHERE app_id = $2
-              `, [JSON.stringify({ _localLogo: localLogo, _localScreenshots: localScreenshots }), appId]);
+              `, [JSON.stringify({ _localLogo: localLogo, _localScreenshots: ssResults }), appId]);
             }
           }
         } catch (err) {

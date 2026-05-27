@@ -6,6 +6,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('../config/database');
 const config = require('../config');
+const { success, fail } = require('../utils/response');
 
 const authController = {
   /** 登录 */
@@ -13,7 +14,7 @@ const authController = {
     try {
       const { username, password } = req.body;
       if (!username || !password) {
-        return res.status(400).json({ code: 400, message: '用户名和密码不能为空' });
+        return fail(res, '用户名和密码不能为空', 400, 400);
       }
 
       // 查询用户
@@ -23,20 +24,20 @@ const authController = {
       );
 
       if (rows.length === 0) {
-        return res.status(401).json({ code: 401, message: '用户名或密码错误' });
+        return fail(res, '用户名或密码错误', 401, 401);
       }
 
       const user = rows[0];
 
       // 检查账号状态
       if (user.status !== 'active') {
-        return res.status(403).json({ code: 403, message: '账号已被禁用，请联系管理员' });
+        return fail(res, '账号已被禁用，请联系管理员', 403, 403);
       }
 
       // 验证密码
       const valid = await bcrypt.compare(password, user.password_hash);
       if (!valid) {
-        return res.status(401).json({ code: 401, message: '用户名或密码错误' });
+        return fail(res, '用户名或密码错误', 401, 401);
       }
 
       // 生成 JWT
@@ -65,20 +66,7 @@ const authController = {
         [user.id, user.username, user.id.toString(), ip]
       );
 
-      res.json({
-        code: 0,
-        message: '登录成功',
-        data: {
-          token,
-          user: {
-            id: user.id,
-            username: user.username,
-            displayName: user.display_name,
-            isSuperAdmin: user.is_super_admin,
-            roleId: user.role_id,
-          },
-        },
-      });
+      success(res, { token, user: { id: user.id, username: user.username, displayName: user.display_name, isSuperAdmin: user.is_super_admin, roleId: user.role_id } }, '登录成功');
     } catch (err) {
       next(err);
     }
@@ -97,10 +85,10 @@ const authController = {
       );
 
       if (rows.length === 0) {
-        return res.status(404).json({ code: 404, message: '用户不存在' });
+        return fail(res, '用户不存在', 404, 404);
       }
 
-      res.json({ code: 0, data: rows[0] });
+      success(res, rows[0]);
     } catch (err) {
       next(err);
     }
@@ -111,10 +99,10 @@ const authController = {
     try {
       const { oldPassword, newPassword } = req.body;
       if (!oldPassword || !newPassword) {
-        return res.status(400).json({ code: 400, message: '旧密码和新密码不能为空' });
+        return fail(res, '旧密码和新密码不能为空', 400, 400);
       }
       if (newPassword.length < 6) {
-        return res.status(400).json({ code: 400, message: '新密码长度不能少于6位' });
+        return fail(res, '新密码长度不能少于6位', 400, 400);
       }
 
       const { rows } = await pool.query(
@@ -122,12 +110,12 @@ const authController = {
         [req.user.id]
       );
       if (rows.length === 0) {
-        return res.status(404).json({ code: 404, message: '用户不存在' });
+        return fail(res, '用户不存在', 404, 404);
       }
 
       const valid = await bcrypt.compare(oldPassword, rows[0].password_hash);
       if (!valid) {
-        return res.status(400).json({ code: 400, message: '旧密码错误' });
+        return fail(res, '旧密码错误', 400, 400);
       }
 
       const hash = await bcrypt.hash(newPassword, 10);
@@ -136,7 +124,7 @@ const authController = {
         req.user.id,
       ]);
 
-      res.json({ code: 0, message: '密码修改成功' });
+      success(res, null, '密码修改成功');
     } catch (err) {
       next(err);
     }

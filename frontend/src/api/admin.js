@@ -50,7 +50,7 @@ const admin = {
     return request.get('/admin/collection/localized');
   },
   updateCollectionLocalized(data) {
-    return request.put('/admin/collection/localized', { data });
+    return request.put('/admin/collection/localized', data);
   },
 
   // ===== 精选应用本地化 =====
@@ -58,7 +58,7 @@ const admin = {
     return request.get('/admin/app-picks/localized');
   },
   updateAppPicksLocalized(data) {
-    return request.put('/admin/app-picks/localized', { data });
+    return request.put('/admin/app-picks/localized', data);
   },
 
   // ===== 同步管理 =====
@@ -160,15 +160,40 @@ const admin = {
     return request.delete(`/admin/app/${encodeURIComponent(appId)}/screenshot`, { data });
   },
 
+  // ===== AI 翻译 =====
+  aiTranslate(appId) {
+    return request.post(`/admin/app/${encodeURIComponent(appId)}/ai-translate`);
+  },
+  batchAiTranslate(appIds) {
+    return request.post('/admin/apps/batch-ai-translate', { app_ids: appIds });
+  },
+  startAllAiTranslate() {
+    return request.post('/admin/apps/ai-translate-all');
+  },
+  getAiTranslateStatus(jobId) {
+    return request.get(`/admin/apps/ai-translate-status/${encodeURIComponent(jobId)}`);
+  },
+  cancelAiTranslate(jobId) {
+    return request.post('/admin/apps/ai-translate-cancel', { jobId });
+  },
+
+  // ===== 系统配置 =====
+  getSystemConfig() {
+    return request.get('/admin/system/config');
+  },
+  updateSystemConfig(data) {
+    return request.put('/admin/system/config', data);
+  },
+
   // ===== 数据备份与恢复 =====
   createBackup() {
-    return request.post('/admin/backup/create');
+    return request.post('/admin/backup/task');
   },
   listBackups() {
     return request.get('/admin/backup/list');
   },
   restoreBackup(filename) {
-    return request.post('/admin/backup/restore', { filename });
+    return request.post('/admin/backup/restore-task', { filename });
   },
   deleteBackup(filename) {
     return request.delete(`/admin/backup/${encodeURIComponent(filename)}`);
@@ -179,6 +204,17 @@ const admin = {
       timeout: 600000,
       onUploadProgress: onProgress,
     });
+  },
+
+  // ===== 备份任务管理 =====
+  listBackupTasks() {
+    return request.get('/admin/backup/tasks');
+  },
+  getBackupTask(taskId) {
+    return request.get(`/admin/backup/task/${encodeURIComponent(taskId)}`);
+  },
+  deleteBackupTask(taskId) {
+    return request.delete(`/admin/backup/task/${encodeURIComponent(taskId)}`);
   },
 };
 

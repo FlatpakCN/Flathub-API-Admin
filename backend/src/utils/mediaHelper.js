@@ -64,8 +64,9 @@ async function downloadLogo(appId, iconUrl) {
 }
 
 /**
- * 下载应用截图
- * @returns {Array<{localUrl: string|null, originalUrl: string, width: string}>}
+ * 下载应用截图（所有尺寸）
+ * 将 Flathub 截图的每个尺寸都下载到本地，使用原始文件名
+ * @returns {Array<{sizes: Array<{src, scale, width, height}>, caption, default}>}
  */
 async function downloadScreenshots(appId, screenshots) {
   const { ssDir } = ensureAppDirs(appId);
@@ -79,17 +80,41 @@ async function downloadScreenshots(appId, screenshots) {
   for (let i = 0; i < screenshots.length; i++) {
     const ss = screenshots[i];
     if (!ss?.sizes?.length) {
-      results.push({ localUrl: null, originalUrl: '', width: '' });
+      results.push({ sizes: [], caption: ss?.caption || '', default: ss?.default || false });
       continue;
     }
-    // 优先取 624 宽度，其次最小宽度（缩略图质量适中）
-    const sorted = [...ss.sizes].sort((a, b) => parseInt(a.width) - parseInt(b.width));
-    const thumb = sorted.find((s) => s.width === '624') || sorted[0];
-    const { localUrl } = await downloadFile(thumb.src, ssDir, `screenshot_${i}`);
+
+    const localSizes = [];
+    for (const size of ss.sizes) {
+      if (!size.src) continue;
+      const urlPath = new URL(size.src).pathname;
+      const fileName = path.basename(urlPath); // 如 "image-1_1248x702@1.png"
+      const fullPath = path.join(ssDir, fileName);
+
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 20000);
+        const response = await fetch(size.src, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        if (response.ok) {
+          const buffer = Buffer.from(await response.arrayBuffer());
+          fs.writeFileSync(fullPath, buffer);
+          // 返回相对路径（相对 backend/）
+          const rel = '/' + path.relative(path.resolve(__dirname, '../../'), fullPath).replace(/\\/g, '/');
+          localSizes.push({ src: rel, scale: size.scale, width: size.width, height: size.height });
+        } else {
+          // 下载失败则保留原始 URL 作为兜底
+          localSizes.push({ src: size.src, scale: size.scale, width: size.width, height: size.height });
+        }
+      } catch {
+        localSizes.push({ src: size.src, scale: size.scale, width: size.width, height: size.height });
+      }
+    }
+
     results.push({
-      localUrl,
-      originalUrl: thumb.src,
-      width: thumb.width,
+      sizes: localSizes,
+      caption: ss.caption || '',
+      default: ss.default || false,
     });
   }
   return results;

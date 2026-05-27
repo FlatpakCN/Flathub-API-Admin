@@ -10,6 +10,10 @@ node_modules/
 dist/
 build/
 
+# Backup & upload files (auto-generated)
+backend/backups/
+backend/uploads/
+
 # IDE
 .vscode/
 .idea/

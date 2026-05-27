@@ -5,8 +5,76 @@
 const pool = require('../config/database');
 const { getAppList, buildAppDetail, getDashboardStats } = require('../services/appService');
 const { success, paginate, fail } = require('../utils/response');
+const { parseJson } = require('../utils/json');
 const fs = require('fs');
 const path = require('path');
+
+/**
+ * 后台翻译任务队列（内存存储）
+ * jobId -> { status, total, processed, successCount, errorCount, errors, pending, cancelled }
+ */
+const translationJobs = {};
+let jobIdCounter = 0;
+
+/**
+ * 后台处理单个应用的翻译并保存
+ */
+async function translateSingleApp(appId) {
+  const { translateAppData } = require('../services/aiService');
+  const { rows } = await pool.query(
+    'SELECT app_id, name_en, summary_en, description_en FROM apps_original WHERE app_id = $1',
+    [appId]
+  );
+  if (rows.length === 0) return { status: 'skipped' };
+
+  const translated = await translateAppData(rows[0]);
+  await pool.query(`
+    INSERT INTO apps_localized (app_id, summary_zh, description_zh, updated_at)
+    VALUES ($1, $2, $3, NOW())
+    ON CONFLICT (app_id) DO UPDATE SET
+      summary_zh = EXCLUDED.summary_zh,
+      description_zh = EXCLUDED.description_zh,
+      updated_at = NOW()
+  `, [appId, translated.summary_zh || null, translated.description_zh || null]);
+  return { status: 'success' };
+}
+
+/**
+ * 后台轮询处理下一批（10条）
+ */
+async function processNextBatch(jobId) {
+  const job = translationJobs[jobId];
+  if (!job || job.cancelled) return;
+
+  const batch = job.pending.splice(0, 10);
+  if (batch.length === 0) {
+    job.status = 'completed';
+    job.finishedAt = new Date().toISOString();
+    console.log(`[TranslateJob ${jobId}] 全部完成: ${job.successCount}/${job.total} 成功`);
+    return;
+  }
+
+  job.status = 'running';
+  job.currentBatch = batch;
+  console.log(`[TranslateJob ${jobId}] 开始批次 ${job.processed + 1}-${Math.min(job.processed + batch.length, job.total)} (${batch.length}条)`);
+
+  // 并行处理当前批次的所有应用
+  await Promise.all(batch.map(async (appId) => {
+    try {
+      const result = await translateSingleApp(appId);
+      if (result.status === 'success') job.successCount++;
+    } catch (e) {
+      job.errorCount++;
+      job.errors.push({ app_id: appId, message: e.message });
+      console.error(`[TranslateJob ${jobId}] ${appId} 失败: ${e.message}`);
+    }
+  }));
+
+  job.processed += batch.length;
+
+  // 延时 1.5 秒后处理下一批，避免请求过快
+  setTimeout(() => processNextBatch(jobId), 1500);
+}
 
 /**
  * GET /api/admin/dashboard/stats
@@ -28,25 +96,23 @@ async function dashboardStats(req, res) {
  */
 async function listApps(req, res) {
   try {
-    const { page = 1, pageSize = 20, keyword, localized, recommended, hidden, sortField, sortOrder, dataFilter } = req.query;
+    const { page = 1, pageSize = 20, keyword, localized, nameLocalized, recommended, hidden, sortField, sortOrder, dataFilter, hasLogo, screenshotStatus } = req.query;
     const result = await getAppList({
       page: parseInt(page, 10),
       pageSize: parseInt(pageSize, 10),
       keyword,
       localized,
+      nameLocalized,
       recommended,
       hidden,
       sortField,
       sortOrder,
       dataFilter,
+      hasLogo,
+      screenshotStatus,
     });
 
     // 解析 JSONB 字段
-    const parseJson = (val) => {
-      if (!val) return null;
-      if (typeof val === 'string') return JSON.parse(val);
-      return val;
-    };
     const list = (result.list || []).map((row) => {
       const metadata = parseJson(row.metadata) || {};
       // 从 metadata 中提取图标（仅本地，不涉及 Flathub 远程图标）
@@ -104,11 +170,6 @@ async function getApp(req, res) {
 
     // 解析 JSONB 字段
     const row = result.rows[0];
-    const parseJson = (val) => {
-      if (!val) return null;
-      if (typeof val === 'string') return JSON.parse(val);
-      return val;
-    };
 
     row.categories = parseJson(row.categories);
     row.screenshots = parseJson(row.screenshots);
@@ -125,11 +186,11 @@ async function getApp(req, res) {
     row.syncedLogo = metadata._localLogo || null;      // 本地同步的官方LOGO
     row.customLogo = metadata._customLogo || null;      // 自定义上传LOGO
     row.localScreenshots = Array.isArray(metadata._localScreenshots) ? metadata._localScreenshots : [];
-    // screenshots_zh 存储截图管理数据：{ officialHidden: number[], custom: { url, caption }[] }
+    // screenshots_zh 存储截图管理数据：{ official: { hidden: boolean }[], custom: { url, caption }[] }
     if (row.screenshots_zh && typeof row.screenshots_zh === 'object' && !Array.isArray(row.screenshots_zh)) {
       // 保留原格式兼容
     } else if (!row.screenshots_zh) {
-      row.screenshots_zh = { officialHidden: [], custom: [] };
+      row.screenshots_zh = { official: [], custom: [] };
     }
 
     return success(res, row);
@@ -158,15 +219,15 @@ async function localizeApp(req, res) {
       INSERT INTO apps_localized (app_id, name_zh, summary_zh, description_zh, categories_zh, custom_tags, is_recommended, is_hidden, admin_note, screenshots_zh, updated_at)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
       ON CONFLICT (app_id) DO UPDATE SET
-        name_zh = COALESCE(EXCLUDED.name_zh, apps_localized.name_zh),
-        summary_zh = COALESCE(EXCLUDED.summary_zh, apps_localized.summary_zh),
-        description_zh = COALESCE(EXCLUDED.description_zh, apps_localized.description_zh),
-        categories_zh = COALESCE(EXCLUDED.categories_zh, apps_localized.categories_zh),
-        custom_tags = COALESCE(EXCLUDED.custom_tags, apps_localized.custom_tags),
-        is_recommended = COALESCE(EXCLUDED.is_recommended, apps_localized.is_recommended),
-        is_hidden = COALESCE(EXCLUDED.is_hidden, apps_localized.is_hidden),
-        admin_note = COALESCE(EXCLUDED.admin_note, apps_localized.admin_note),
-        screenshots_zh = COALESCE(EXCLUDED.screenshots_zh, apps_localized.screenshots_zh),
+        name_zh = EXCLUDED.name_zh,
+        summary_zh = EXCLUDED.summary_zh,
+        description_zh = EXCLUDED.description_zh,
+        categories_zh = EXCLUDED.categories_zh,
+        custom_tags = EXCLUDED.custom_tags,
+        is_recommended = EXCLUDED.is_recommended,
+        is_hidden = EXCLUDED.is_hidden,
+        admin_note = EXCLUDED.admin_note,
+        screenshots_zh = EXCLUDED.screenshots_zh,
         updated_at = NOW()
     `, [
       app_id,
@@ -625,7 +686,7 @@ async function uploadScreenshot(req, res) {
     const cur = await pool.query(
       `SELECT screenshots_zh FROM apps_localized WHERE app_id = $1`, [app_id]
     );
-    let zh = { officialHidden: [], custom: [] };
+    let zh = { official: [], custom: [] };
     if (cur.rows.length > 0 && cur.rows[0].screenshots_zh) {
       try {
         const parsed = typeof cur.rows[0].screenshots_zh === 'string'
@@ -633,6 +694,8 @@ async function uploadScreenshot(req, res) {
         if (parsed && typeof parsed === 'object') zh = parsed;
       } catch { /* ignore */ }
     }
+    // 确保 official 存在（首次保存或旧格式兼容）
+    if (!Array.isArray(zh.official)) zh.official = [];
 
     zh.custom = zh.custom || [];
     zh.custom.push({ url: relPath });
@@ -662,7 +725,7 @@ async function deleteCustomScreenshot(req, res) {
     const cur = await pool.query(
       `SELECT screenshots_zh FROM apps_localized WHERE app_id = $1`, [app_id]
     );
-    let zh = { officialHidden: [], custom: [] };
+    let zh = { official: [], custom: [] };
     if (cur.rows.length > 0 && cur.rows[0].screenshots_zh) {
       try {
         const parsed = typeof cur.rows[0].screenshots_zh === 'string'
@@ -670,6 +733,8 @@ async function deleteCustomScreenshot(req, res) {
         if (parsed && typeof parsed === 'object') zh = parsed;
       } catch { /* ignore */ }
     }
+    // 确保 official 存在
+    if (!Array.isArray(zh.official)) zh.official = [];
     zh.custom = (zh.custom || []).filter(c => c.url !== url);
     zh.custom = zh.custom.filter(c => c.url);
 
@@ -888,6 +953,262 @@ async function getMetaAssociatedApps(req, res) {
   }
 }
 
+/**
+ * GET /api/admin/system/config
+ * 获取系统配置（sync_* 和 deepseek_* 等所有配置项）
+ */
+async function getSystemConfig(req, res) {
+  try {
+    const result = await pool.query('SELECT key, value FROM system_config');
+    const config = {};
+    for (const row of result.rows) {
+      config[row.key] = row.value;
+    }
+    return success(res, config);
+  } catch (err) {
+    console.error('[Admin] getSystemConfig error:', err.message);
+    return fail(res, '获取系统配置失败');
+  }
+}
+
+/**
+ * PUT /api/admin/system/config
+ * 更新系统配置（DeepSeek AI 配置等）
+ */
+async function updateSystemConfig(req, res) {
+  try {
+    const { deepseek_api_key, deepseek_api_base, deepseek_model } = req.body;
+    const updates = [];
+
+    if (deepseek_api_key !== undefined) {
+      updates.push(pool.query(
+        `INSERT INTO system_config (key, value, remark) VALUES ('deepseek_api_key', $1, 'DeepSeek API Key')
+         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        [deepseek_api_key]
+      ));
+    }
+    if (deepseek_api_base !== undefined) {
+      updates.push(pool.query(
+        `INSERT INTO system_config (key, value, remark) VALUES ('deepseek_api_base', $1, 'DeepSeek API Base URL')
+         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        [deepseek_api_base]
+      ));
+    }
+    if (deepseek_model !== undefined) {
+      updates.push(pool.query(
+        `INSERT INTO system_config (key, value, remark) VALUES ('deepseek_model', $1, 'DeepSeek 模型名称')
+         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        [deepseek_model]
+      ));
+    }
+
+    await Promise.all(updates);
+    return success(res, null, '系统配置保存成功');
+  } catch (err) {
+    console.error('[Admin] updateSystemConfig error:', err.message);
+    return fail(res, '保存系统配置失败');
+  }
+}
+
+/**
+ * POST /api/admin/app/:appId/ai-translate
+ * 使用 AI 对应用元数据进行汉化
+ */
+async function aiTranslate(req, res) {
+  try {
+    const { appId } = req.params;
+    const { translateAppData } = require('../services/aiService');
+
+    // 从 apps_original 获取原始英文数据
+    const { rows } = await pool.query(
+      `SELECT app_id, name_en, summary_en, description_en FROM apps_original WHERE app_id = $1`,
+      [appId]
+    );
+    if (rows.length === 0) {
+      return fail(res, '应用不存在', 404);
+    }
+
+    const appData = rows[0];
+    const result = await translateAppData(appData);
+
+    // 自动保存到 apps_localized
+    await pool.query(`
+      INSERT INTO apps_localized (app_id, summary_zh, description_zh, updated_at)
+      VALUES ($1, $2, $3, NOW())
+      ON CONFLICT (app_id) DO UPDATE SET
+        summary_zh = EXCLUDED.summary_zh,
+        description_zh = EXCLUDED.description_zh,
+        updated_at = NOW()
+    `, [appId, result.summary_zh || null, result.description_zh || null]);
+
+    return success(res, result);
+  } catch (err) {
+    console.error('[Admin] aiTranslate error:', err.message);
+    return fail(res, err.message || 'AI 翻译失败');
+  }
+}
+
+/**
+ * POST /api/admin/apps/batch-ai-translate
+ * 批量 AI 翻译并自动保存
+ */
+async function batchAiTranslate(req, res) {
+  try {
+    const { app_ids } = req.body;
+    if (!app_ids || !Array.isArray(app_ids) || app_ids.length === 0) {
+      return fail(res, '请提供应用 ID 列表', 400);
+    }
+
+    const { translateAppData } = require('../services/aiService');
+    const results = [];
+
+    for (const appId of app_ids) {
+      try {
+        const { rows } = await pool.query(
+          'SELECT app_id, name_en, summary_en, description_en FROM apps_original WHERE app_id = $1',
+          [appId]
+        );
+        if (rows.length === 0) {
+          results.push({ app_id: appId, status: 'skipped', message: '应用不存在' });
+          continue;
+        }
+
+        const appData = rows[0];
+        const translated = await translateAppData(appData);
+
+        // 直接自动保存到 apps_localized
+        await pool.query(`
+          INSERT INTO apps_localized (app_id, summary_zh, description_zh, updated_at)
+          VALUES ($1, $2, $3, NOW())
+          ON CONFLICT (app_id) DO UPDATE SET
+            summary_zh = EXCLUDED.summary_zh,
+            description_zh = EXCLUDED.description_zh,
+            updated_at = NOW()
+        `, [
+          appId,
+          translated.summary_zh || null,
+          translated.description_zh || null,
+        ]);
+
+        results.push({ app_id: appId, status: 'success' });
+      } catch (e) {
+        results.push({ app_id: appId, status: 'error', message: e.message });
+      }
+    }
+
+    const successCount = results.filter(r => r.status === 'success').length;
+    return success(res, { results, successCount, totalCount: app_ids.length });
+  } catch (err) {
+    console.error('[Admin] batchAiTranslate error:', err.message);
+    return fail(res, err.message || '批量 AI 翻译失败');
+  }
+}
+
+/**
+ * POST /api/admin/apps/ai-translate-all
+ * 启动后台翻译全部任务（返回 jobId，任务在后台运行）
+ */
+async function startAllAiTranslate(req, res) {
+  try {
+    // 检查是否有正在运行的任务
+    const runningJob = Object.values(translationJobs).find(j => j.status === 'running' || j.status === 'pending');
+    if (runningJob) {
+      return fail(res, '已有正在运行的翻译任务，请等待完成后再试');
+    }
+
+    // 获取所有未汉化的应用（有英文摘要但没有中文摘要的）
+    const { rows } = await pool.query(`
+      SELECT o.app_id FROM apps_original o
+      LEFT JOIN apps_localized l ON o.app_id = l.app_id
+      WHERE (l.summary_zh IS NULL OR l.summary_zh = '')
+        AND (o.name_en IS NOT NULL AND o.name_en != '')
+      ORDER BY o.app_id
+    `);
+
+    if (rows.length === 0) {
+      return success(res, { message: '没有需要翻译的应用' });
+    }
+
+    const appIds = rows.map(r => r.app_id);
+    const jobId = `translate_${++jobIdCounter}_${Date.now()}`;
+
+    translationJobs[jobId] = {
+      status: 'pending',
+      total: appIds.length,
+      processed: 0,
+      successCount: 0,
+      errorCount: 0,
+      errors: [],
+      pending: [...appIds],
+      cancelled: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    // 立即启动后台处理
+    setImmediate(() => processNextBatch(jobId));
+
+    return success(res, {
+      jobId,
+      total: appIds.length,
+      message: `已启动翻译任务，共 ${appIds.length} 个应用，将分批（10条/批）后台处理`,
+    });
+  } catch (err) {
+    console.error('[Admin] startAllAiTranslate error:', err.message);
+    return fail(res, err.message || '启动翻译任务失败');
+  }
+}
+
+/**
+ * GET /api/admin/apps/ai-translate-status/:jobId
+ * 查询翻译任务进度
+ */
+async function getAiTranslateStatus(req, res) {
+  try {
+    const { jobId } = req.params;
+    const job = translationJobs[jobId];
+    if (!job) {
+      return fail(res, '任务不存在', 404);
+    }
+    return success(res, {
+      jobId,
+      status: job.status,
+      total: job.total,
+      processed: job.processed,
+      successCount: job.successCount,
+      errorCount: job.errorCount,
+      errors: job.errors.slice(0, 50), // 只返回前50条错误
+      cancelled: job.cancelled,
+      createdAt: job.createdAt,
+      finishedAt: job.finishedAt || null,
+      percent: job.total > 0 ? Math.round((job.processed / job.total) * 100) : 0,
+    });
+  } catch (err) {
+    console.error('[Admin] getAiTranslateStatus error:', err.message);
+    return fail(res, err.message || '查询翻译状态失败');
+  }
+}
+
+/**
+ * POST /api/admin/apps/ai-translate-cancel
+ * 取消正在运行的翻译任务
+ */
+async function cancelAiTranslate(req, res) {
+  try {
+    const { jobId } = req.body;
+    const job = translationJobs[jobId];
+    if (!job) {
+      return fail(res, '任务不存在', 404);
+    }
+    job.cancelled = true;
+    job.status = 'cancelled';
+    job.finishedAt = new Date().toISOString();
+    return success(res, null, '翻译任务已取消');
+  } catch (err) {
+    console.error('[Admin] cancelAiTranslate error:', err.message);
+    return fail(res, err.message || '取消任务失败');
+  }
+}
+
 module.exports = {
   dashboardStats,
   listApps,
@@ -907,4 +1228,11 @@ module.exports = {
   updateMetaLocalized,
   deleteMetaLocalized,
   getMetaAssociatedApps,
+  getSystemConfig,
+  updateSystemConfig,
+  aiTranslate,
+  batchAiTranslate,
+  startAllAiTranslate,
+  getAiTranslateStatus,
+  cancelAiTranslate,
 };

@@ -40,6 +40,42 @@
             <a-select-option value="no">未隐藏</a-select-option>
           </a-select>
         </a-col>
+        <a-col :xs="12" :sm="6" :md="2">
+          <a-select
+            v-model:value="filterNameLocalized"
+            placeholder="名称汉化"
+            allow-clear
+            style="width: 100%"
+            @change="handleSearch"
+          >
+            <a-select-option value="yes">名称已汉化</a-select-option>
+            <a-select-option value="no">名称未汉化</a-select-option>
+          </a-select>
+        </a-col>
+        <a-col :xs="12" :sm="6" :md="2">
+          <a-select
+            v-model:value="filterLogo"
+            placeholder="Logo筛选"
+            allow-clear
+            style="width: 100%"
+            @change="handleSearch"
+          >
+            <a-select-option value="yes">已有Logo</a-select-option>
+            <a-select-option value="no">无Logo</a-select-option>
+          </a-select>
+        </a-col>
+        <a-col :xs="12" :sm="6" :md="2">
+          <a-select
+            v-model:value="filterScreenshot"
+            placeholder="截图筛选"
+            allow-clear
+            style="width: 100%"
+            @change="handleSearch"
+          >
+            <a-select-option value="has">已有截图</a-select-option>
+            <a-select-option value="incomplete">截图不全</a-select-option>
+          </a-select>
+        </a-col>
         <a-col :xs="24" :sm="12" :md="6">
           <a-input-search
             v-model:value="searchKeyword"
@@ -59,8 +95,8 @@
 
       <!-- 第二行：批量操作按钮 -->
       <a-row :gutter="[12, 12]" align="middle" style="margin-top: 12px">
-        <a-col :xs="24" :sm="12" :md="6">
-          <a-space>
+        <a-col :xs="24" :sm="24" :md="12">
+          <a-space wrap>
             <a-button
               danger
               :disabled="selectedRowKeys.length === 0"
@@ -83,7 +119,42 @@
             >
               批量显示 ({{ selectedRowKeys.length }})
             </a-button>
+            <a-button
+              type="primary"
+              ghost
+              :loading="batchTranslating"
+              :disabled="selectedRowKeys.length === 0 || batchTranslating"
+              @click="handleBatchAiTranslate"
+            >
+              🤖 批量生成 ({{ selectedRowKeys.length }})
+            </a-button>
+            <a-button
+              type="primary"
+              :loading="translateAllLoading"
+              :disabled="translateAllLoading"
+              @click="handleTranslateAll"
+            >
+              🤖 翻译全部
+            </a-button>
           </a-space>
+        </a-col>
+        <a-col :xs="24" :sm="12" :md="6" v-if="translateAllJobId">
+          <a-progress
+            :percent="translateAllProgress"
+            :status="translateAllStatus === 'error' ? 'exception' : translateAllStatus === 'completed' ? 'success' : 'active'"
+            :format="() => `${translateAllProgress}%`"
+            size="small"
+            style="width: 200px"
+          />
+          <a-button
+            v-if="translateAllStatus === 'running' || translateAllStatus === 'pending'"
+            type="link"
+            danger
+            size="small"
+            @click="handleCancelTranslate"
+          >
+            取消
+          </a-button>
         </a-col>
       </a-row>
     </a-card>
@@ -107,8 +178,8 @@
         <!-- 汉化状态 -->
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'localized_status'">
-            <a-tag :color="record.name_zh ? 'green' : 'orange'">
-              {{ record.name_zh ? '已汉化' : '未汉化' }}
+            <a-tag :color="record.name_zh || record.summary_zh || record.description_zh ? 'green' : 'orange'">
+              {{ record.name_zh || record.summary_zh || record.description_zh ? '已汉化' : '未汉化' }}
             </a-tag>
           </template>
           <!-- 名称：优先本地化名称，无则使用同步数据 -->
@@ -189,7 +260,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAppStore } from '../store/app';
 import admin from '../api/admin';
@@ -218,7 +289,16 @@ const searchKeyword = ref('');
 const filterLocalized = ref(undefined);
 const filterRecommended = ref(undefined);
 const filterHidden = ref(undefined);
+const filterNameLocalized = ref(undefined);
+const filterLogo = ref(undefined);
+const filterScreenshot = ref(undefined);
 const selectedRowKeys = ref([]);
+const batchTranslating = ref(false);
+const translateAllLoading = ref(false);
+const translateAllJobId = ref('');
+const translateAllProgress = ref(0);
+const translateAllStatus = ref('');
+let translatePollTimer = null;
 
 // 当前页码 & 排序
 const currentPage = ref(1);
@@ -241,8 +321,11 @@ function syncParamsToUrl() {
   if (pageSize.value !== 20) query.pageSize = pageSize.value;
   if (searchKeyword.value) query.keyword = searchKeyword.value;
   if (filterLocalized.value !== undefined) query.localized = filterLocalized.value;
+  if (filterNameLocalized.value !== undefined) query.nameLocalized = filterNameLocalized.value;
   if (filterRecommended.value !== undefined) query.recommended = filterRecommended.value;
   if (filterHidden.value !== undefined) query.hidden = filterHidden.value;
+  if (filterLogo.value !== undefined) query.hasLogo = filterLogo.value;
+  if (filterScreenshot.value !== undefined) query.screenshotStatus = filterScreenshot.value;
   if (sortField.value) query.sortField = sortField.value;
   if (sortOrder.value) query.sortOrder = sortOrder.value;
   router.replace({ query });
@@ -255,8 +338,11 @@ function readParamsFromUrl() {
   if (q.pageSize) pageSize.value = Number(q.pageSize);
   if (q.keyword) searchKeyword.value = q.keyword;
   if (q.localized !== undefined) filterLocalized.value = q.localized === 'true' ? true : q.localized === 'false' ? false : undefined;
+  if (q.nameLocalized !== undefined) filterNameLocalized.value = q.nameLocalized === 'true' ? true : q.nameLocalized === 'false' ? false : undefined;
   if (q.recommended !== undefined) filterRecommended.value = q.recommended === 'true' ? true : q.recommended === 'false' ? false : undefined;
   if (q.hidden !== undefined) filterHidden.value = q.hidden === 'true' ? true : q.hidden === 'false' ? false : undefined;
+  if (q.hasLogo !== undefined) filterLogo.value = q.hasLogo;
+  if (q.screenshotStatus !== undefined) filterScreenshot.value = q.screenshotStatus;
   if (q.sortField) sortField.value = q.sortField;
   if (q.sortOrder) sortOrder.value = q.sortOrder;
 }
@@ -279,8 +365,11 @@ function loadData() {
     pageSize: pageSize.value,
     keyword: searchKeyword.value || undefined,
     localized: filterLocalized.value,
+    nameLocalized: filterNameLocalized.value,
     recommended: filterRecommended.value,
     hidden: filterHidden.value,
+    hasLogo: filterLogo.value,
+    screenshotStatus: filterScreenshot.value,
     sortField: sortField.value,
     sortOrder: sortOrder.value,
   };
@@ -298,6 +387,9 @@ function handleReset() {
   filterLocalized.value = undefined;
   filterRecommended.value = undefined;
   filterHidden.value = undefined;
+  filterNameLocalized.value = undefined;
+  filterLogo.value = undefined;
+  filterScreenshot.value = undefined;
   currentPage.value = 1;
   loadData();
 }
@@ -364,16 +456,110 @@ async function handleBatchReset() {
  }
 
  async function handleBatchToggleHidden(hidden) {
-   try {
-     await admin.batchToggleHidden(selectedRowKeys.value, hidden);
-     message.success(hidden ? `已隐藏 ${selectedRowKeys.value.length} 个应用` : `已显示 ${selectedRowKeys.value.length} 个应用`);
-     selectedRowKeys.value = [];
-     loadData();
-     appStore.fetchStats();
-   } catch (err) {
-     message.error(err.message || '批量操作失败');
-   }
- }
+    try {
+      await admin.batchToggleHidden(selectedRowKeys.value, hidden);
+      message.success(hidden ? `已隐藏 ${selectedRowKeys.value.length} 个应用` : `已显示 ${selectedRowKeys.value.length} 个应用`);
+      selectedRowKeys.value = [];
+      loadData();
+      appStore.fetchStats();
+    } catch (err) {
+      message.error(err.message || '批量操作失败');
+    }
+  }
+
+  async function handleBatchAiTranslate() {
+    const count = selectedRowKeys.value.length;
+    if (count === 0) return;
+    Modal.confirm({
+      title: '确认批量 AI 翻译',
+      content: `将对 ${count} 个应用执行 AI 翻译并自动保存，是否继续？`,
+      okText: '开始生成',
+      cancelText: '取消',
+      onOk: async () => {
+        batchTranslating.value = true;
+        try {
+          const res = await admin.batchAiTranslate(selectedRowKeys.value);
+          const { successCount, totalCount } = res.data || {};
+          message.success(`AI 翻译完成：${successCount}/${totalCount} 个应用已保存`);
+          selectedRowKeys.value = [];
+          loadData();
+          appStore.fetchStats();
+        } catch (err) {
+          message.error('批量 AI 翻译失败: ' + (err.message || err));
+        } finally {
+          batchTranslating.value = false;
+        }
+      },
+    });
+  }
+
+  // ===== 翻译全部（后台任务） =====
+
+  function startPollingStatus(jobId) {
+    if (translatePollTimer) clearInterval(translatePollTimer);
+    translatePollTimer = setInterval(async () => {
+      try {
+        const res = await admin.getAiTranslateStatus(jobId);
+        const data = res.data;
+        translateAllProgress.value = data.percent || 0;
+        translateAllStatus.value = data.status;
+        if (data.status === 'completed' || data.status === 'cancelled' || data.status === 'error') {
+          clearInterval(translatePollTimer);
+          translatePollTimer = null;
+          translateAllLoading.value = false;
+          if (data.status === 'completed') {
+            message.success(`翻译完成：成功 ${data.successCount} / 失败 ${data.errorCount}`);
+          } else if (data.status === 'cancelled') {
+            message.info('翻译任务已取消');
+          }
+          // 任务结束后保留进度条 5 秒，然后自动隐藏
+          setTimeout(() => {
+            translateAllJobId.value = '';
+          }, 5000);
+          loadData();
+          appStore.fetchStats();
+        }
+      } catch (err) {
+        // 轮询失败不报错，继续尝试
+        console.error('轮询翻译状态失败:', err);
+      }
+    }, 3000);
+  }
+
+  async function handleTranslateAll() {
+    if (translateAllLoading.value) return;
+    Modal.confirm({
+      title: '确认翻译全部未汉化应用',
+      content: '将对所有未汉化的应用执行 AI 翻译并自动保存（后台分批处理，10条/批）。此操作可能耗时较长，是否继续？',
+      okText: '开始翻译',
+      cancelText: '取消',
+      onOk: async () => {
+        translateAllLoading.value = true;
+        try {
+          const res = await admin.startAllAiTranslate();
+          const { jobId, total, message: respMsg } = res.data || {};
+          translateAllJobId.value = jobId || '';
+          translateAllProgress.value = 0;
+          translateAllStatus.value = 'pending';
+          message.success(respMsg || `已启动翻译任务，共 ${total} 个应用`);
+          if (jobId) startPollingStatus(jobId);
+        } catch (err) {
+          translateAllLoading.value = false;
+          message.error(err.message || '启动翻译任务失败');
+        }
+      },
+    });
+  }
+
+  async function handleCancelTranslate() {
+    if (!translateAllJobId.value) return;
+    try {
+      await admin.cancelAiTranslate(translateAllJobId.value);
+      message.info('正在取消翻译任务...');
+    } catch (err) {
+      message.error(err.message || '取消失败');
+    }
+  }
 
 function viewDetail(appId) {
   window.open(`/api/v2/appstream/${encodeURIComponent(appId)}`, '_blank');
@@ -396,6 +582,13 @@ async function toggleHidden(record) {
 onMounted(() => {
   readParamsFromUrl();
   loadData();
+});
+
+onUnmounted(() => {
+  if (translatePollTimer) {
+    clearInterval(translatePollTimer);
+    translatePollTimer = null;
+  }
 });
 </script>
 

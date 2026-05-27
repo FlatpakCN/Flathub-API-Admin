@@ -175,7 +175,8 @@ async function updateSyncConfig(req, res) {
       );
     }
     if (concurrency !== undefined) {
-      const num = Math.max(1, Math.min(20, parseInt(concurrency, 10) || 3));
+      const raw = parseInt(concurrency, 10);
+      const num = !isNaN(raw) ? Math.max(1, Math.min(20, raw)) : 3;
       await pool.query(
         `INSERT INTO system_config (key, value, remark) VALUES ('sync_concurrency', $1, '并发同步线程数 1-20')
          ON CONFLICT (key) DO UPDATE SET value = $1`,
