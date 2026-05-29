@@ -1,82 +1,100 @@
 /**
  * 媒体文件工具
- * 从 Flathub 下载 LOGO / 截图到本地
+ * 优先级: COS 对象存储 → 本地文件系统 → null
+ * 不再保留原始 Flathub CDN URL 作为兜底
  */
-const fs = require('fs');
 const path = require('path');
-const UPLOAD_ROOT = path.resolve(__dirname, '../../uploads/apps');
+const fs = require('fs');
+const cosHelper = require('./cosHelper');
 
-/**
- * 确保应用资源目录存在
- */
-function ensureAppDirs(appId) {
-  const logoDir = path.join(UPLOAD_ROOT, appId, 'logo');
-  const ssDir = path.join(UPLOAD_ROOT, appId, 'screenshots');
-  const customDir = path.join(UPLOAD_ROOT, appId, 'custom');
-  fs.mkdirSync(logoDir, { recursive: true });
-  fs.mkdirSync(ssDir, { recursive: true });
-  fs.mkdirSync(customDir, { recursive: true });
-  return { logoDir, ssDir, customDir };
+/** 上传文件根目录（由 app.use('/uploads', static(...)) 托管） */
+const UPLOADS_DIR = path.resolve(__dirname, '../../uploads');
+
+/** 确保目录存在 */
+function ensureDir(dir) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
 }
 
 /**
- * 下载单个文件到目标目录
- * @param {string} url - 远程 URL
- * @param {string} destDir - 目标目录
- * @param {string} fileName - 文件名（不含扩展名）
- * @returns {{localUrl: string|null, ext: string}} 对象
+ * 生成 COS 对象键
  */
-async function downloadFile(url, destDir, fileName) {
-  if (!url) return { localUrl: null, ext: '' };
+function cosKeyFor(appId, type, filename) {
+  return `apps/${appId}/${type}/${filename}`;
+}
+
+/**
+ * 从 URL 下载文件到本地磁盘
+ * @returns {string|null} 保存后的绝对路径，失败返回 null
+ */
+async function downloadLocal(sourceUrl, destPath) {
+  if (!sourceUrl) return null;
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 20000);
-    const response = await fetch(url, { signal: controller.signal });
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    const response = await fetch(sourceUrl, { signal: controller.signal });
     clearTimeout(timeoutId);
-    if (!response.ok) return { localUrl: null, ext: '' };
+    if (!response.ok) return null;
+
     const buffer = Buffer.from(await response.arrayBuffer());
-    const urlPath = new URL(url).pathname;
-    let ext = path.extname(urlPath);
-    if (!ext || ext.length > 6) ext = '.png';
-    const safeName = `${fileName}${ext}`;
-    const fullPath = path.join(destDir, safeName);
-    fs.writeFileSync(fullPath, buffer);
-    // 返回从浏览器可访问的相对路径（相对 backend/）
-    const rel = '/' + path.relative(path.resolve(__dirname, '../../'), fullPath).replace(/\\/g, '/');
-    return { localUrl: rel, ext };
+    ensureDir(path.dirname(destPath));
+    fs.writeFileSync(destPath, buffer);
+    return destPath;
   } catch {
-    return { localUrl: null, ext: '' };
+    return null;
   }
 }
 
 /**
  * 下载应用 LOGO
+ * 策略: COS → 本地文件系统 → null
  * @returns {{localUrl: string|null, ext: string}}
  */
 async function downloadLogo(appId, iconUrl) {
-  const { logoDir } = ensureAppDirs(appId);
-  // 清空旧 logo
+  if (!iconUrl) return { localUrl: null, ext: '' };
+
+  const urlPath = new URL(iconUrl).pathname;
+  let ext = path.extname(urlPath);
+  if (!ext || ext.length > 6) ext = '.png';
+
+  // 1) 尝试 COS
   try {
-    const oldFiles = fs.readdirSync(logoDir);
-    for (const f of oldFiles) fs.unlinkSync(path.join(logoDir, f));
-  } catch { /* ignore */ }
-  return await downloadFile(iconUrl, logoDir, 'icon');
+    const cosConfig = await cosHelper.loadCosConfig();
+    if (cosConfig) {
+      const key = cosKeyFor(appId, 'logo', `icon_${Date.now()}${ext}`);
+      const cosUrl = await cosHelper.downloadAndUpload(iconUrl, key);
+      if (cosUrl) return { localUrl: cosUrl, ext };
+    }
+  } catch {
+    // COS 不可用，静默降级到本地
+  }
+
+  // 2) 降级到本地文件系统
+  try {
+    const filename = `icon_${Date.now()}${ext}`;
+    const localFile = path.join(UPLOADS_DIR, 'logos', appId, filename);
+    const result = await downloadLocal(iconUrl, localFile);
+    if (result) {
+      const localUrl = `/uploads/logos/${appId}/${filename}`;
+      return { localUrl, ext };
+    }
+  } catch {
+    // 本地写入失败
+  }
+
+  return { localUrl: null, ext: '' };
 }
 
 /**
  * 下载应用截图（所有尺寸）
- * 将 Flathub 截图的每个尺寸都下载到本地，使用原始文件名
+ * 策略: COS → 本地文件系统 → 跳过该项（不保留原始 URL）
  * @returns {Array<{sizes: Array<{src, scale, width, height}>, caption, default}>}
  */
 async function downloadScreenshots(appId, screenshots) {
-  const { ssDir } = ensureAppDirs(appId);
-  // 清空旧截图
-  try {
-    const oldFiles = fs.readdirSync(ssDir);
-    for (const f of oldFiles) fs.unlinkSync(path.join(ssDir, f));
-  } catch { /* ignore */ }
-
   const results = [];
+  const cosConfig = await cosHelper.loadCosConfig();
+
   for (let i = 0; i < screenshots.length; i++) {
     const ss = screenshots[i];
     if (!ss?.sizes?.length) {
@@ -87,27 +105,44 @@ async function downloadScreenshots(appId, screenshots) {
     const localSizes = [];
     for (const size of ss.sizes) {
       if (!size.src) continue;
-      const urlPath = new URL(size.src).pathname;
-      const fileName = path.basename(urlPath); // 如 "image-1_1248x702@1.png"
-      const fullPath = path.join(ssDir, fileName);
+      let finalSrc = null;
 
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 20000);
-        const response = await fetch(size.src, { signal: controller.signal });
-        clearTimeout(timeoutId);
-        if (response.ok) {
-          const buffer = Buffer.from(await response.arrayBuffer());
-          fs.writeFileSync(fullPath, buffer);
-          // 返回相对路径（相对 backend/）
-          const rel = '/' + path.relative(path.resolve(__dirname, '../../'), fullPath).replace(/\\/g, '/');
-          localSizes.push({ src: rel, scale: size.scale, width: size.width, height: size.height });
-        } else {
-          // 下载失败则保留原始 URL 作为兜底
-          localSizes.push({ src: size.src, scale: size.scale, width: size.width, height: size.height });
+      // 1) 尝试 COS
+      if (cosConfig) {
+        try {
+          const urlPath = new URL(size.src).pathname;
+          const fileName = path.basename(urlPath);
+          const fileExt = path.extname(fileName);
+          const baseName = path.basename(fileName, fileExt);
+          const key = cosKeyFor(appId, 'screenshots', `${baseName}_${Date.now()}${fileExt}`);
+          const cosUrl = await cosHelper.downloadAndUpload(size.src, key);
+          if (cosUrl) finalSrc = cosUrl;
+        } catch {
+          // COS 失败，降级到本地
         }
-      } catch {
-        localSizes.push({ src: size.src, scale: size.scale, width: size.width, height: size.height });
+      }
+
+      // 2) 降级到本地文件系统
+      if (!finalSrc) {
+        try {
+          const urlPath = new URL(size.src).pathname;
+          const fileName = path.basename(urlPath);
+          const fileExt = path.extname(fileName);
+          const baseName = path.basename(fileName, fileExt);
+          const localFilename = `${baseName}_${Date.now()}${fileExt}`;
+          const localFile = path.join(UPLOADS_DIR, 'screenshots', appId, localFilename);
+          const result = await downloadLocal(size.src, localFile);
+          if (result) {
+            finalSrc = `/uploads/screenshots/${appId}/${localFilename}`;
+          }
+        } catch {
+          // 本地也失败，跳过该项
+        }
+      }
+
+      // 3) 两种都失败 → 不 push 该项（null/空）
+      if (finalSrc) {
+        localSizes.push({ src: finalSrc, scale: size.scale, width: size.width, height: size.height });
       }
     }
 
@@ -121,19 +156,27 @@ async function downloadScreenshots(appId, screenshots) {
 }
 
 /**
- * 删除应用所有媒体文件
+ * 删除应用所有媒体文件（COS + 本地）
  */
-function removeAppMedia(appId) {
-  const appDir = path.join(UPLOAD_ROOT, appId);
+async function removeAppMedia(appId) {
+  // COS 删除（不强制，失败静默）
   try {
-    fs.rmSync(appDir, { recursive: true, force: true });
-  } catch { /* ignore */ }
+    const cosConfig = await cosHelper.loadCosConfig();
+    if (cosConfig) {
+      // COS 版暂不实现批量删除（可通过生命周期策略自动清理过期文件）
+    }
+  } catch { /* 静默 */ }
+
+  // 本地删除
+  try {
+    const logoDir = path.join(UPLOADS_DIR, 'logos', appId);
+    const ssDir = path.join(UPLOADS_DIR, 'screenshots', appId);
+    if (fs.existsSync(logoDir)) fs.rmSync(logoDir, { recursive: true, force: true });
+    if (fs.existsSync(ssDir)) fs.rmSync(ssDir, { recursive: true, force: true });
+  } catch { /* 静默 */ }
 }
 
 module.exports = {
-  UPLOAD_ROOT,
-  ensureAppDirs,
-  downloadFile,
   downloadLogo,
   downloadScreenshots,
   removeAppMedia,

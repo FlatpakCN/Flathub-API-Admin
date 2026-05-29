@@ -6,6 +6,7 @@ const pool = require('../config/database');
 const { getAppList, buildAppDetail, getDashboardStats } = require('../services/appService');
 const { success, paginate, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
+const cosHelper = require('../utils/cosHelper');
 const fs = require('fs');
 const path = require('path');
 
@@ -654,22 +655,27 @@ async function updateAppPicksLocalized(req, res) {
   }
 }
 
-// ========== 图片上传 / 删除 ==========
+// ========== 图片上传 / 删除（COS 版） ==========
 
 async function uploadLogo(req, res) {
   try {
     const { app_id } = req.params;
     if (!req.file) return fail(res, '请选择上传的文件', 400, 400);
-    const relPath = `/uploads/apps/${app_id}/logo/${req.file.filename}`;
+
+    const ext = path.extname(req.file.originalname) || '.png';
+    const cosKey = `apps/${app_id}/logo/custom_${Date.now()}${ext}`;
+    const cosUrl = await cosHelper.uploadBuffer(cosKey, req.file.buffer, {
+      ContentType: req.file.mimetype,
+    });
 
     // 更新 metadata._customLogo（自定义上传，区别于同步的 _localLogo）
     await pool.query(`
       UPDATE apps_original SET
         metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{_customLogo}', to_jsonb($1::text), true)
       WHERE app_id = $2
-    `, [relPath, app_id]);
+    `, [cosUrl, app_id]);
 
-    return success(res, { url: relPath }, 'LOGO 上传成功');
+    return success(res, { url: cosUrl }, 'LOGO 上传成功');
   } catch (err) {
     console.error('[Admin] uploadLogo error:', err.message);
     return fail(res, 'LOGO 上传失败');
@@ -680,7 +686,13 @@ async function uploadScreenshot(req, res) {
   try {
     const { app_id } = req.params;
     if (!req.file) return fail(res, '请选择上传的文件', 400, 400);
-    const relPath = `/uploads/apps/${app_id}/custom/${req.file.filename}`;
+
+    const ext = path.extname(req.file.originalname) || '.png';
+    const fileName = `custom_${Date.now()}${ext}`;
+    const cosKey = `apps/${app_id}/custom/${fileName}`;
+    const cosUrl = await cosHelper.uploadBuffer(cosKey, req.file.buffer, {
+      ContentType: req.file.mimetype,
+    });
 
     // 读取当前 screenshots_zh，追加自定义截图
     const cur = await pool.query(
@@ -698,7 +710,7 @@ async function uploadScreenshot(req, res) {
     if (!Array.isArray(zh.official)) zh.official = [];
 
     zh.custom = zh.custom || [];
-    zh.custom.push({ url: relPath });
+    zh.custom.push({ url: cosUrl });
     zh.custom = zh.custom.filter(c => c.url); // 去空
 
     await pool.query(`
@@ -708,7 +720,7 @@ async function uploadScreenshot(req, res) {
         screenshots_zh = $2, updated_at = NOW()
     `, [app_id, JSON.stringify(zh)]);
 
-    return success(res, { url: relPath }, '截图上传成功');
+    return success(res, { url: cosUrl }, '截图上传成功');
   } catch (err) {
     console.error('[Admin] uploadScreenshot error:', err.message);
     return fail(res, '截图上传失败');
@@ -745,11 +757,11 @@ async function deleteCustomScreenshot(req, res) {
         screenshots_zh = $2, updated_at = NOW()
     `, [app_id, JSON.stringify(zh)]);
 
-    // 删除文件
-    try {
-      const filePath = path.resolve(__dirname, '../../', url.replace(/^\//, ''));
-      fs.unlinkSync(filePath);
-    } catch { /* 文件不存在也视为成功 */ }
+    // 删除 COS 文件
+    const cosKey = cosHelper.urlToKey(url);
+    if (cosKey) {
+      cosHelper.deleteObject(cosKey).catch(() => {});
+    }
 
     return success(res, null, '自定义截图已删除');
   } catch (err) {
@@ -977,7 +989,10 @@ async function getSystemConfig(req, res) {
  */
 async function updateSystemConfig(req, res) {
   try {
-    const { deepseek_api_key, deepseek_api_base, deepseek_model } = req.body;
+    const {
+      deepseek_api_key, deepseek_api_base, deepseek_model,
+      cos_secret_id, cos_secret_key, cos_bucket, cos_region, cos_url,
+    } = req.body;
     const updates = [];
 
     if (deepseek_api_key !== undefined) {
@@ -1002,11 +1017,106 @@ async function updateSystemConfig(req, res) {
       ));
     }
 
+    // COS 对象存储配置
+    if (cos_secret_id !== undefined) {
+      updates.push(pool.query(
+        `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_id', $1, '腾讯云 COS SecretId')
+         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        [cos_secret_id]
+      ));
+    }
+    if (cos_secret_key !== undefined) {
+      updates.push(pool.query(
+        `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_key', $1, '腾讯云 COS SecretKey')
+         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        [cos_secret_key]
+      ));
+    }
+    if (cos_bucket !== undefined) {
+      updates.push(pool.query(
+        `INSERT INTO system_config (key, value, remark) VALUES ('cos_bucket', $1, '腾讯云 COS 存储桶名称')
+         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        [cos_bucket]
+      ));
+    }
+    if (cos_region !== undefined) {
+      updates.push(pool.query(
+        `INSERT INTO system_config (key, value, remark) VALUES ('cos_region', $1, '腾讯云 COS 地域')
+         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        [cos_region]
+      ));
+    }
+    if (cos_url !== undefined) {
+      updates.push(pool.query(
+        `INSERT INTO system_config (key, value, remark) VALUES ('cos_url', $1, 'COS 自定义访问域名/URL')
+         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        [cos_url]
+      ));
+    }
+
     await Promise.all(updates);
     return success(res, null, '系统配置保存成功');
   } catch (err) {
     console.error('[Admin] updateSystemConfig error:', err.message);
     return fail(res, '保存系统配置失败');
+  }
+}
+
+/**
+ * POST /api/admin/system/test-cos
+ * 测试腾讯云 COS 连接
+ */
+async function testCosConnection(req, res) {
+  try {
+    const { cos_secret_id, cos_secret_key, cos_bucket, cos_region, cos_url } = req.body;
+
+    if (!cos_secret_id || !cos_secret_key || !cos_bucket || !cos_region) {
+      return fail(res, '请填写完整的 COS 配置（SecretId、SecretKey、Bucket、Region）');
+    }
+
+    const COS = require('cos-nodejs-sdk-v5');
+    const cos = new COS({
+      SecretId: cos_secret_id,
+      SecretKey: cos_secret_key,
+    });
+
+    // 使用 headBucket 验证存储桶是否存在且可访问
+    const result = await new Promise((resolve, reject) => {
+      cos.headBucket({
+        Bucket: cos_bucket,
+        Region: cos_region,
+      }, (err, data) => {
+        if (err) {
+          reject(err);
+        } else {
+          resolve(data);
+        }
+      });
+    });
+
+    return success(res, {
+      status: 'success',
+      bucketInfo: {
+        bucket: cos_bucket,
+        region: cos_region,
+        requestId: result.RequestId,
+      },
+    }, 'COS 连接测试成功');
+  } catch (err) {
+    console.error('[Admin] testCosConnection error:', err.message);
+
+    let message = 'COS 连接测试失败';
+    if (err.code === 'NoSuchBucket') {
+      message = `存储桶 "${err.bucket}" 不存在，请检查 Bucket 名称`;
+    } else if (err.code === 'AccessDenied') {
+      message = '访问被拒绝，请检查 SecretId / SecretKey 权限';
+    } else if (err.code === 'SignatureDoesNotMatch') {
+      message = '签名不匹配，请检查 SecretId / SecretKey 是否正确';
+    } else if (err.message) {
+      message = `COS 连接失败: ${err.message}`;
+    }
+
+    return fail(res, message);
   }
 }
 
@@ -1230,6 +1340,7 @@ module.exports = {
   getMetaAssociatedApps,
   getSystemConfig,
   updateSystemConfig,
+  testCosConnection,
   aiTranslate,
   batchAiTranslate,
   startAllAiTranslate,

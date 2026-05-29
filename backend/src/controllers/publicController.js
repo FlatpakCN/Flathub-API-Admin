@@ -20,8 +20,8 @@ function parseArray(val) {
 /**
  * 构建最终截图数组：优先本地截图，过滤隐藏，追加自定义
  */
-function buildFinalScreenshots(rawScreenshots, localScreenshots, screenshotsZh) {
-  let baseScreenshots = rawScreenshots;
+function buildFinalScreenshots(localScreenshots, screenshotsZh) {
+  let baseScreenshots = [];
   if (localScreenshots && localScreenshots.length > 0 && localScreenshots[0] && Array.isArray(localScreenshots[0].sizes)) {
     baseScreenshots = localScreenshots;
   }
@@ -148,7 +148,6 @@ async function listApps(req, res) {
 
         // 构建最终截图
         const finalScreenshots = buildFinalScreenshots(
-          screenshotsRaw,
           localScreenshots,
           screenshotsZh
         );
@@ -368,13 +367,12 @@ async function getAppOfDay(req, res) {
         const loc = locResult.rows[0];
         const meta = loc.metadata || {};
 
-        const rawScreenshots = Array.isArray(loc.screenshots) ? loc.screenshots : [];
         const localScreenshots = (meta._localScreenshots && Array.isArray(meta._localScreenshots))
           ? meta._localScreenshots
           : null;
         const screenshotsZh = loc.screenshots_zh ? parseJson(loc.screenshots_zh) : null;
 
-        const finalScreenshots = buildFinalScreenshots(rawScreenshots, localScreenshots, screenshotsZh);
+        const finalScreenshots = buildFinalScreenshots(localScreenshots, screenshotsZh);
 
         localized = {
           name: loc.name_zh || loc.name_en,
@@ -451,15 +449,14 @@ async function getAppsOfWeek(req, res) {
          WHERE o.app_id = ANY($1)`,
         [appIds]
       );
-      for (const a of locAppResult.rows) {
+  for (const a of locAppResult.rows) {
         const meta = a.metadata || {};
-        const rawScreenshots = Array.isArray(a.screenshots) ? a.screenshots : [];
         const localScreenshots = (meta._localScreenshots && Array.isArray(meta._localScreenshots))
           ? meta._localScreenshots
           : null;
         const screenshotsZh = a.screenshots_zh ? parseJson(a.screenshots_zh) : null;
 
-        const finalScreenshots = buildFinalScreenshots(rawScreenshots, localScreenshots, screenshotsZh);
+        const finalScreenshots = buildFinalScreenshots(localScreenshots, screenshotsZh);
 
         localizedMap[a.app_id] = {
           name: a.name_zh || a.name_en,

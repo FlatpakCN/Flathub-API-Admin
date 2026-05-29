@@ -184,6 +184,9 @@ const admin = {
   updateSystemConfig(data) {
     return request.put('/admin/system/config', data);
   },
+  testCosConnection(data) {
+    return request.post('/admin/system/test-cos', data);
+  },
 
   // ===== 数据备份与恢复 =====
   createBackup() {

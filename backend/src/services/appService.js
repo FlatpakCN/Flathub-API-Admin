@@ -82,10 +82,9 @@ async function buildAppDetail(appId) {
     ? metadata._localScreenshots
     : null;
 
-  // 构建截图数组：优先本地截图，回退原始截图，均需排除隐藏 + 追加自定义上传
-  let baseScreenshots = screenshots; // 原始 Flathub 截图
+  // 构建截图数组：仅使用本地截图（无本地截图则返回空数组），不暴露原始 Flathub CDN
+  let baseScreenshots = [];
   if (localScreenshots && localScreenshots.length > 0 && localScreenshots[0] && Array.isArray(localScreenshots[0].sizes)) {
-    // 本地截图可用（新格式），用它替换原始截图
     baseScreenshots = localScreenshots;
   }
   let finalScreenshots = [];

@@ -13,21 +13,8 @@ const authCtrl = require('../controllers/authController');
 const userCtrl = require('../controllers/userController');
 const backupCtrl = require('../controllers/backupController');
 
-// ========== 文件上传配置 ==========
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const appId = req.params.app_id;
-    const type = file.fieldname === 'logo' ? 'logo' : 'custom';
-    const dir = path.resolve(__dirname, `../../uploads/apps/${appId}/${type}`);
-    require('fs').mkdirSync(dir, { recursive: true });
-    cb(null, dir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname) || '.png';
-    const prefix = file.fieldname === 'logo' ? 'icon' : `custom_${Date.now()}`;
-    cb(null, `${prefix}${ext}`);
-  },
-});
+// ========== 文件上传配置（内存模式 → COS） ==========
+const storage = multer.memoryStorage();
 const upload = multer({
   storage,
   limits: { fileSize: 20 * 1024 * 1024 },
@@ -163,5 +150,6 @@ router.post('/apps/ai-translate-cancel', adminCtrl.cancelAiTranslate);
 // ========== 系统配置 ==========
 router.get('/system/config', adminCtrl.getSystemConfig);
 router.put('/system/config', adminCtrl.updateSystemConfig);
+router.post('/system/test-cos', adminCtrl.testCosConnection);
 
 module.exports = router;
