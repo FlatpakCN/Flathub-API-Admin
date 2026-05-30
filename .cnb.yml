@@ -21,7 +21,7 @@ main:
         - name: 构建 Vite 项目
           script:
             - cd frontend && npm run build
-            - cp edgeone.json ./frontend/dist
+            - cp ./frontend/edgeone.json ./frontend/dist
             - ls -l ./frontend/dist
         - name: 部署到 EdgeOne Pages
           imports:
