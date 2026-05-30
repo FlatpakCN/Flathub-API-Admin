@@ -519,8 +519,9 @@ function clearLogs() {
 // ====== Socket.IO 连接 ======
 function connectSocket() {
   connecting.value = true;
-  // 通过 Vite proxy 连接（不需要显式指定端口）
-  socket = io('/', {
+  // 生产模式通过 API_BASE_URL 连接后端，开发模式走 Vite proxy
+  const wsBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
+  socket = io(wsBaseUrl || '/', {
     transports: ['websocket', 'polling'],
   });
 

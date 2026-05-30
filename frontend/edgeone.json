@@ -1,2 +1,12 @@
 {
+  "rewrites": [
+    {
+      "source": "/assets/*",
+      "destination": "/assets/:splat"
+    },
+    {
+      "source": "/*",
+      "destination": "/index.html"
+    }
+  ]
 }
