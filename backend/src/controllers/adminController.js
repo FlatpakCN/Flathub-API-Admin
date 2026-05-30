@@ -1017,40 +1017,67 @@ async function updateSystemConfig(req, res) {
       ));
     }
 
-    // COS 对象存储配置
-    if (cos_secret_id !== undefined) {
+    // COS 对象存储配置：同时保存为独立键（供 getSystemConfig 读取）和合并的 JSON（供 cosHelper 读取）
+    if (cos_secret_id !== undefined || cos_secret_key !== undefined ||
+        cos_bucket !== undefined || cos_region !== undefined || cos_url !== undefined) {
+      // 保存各个独立键
+      if (cos_secret_id !== undefined) {
+        updates.push(pool.query(
+          `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_id', $1, '腾讯云 COS SecretId')
+           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          [cos_secret_id]
+        ));
+      }
+      if (cos_secret_key !== undefined) {
+        updates.push(pool.query(
+          `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_key', $1, '腾讯云 COS SecretKey')
+           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          [cos_secret_key]
+        ));
+      }
+      if (cos_bucket !== undefined) {
+        updates.push(pool.query(
+          `INSERT INTO system_config (key, value, remark) VALUES ('cos_bucket', $1, '腾讯云 COS 存储桶名称')
+           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          [cos_bucket]
+        ));
+      }
+      if (cos_region !== undefined) {
+        updates.push(pool.query(
+          `INSERT INTO system_config (key, value, remark) VALUES ('cos_region', $1, '腾讯云 COS 地域')
+           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          [cos_region]
+        ));
+      }
+      if (cos_url !== undefined) {
+        updates.push(pool.query(
+          `INSERT INTO system_config (key, value, remark) VALUES ('cos_url', $1, 'COS 自定义访问域名/URL')
+           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          [cos_url]
+        ));
+      }
+
+      // 同时将 COS 配置合并写入 cos_config JSON，供 cosHelper.js 读取
+      // 先读取当前已有的 COS 配置（含本次未提交的字段）
+      const currentCosResult = await pool.query(
+        `SELECT key, value FROM system_config WHERE key IN ('cos_secret_id', 'cos_secret_key', 'cos_bucket', 'cos_region', 'cos_url')`
+      );
+      const currentCos = {};
+      for (const row of currentCosResult.rows) {
+        currentCos[row.key] = row.value;
+      }
+      // 用本次提交的值覆盖
+      const mergedCos = {
+        secret_id: cos_secret_id !== undefined ? cos_secret_id : (currentCos.cos_secret_id || ''),
+        secret_key: cos_secret_key !== undefined ? cos_secret_key : (currentCos.cos_secret_key || ''),
+        bucket: cos_bucket !== undefined ? cos_bucket : (currentCos.cos_bucket || ''),
+        region: cos_region !== undefined ? cos_region : (currentCos.cos_region || ''),
+        cos_url: cos_url !== undefined ? cos_url : (currentCos.cos_url || ''),
+      };
       updates.push(pool.query(
-        `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_id', $1, '腾讯云 COS SecretId')
+        `INSERT INTO system_config (key, value, remark) VALUES ('cos_config', $1, 'COS 合并配置(JSON)')
          ON CONFLICT (key) DO UPDATE SET value = $1`,
-        [cos_secret_id]
-      ));
-    }
-    if (cos_secret_key !== undefined) {
-      updates.push(pool.query(
-        `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_key', $1, '腾讯云 COS SecretKey')
-         ON CONFLICT (key) DO UPDATE SET value = $1`,
-        [cos_secret_key]
-      ));
-    }
-    if (cos_bucket !== undefined) {
-      updates.push(pool.query(
-        `INSERT INTO system_config (key, value, remark) VALUES ('cos_bucket', $1, '腾讯云 COS 存储桶名称')
-         ON CONFLICT (key) DO UPDATE SET value = $1`,
-        [cos_bucket]
-      ));
-    }
-    if (cos_region !== undefined) {
-      updates.push(pool.query(
-        `INSERT INTO system_config (key, value, remark) VALUES ('cos_region', $1, '腾讯云 COS 地域')
-         ON CONFLICT (key) DO UPDATE SET value = $1`,
-        [cos_region]
-      ));
-    }
-    if (cos_url !== undefined) {
-      updates.push(pool.query(
-        `INSERT INTO system_config (key, value, remark) VALUES ('cos_url', $1, 'COS 自定义访问域名/URL')
-         ON CONFLICT (key) DO UPDATE SET value = $1`,
-        [cos_url]
+        [JSON.stringify(mergedCos)]
       ));
     }
 

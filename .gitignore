@@ -17,6 +17,10 @@ backend/uploads/
 # IDE
 .vscode/
 .idea/
+.atomcode
+
+# OpenAPI
+openapi.json
 
 # OS
 .DS_Store
