@@ -267,7 +267,7 @@ import admin from '../api/admin';
 import { message, Modal } from 'ant-design-vue';
 import { DownOutlined } from '@ant-design/icons-vue';
 
-const API_BASE = 'http://localhost:3000'; // 后端地址，生产需从配置获取
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
 
 /**
  * 将后端返回的路径转为完整 URL：

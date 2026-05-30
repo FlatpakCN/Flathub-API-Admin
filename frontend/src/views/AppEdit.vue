@@ -282,7 +282,7 @@ import admin from '../api/admin';
 import { message } from 'ant-design-vue';
 import { ArrowLeftOutlined, LoadingOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons-vue';
 
-const API_BASE = 'http://localhost:3000'; // 后端地址，生产需从配置获取
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
 
 const route = useRoute();
 const router = useRouter();
