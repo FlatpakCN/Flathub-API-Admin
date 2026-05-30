@@ -518,6 +518,12 @@ function clearLogs() {
 
 // ====== Socket.IO 连接 ======
 function connectSocket() {
+  // 避免重复创建多个连接
+  if (socket) {
+    socket.disconnect();
+    socket = null;
+  }
+
   connecting.value = true;
   // 生产模式通过 API_BASE_URL 连接后端，开发模式走 Vite proxy
   const wsBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
@@ -621,25 +627,24 @@ async function handleStartSync() {
   progressCurrent.value = 0;
   progressTotal.value = 0;
 
-  // 如果 socket 未连接，重连
-  if (!connected.value) {
-    connectSocket();
-    await waitForSocket();
-  }
+  try {
+    // 如果 socket 未连接，重连（不阻塞太久）
+    if (!connected.value) {
+      connectSocket();
+      await waitForSocket();
+    }
 
-  admin.triggerSync(concurrency.value, dataFilter.value, buildContentRangePayload())
-    .then((res) => {
-      message.success(res.msg || '同步任务已启动');
-      const filterLabel = dataFilter.value === 'all'
-        ? '全量'
-        : `仅缺失${dataFilterOptions.find(o => o.value === dataFilter.value)?.label || dataFilter.value}`;
-      const rangeLabel = getContentRangeLabel();
-      addLog('info', `[${new Date().toLocaleTimeString()}] ◉ 同步任务已启动 (ID: ${res.data?.syncId}, 并发: ${concurrency.value} 线程, 范围: ${filterLabel}, Meta: ${rangeLabel})`);
-    })
-    .catch((err) => {
-      message.error('启动同步失败: ' + err.message);
-      syncing.value = false;
-    });
+    const res = await admin.triggerSync(concurrency.value, dataFilter.value, buildContentRangePayload());
+    message.success(res.message || '同步任务已启动');
+    const filterLabel = dataFilter.value === 'all'
+      ? '全量'
+      : `仅缺失${dataFilterOptions.find(o => o.value === dataFilter.value)?.label || dataFilter.value}`;
+    const rangeLabel = getContentRangeLabel();
+    addLog('info', `[${new Date().toLocaleTimeString()}] ◉ 同步任务已启动 (ID: ${res.data?.syncId}, 并发: ${concurrency.value} 线程, 范围: ${filterLabel}, Meta: ${rangeLabel})`);
+  } catch (err) {
+    message.error('启动同步失败: ' + (err.message || '未知错误'));
+    syncing.value = false;
+  }
 }
 
 async function handleStartIncrementalSync() {
@@ -649,35 +654,36 @@ async function handleStartIncrementalSync() {
   progressCurrent.value = 0;
   progressTotal.value = 0;
 
-  // 如果 socket 未连接，重连
-  if (!connected.value) {
-    connectSocket();
-    await waitForSocket();
-  }
+  try {
+    // 如果 socket 未连接，重连（不阻塞太久）
+    if (!connected.value) {
+      connectSocket();
+      await waitForSocket();
+    }
 
-  admin.triggerIncrementalSync(concurrency.value, dataFilter.value, buildContentRangePayload())
-    .then((res) => {
-      message.success(res.msg || '增量同步任务已启动');
-      const filterLabel = dataFilter.value === 'all'
-        ? '全量'
-        : `仅缺失${dataFilterOptions.find(o => o.value === dataFilter.value)?.label || dataFilter.value}`;
-      const rangeLabel = getContentRangeLabel();
-      addLog('info', `[${new Date().toLocaleTimeString()}] ◉ 增量同步任务已启动 (ID: ${res.data?.syncId}, 并发: ${concurrency.value} 线程, 范围: ${filterLabel}, Meta: ${rangeLabel})`);
-    })
-    .catch((err) => {
-      message.error('启动增量同步失败: ' + err.message);
-      syncing.value = false;
-    });
+    const res = await admin.triggerIncrementalSync(concurrency.value, dataFilter.value, buildContentRangePayload());
+    message.success(res.message || '增量同步任务已启动');
+    const filterLabel = dataFilter.value === 'all'
+      ? '全量'
+      : `仅缺失${dataFilterOptions.find(o => o.value === dataFilter.value)?.label || dataFilter.value}`;
+    const rangeLabel = getContentRangeLabel();
+    addLog('info', `[${new Date().toLocaleTimeString()}] ◉ 增量同步任务已启动 (ID: ${res.data?.syncId}, 并发: ${concurrency.value} 线程, 范围: ${filterLabel}, Meta: ${rangeLabel})`);
+  } catch (err) {
+    message.error('启动增量同步失败: ' + (err.message || '未知错误'));
+    syncing.value = false;
+  }
 }
 
 async function handleStopSync() {
   stopping.value = true;
   try {
     const res = await admin.abortSync();
-    message.info(res.msg || '已发送中止请求');
+    message.info(res.message || '已发送中止请求');
     addLog('warn', `[${new Date().toLocaleTimeString()}] ⚠ 已发送同步中止请求，等待 worker 停止...`);
+    // 立即结束 syncing 状态，让按钮恢复可点击
+    syncing.value = false;
   } catch (err) {
-    message.error('停止同步失败: ' + err.message);
+    message.error('停止同步失败: ' + (err.message || '未知错误'));
     addLog('error', `[${new Date().toLocaleTimeString()}] ✘ 停止同步失败: ${err.message}`);
   } finally {
     stopping.value = false;
