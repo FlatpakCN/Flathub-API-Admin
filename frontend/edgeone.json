@@ -1,16 +1,2 @@
 {
-  "rewrites": [
-    {
-      "source": "/favicon.svg",
-      "destination": "/favicon.svg"
-    },
-    {
-      "source": "/assets/*",
-      "destination": "/assets/:splat"
-    },
-    {
-      "source": "/*",
-      "destination": "/index.html"
-    }
-  ]
 }
