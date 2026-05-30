@@ -993,67 +993,95 @@ async function updateSystemConfig(req, res) {
       deepseek_api_key, deepseek_api_base, deepseek_model,
       cos_secret_id, cos_secret_key, cos_bucket, cos_region, cos_url,
     } = req.body;
+
+    // 输入验证：确保每个字段都是合法的字符串
+    const validateString = (v, name) => {
+      if (v !== undefined && v !== null) {
+        if (typeof v !== 'string') {
+          console.error(`[Admin] updateSystemConfig: 字段 ${name} 类型错误 (${typeof v})，已忽略`);
+          return undefined;
+        }
+        if (v.length > 4096) {
+          console.error(`[Admin] updateSystemConfig: 字段 ${name} 长度超限 (${v.length})，已忽略`);
+          return undefined;
+        }
+      }
+      return v;
+    };
+
+    const vDeepseekApiKey = validateString(deepseek_api_key, 'deepseek_api_key');
+    const vDeepseekApiBase = validateString(deepseek_api_base, 'deepseek_api_base');
+    const vDeepseekModel = validateString(deepseek_model, 'deepseek_model');
+    const vCosSecretId = validateString(cos_secret_id, 'cos_secret_id');
+    const vCosSecretKey = validateString(cos_secret_key, 'cos_secret_key');
+    const vCosBucket = validateString(cos_bucket, 'cos_bucket');
+    const vCosRegion = validateString(cos_region, 'cos_region');
+    const vCosUrl = validateString(cos_url, 'cos_url');
+
+    // 调试日志：记录收到的请求体（生产环境可移除）
+    console.log('[Admin] updateSystemConfig req.body keys:', Object.keys(req.body));
+
     const updates = [];
 
-    if (deepseek_api_key !== undefined) {
+    if (vDeepseekApiKey !== undefined) {
       updates.push(pool.query(
         `INSERT INTO system_config (key, value, remark) VALUES ('deepseek_api_key', $1, 'DeepSeek API Key')
          ON CONFLICT (key) DO UPDATE SET value = $1`,
-        [deepseek_api_key]
+        [vDeepseekApiKey]
       ));
     }
-    if (deepseek_api_base !== undefined) {
+    if (vDeepseekApiBase !== undefined) {
       updates.push(pool.query(
         `INSERT INTO system_config (key, value, remark) VALUES ('deepseek_api_base', $1, 'DeepSeek API Base URL')
          ON CONFLICT (key) DO UPDATE SET value = $1`,
-        [deepseek_api_base]
+        [vDeepseekApiBase]
       ));
     }
-    if (deepseek_model !== undefined) {
+    if (vDeepseekModel !== undefined) {
       updates.push(pool.query(
         `INSERT INTO system_config (key, value, remark) VALUES ('deepseek_model', $1, 'DeepSeek 模型名称')
          ON CONFLICT (key) DO UPDATE SET value = $1`,
-        [deepseek_model]
+        [vDeepseekModel]
       ));
     }
 
     // COS 对象存储配置：同时保存为独立键（供 getSystemConfig 读取）和合并的 JSON（供 cosHelper 读取）
-    if (cos_secret_id !== undefined || cos_secret_key !== undefined ||
-        cos_bucket !== undefined || cos_region !== undefined || cos_url !== undefined) {
+    if (vCosSecretId !== undefined || vCosSecretKey !== undefined ||
+        vCosBucket !== undefined || vCosRegion !== undefined || vCosUrl !== undefined) {
       // 保存各个独立键
-      if (cos_secret_id !== undefined) {
+      if (vCosSecretId !== undefined) {
         updates.push(pool.query(
           `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_id', $1, '腾讯云 COS SecretId')
            ON CONFLICT (key) DO UPDATE SET value = $1`,
-          [cos_secret_id]
+          [vCosSecretId]
         ));
       }
-      if (cos_secret_key !== undefined) {
+      if (vCosSecretKey !== undefined) {
         updates.push(pool.query(
           `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_key', $1, '腾讯云 COS SecretKey')
            ON CONFLICT (key) DO UPDATE SET value = $1`,
-          [cos_secret_key]
+          [vCosSecretKey]
         ));
       }
-      if (cos_bucket !== undefined) {
+      if (vCosBucket !== undefined) {
         updates.push(pool.query(
           `INSERT INTO system_config (key, value, remark) VALUES ('cos_bucket', $1, '腾讯云 COS 存储桶名称')
            ON CONFLICT (key) DO UPDATE SET value = $1`,
-          [cos_bucket]
+          [vCosBucket]
         ));
       }
-      if (cos_region !== undefined) {
+      if (vCosRegion !== undefined) {
         updates.push(pool.query(
           `INSERT INTO system_config (key, value, remark) VALUES ('cos_region', $1, '腾讯云 COS 地域')
            ON CONFLICT (key) DO UPDATE SET value = $1`,
-          [cos_region]
+          [vCosRegion]
         ));
       }
-      if (cos_url !== undefined) {
+      if (vCosUrl !== undefined) {
         updates.push(pool.query(
           `INSERT INTO system_config (key, value, remark) VALUES ('cos_url', $1, 'COS 自定义访问域名/URL')
            ON CONFLICT (key) DO UPDATE SET value = $1`,
-          [cos_url]
+          [vCosUrl]
         ));
       }
 
@@ -1068,11 +1096,11 @@ async function updateSystemConfig(req, res) {
       }
       // 用本次提交的值覆盖
       const mergedCos = {
-        secret_id: cos_secret_id !== undefined ? cos_secret_id : (currentCos.cos_secret_id || ''),
-        secret_key: cos_secret_key !== undefined ? cos_secret_key : (currentCos.cos_secret_key || ''),
-        bucket: cos_bucket !== undefined ? cos_bucket : (currentCos.cos_bucket || ''),
-        region: cos_region !== undefined ? cos_region : (currentCos.cos_region || ''),
-        cos_url: cos_url !== undefined ? cos_url : (currentCos.cos_url || ''),
+        secret_id: vCosSecretId !== undefined ? vCosSecretId : (currentCos.cos_secret_id || ''),
+        secret_key: vCosSecretKey !== undefined ? vCosSecretKey : (currentCos.cos_secret_key || ''),
+        bucket: vCosBucket !== undefined ? vCosBucket : (currentCos.cos_bucket || ''),
+        region: vCosRegion !== undefined ? vCosRegion : (currentCos.cos_region || ''),
+        cos_url: vCosUrl !== undefined ? vCosUrl : (currentCos.cos_url || ''),
       };
       updates.push(pool.query(
         `INSERT INTO system_config (key, value, remark) VALUES ('cos_config', $1, 'COS 合并配置(JSON)')
