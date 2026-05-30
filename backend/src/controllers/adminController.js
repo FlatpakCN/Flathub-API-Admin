@@ -1082,7 +1082,14 @@ async function updateSystemConfig(req, res) {
     }
 
     await Promise.all(updates);
-    return success(res, null, '系统配置保存成功');
+
+    // 保存成功后重新读取完整配置返回
+    const configResult = await pool.query('SELECT key, value FROM system_config');
+    const config = {};
+    for (const row of configResult.rows) {
+      config[row.key] = row.value;
+    }
+    return success(res, config, '系统配置保存成功');
   } catch (err) {
     console.error('[Admin] updateSystemConfig error:', err.message);
     return fail(res, '保存系统配置失败');

@@ -355,6 +355,10 @@ async function handleSaveDeepSeek() {
       deepseek_model: configForm.deepseekModel,
     });
     if (res?.code === 0) {
+      // 用返回的完整配置更新表单
+      if (res.data) {
+        updateFormFromConfig(res.data);
+      }
       message.success('DeepSeek 配置保存成功');
     } else {
       message.error(res?.message || '保存失败');
@@ -375,6 +379,10 @@ async function handleSaveCos() {
       cos_url: configForm.cosUrl,
     });
     if (res?.code === 0) {
+      // 用返回的完整配置更新表单
+      if (res.data) {
+        updateFormFromConfig(res.data);
+      }
       message.success('COS 配置保存成功');
     } else {
       message.error(res?.message || '保存失败');
@@ -412,6 +420,21 @@ async function handleTestCos() {
   }
 }
 
+/**
+ * 从系统配置数据更新表单字段
+ */
+function updateFormFromConfig(data) {
+  if (!data) return;
+  configForm.deepseekApiKey = data.deepseek_api_key || '';
+  configForm.deepseekApiBase = data.deepseek_api_base || '';
+  configForm.deepseekModel = data.deepseek_model || '';
+  configForm.cosSecretId = data.cos_secret_id || '';
+  configForm.cosSecretKey = data.cos_secret_key || '';
+  configForm.cosBucket = data.cos_bucket || '';
+  configForm.cosRegion = data.cos_region || '';
+  configForm.cosUrl = data.cos_url || '';
+}
+
 onMounted(async () => {
   try {
     const res = await admin.getSyncConfig();
@@ -429,14 +452,7 @@ onMounted(async () => {
   try {
     const sysRes = await admin.getSystemConfig();
     if (sysRes?.data) {
-      configForm.deepseekApiKey = sysRes.data.deepseek_api_key || '';
-      configForm.deepseekApiBase = sysRes.data.deepseek_api_base || '';
-      configForm.deepseekModel = sysRes.data.deepseek_model || '';
-      configForm.cosSecretId = sysRes.data.cos_secret_id || '';
-      configForm.cosSecretKey = sysRes.data.cos_secret_key || '';
-      configForm.cosBucket = sysRes.data.cos_bucket || '';
-      configForm.cosRegion = sysRes.data.cos_region || '';
-      configForm.cosUrl = sysRes.data.cos_url || '';
+      updateFormFromConfig(sysRes.data);
     }
   } catch (err) {
     console.error('加载系统配置失败:', err.message);
