@@ -22,7 +22,7 @@ main:
           script:
             - cd frontend && npm run build
             - ls
-            - cp ./frontend/edgeone.json ./frontend/dist
+            - cp ./edgeone.json ./frontend/dist
             - ls -l ./frontend/dist
         - name: 部署到 EdgeOne Pages
           imports:
