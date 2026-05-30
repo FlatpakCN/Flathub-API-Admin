@@ -1,71 +1,40 @@
-# ============================================================
-# CNB 云原生构建流水线配置 — 前端自动化部署到 EdgeOne Pages
-# 文档: https://docs.cnb.cool/zh/build/configuration.html
-# 插件: https://cnb.cool/cnb/plugins/tencentcom/deploy-eopages
-# ============================================================
-
-# ── 密钥导入 ──────────────────────────────────────────────
-# EDGEONE_PAGES_API_TOKEN 通过密钥仓库导入，请替换为你的密钥仓库地址
-# 参考: https://docs.cnb.cool/zh/build/env.html#importing-environment-variables
-imports:
-  - https://cnb.cool/<your-org>/<your-secret-repo>/-/raw/main/envs.yml
-
-# ── 环境定义 ──────────────────────────────────────────────
-# staging: 预览环境 (PR / 分支推送触发)
-# production: 生产环境 (main 分支推送或 Tag 触发)
-environments:
-  - name: staging
-    description: 预览环境
-  - name: production
-    description: 生产环境
-  require:
-    - environmentName: staging
-      after: 60
-
-# ── 流水线 ────────────────────────────────────────────────
-
-# main 分支: push 时构建并部署到生产环境
 main:
   push:
-    - stages:
-        - name: 安装依赖
-          script: npm install
-        - name: 构建前端
-          script: npm run build
-        - name: 部署到 EdgeOne Pages (生产环境)
-          script: |
-            npx edgeone pages deploy ./dist \
-              -n flathub-admin \
-              -e production \
-              -t $EDGEONE_PAGES_API_TOKEN
-
-# Tag 推送: 构建并部署到生产环境（可用于版本发布）
-tag:
-  push:
-    - stages:
-        - name: 安装依赖
-          script: npm install
-        - name: 构建前端
-          script: npm run build
-        - name: 🔖 部署到 EdgeOne Pages (生产环境)
-          script: |
-            npx edgeone pages deploy ./dist \
-              -n flathub-admin \
-              -e production \
-              -t $EDGEONE_PAGES_API_TOKEN
-
-# 其他分支: push 时构建并部署到预览环境 (staging)
-# 可用于 PR 预览或分支测试
-branch:
-  push:
-    - stages:
-        - name: 安装依赖
-          script: npm install
-        - name: 构建前端
-          script: npm run build
-        - name: 🔍 部署到 EdgeOne Pages (预览环境)
-          script: |
-            npx edgeone pages deploy ./dist \
-              -n flathub-admin \
-              -e preview \
-              -t $EDGEONE_PAGES_API_TOKEN
+    eo_deploy:
+      name: Flathub-Admin-Website
+      runner:
+        cpus: 2
+      docker:
+        image: docker.cnb.cool/arsrna/dev-env/node22
+        volumes:
+          - /root/.npm:cow
+          - /root/.pnpm-store:cow
+          - /workspace/frontend/node_modules:cow
+          - /workspace/frontend/node_modules/.vite:cow
+      git:
+        enable: true
+        submodules: false
+      stages:
+        - name: 安装项目依赖
+          script:
+            - cd frontend && npm i
+        - name: 构建 Vite 项目
+          script:
+            - cd frontend && npm run build
+            - cp edgeone.json ./frontend/dist
+            - ls -l ./frontend/dist
+        - name: 部署到 EdgeOne Pages
+          imports:
+            - >-
+              https://cnb.cool/FlatpakCN/EO-Token/-/blob/6fa73ce3924dde580c0c671643d6e4830fcb0b37/Flathub-Website.yml
+          image: tencentcom/deploy-eopages:latest
+          script:
+            - echo "EO_SECRET 导入状态：${EO_SECRET:0:10}***"
+            - edgeone pages deploy ./frontend/dist -n flathub-admin -t $EO_SECRET
+          retry: 1
+          allowFailure: false
+      endStages:
+        - name: 清理冗余文件
+          script:
+            - rm -rf ./frontend/node_modules/.vite/*.tsbuildinfo
+      retry: 1
