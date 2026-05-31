@@ -80,6 +80,13 @@ async function importTable(tableName, rows) {
   if (!rows || rows.length === 0) return;
   validateTableName(tableName);
 
+  // 查询表的 JSON/JSONB 列名
+  const { rows: colInfo } = await pool.query(`
+    SELECT column_name FROM information_schema.columns
+    WHERE table_name = $1 AND (data_type = 'json' OR data_type = 'jsonb')
+  `, [tableName]);
+  const jsonColumns = new Set(colInfo.map(c => c.column_name));
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -90,7 +97,15 @@ async function importTable(tableName, rows) {
     const placeholders = keys.map((_, i) => `$${i + 1}`).join(', ');
 
     for (const row of rows) {
-      const values = keys.map(k => row[k] ?? null);
+      const values = keys.map(k => {
+        const v = row[k] ?? null;
+        // JSON/JSONB 列中的纯字符串值必须显式序列化，
+        // 否则 pg 驱动发送时不带 JSON 引号，引发类型错误
+        if (v !== null && jsonColumns.has(k) && typeof v === 'string') {
+          return JSON.stringify(v);
+        }
+        return v;
+      });
       await client.query(
         `INSERT INTO ${tableName} (${cols}) VALUES (${placeholders})`,
         values
