@@ -23,8 +23,8 @@
               </span>
             </a-space>
 
-            <!-- 原数据表格 -->
-            <div style="margin-bottom: 16px">
+            <!-- 原数据表格（仅当有缓存数据时显示） -->
+            <div v-if="tabData[opt.value].cache_apps?.length > 0" style="margin-bottom: 16px">
               <h4 style="margin-bottom: 8px">
                 原数据
                 <span style="font-weight: normal; font-size: 13px; color: #999">
@@ -193,6 +193,7 @@ const collectionOptions = [
   { value: 'recently-added', label: '最新应用 (Recently Added)' },
   { value: 'recently-updated', label: '最近更新 (Recently Updated)' },
   { value: 'mobile', label: '手机应用 (Mobile)' },
+  { value: 'domestic', label: '国产应用' },
 ];
 
 function initCollectionData() {
@@ -218,6 +219,7 @@ const tabData = reactive({
   'recently-added': initCollectionData(),
   'recently-updated': initCollectionData(),
   mobile: initCollectionData(),
+  domestic: initCollectionData(),
 });
 
 const cacheColumns = [

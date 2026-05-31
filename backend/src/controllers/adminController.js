@@ -401,7 +401,7 @@ async function getCollectionLocalized(req, res) {
     const cacheResult = await pool.query('SELECT * FROM collection_cache ORDER BY collection_type');
 
     // 如果缓存为空，返回已知类型的默认数据
-    const knownTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile'];
+    const knownTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile', 'domestic'];
 
     // 从 raw_data 解析 app_ids
     function parseCacheAppIds(rawData) {
@@ -523,7 +523,7 @@ async function getCollectionLocalized(req, res) {
  */
 async function updateCollectionLocalized(req, res) {
   try {
-    const { data } = req.body;
+    const data = req.body;
     if (!Array.isArray(data) || data.length === 0) {
       return fail(res, '请提供有效的本地化数据', 400);
     }
@@ -652,7 +652,7 @@ async function getAppPicksLocalized(req, res) {
  */
 async function updateAppPicksLocalized(req, res) {
   try {
-    const { data } = req.body;
+    const data = req.body;
     if (!data || !data.pick_type) {
       return fail(res, '请提供有效的本地化数据', 400);
     }
