@@ -11,6 +11,14 @@ const { v4: uuidv4 } = require('uuid');
 const BACKUP_DIR = path.resolve(__dirname, '../../backups');
 const UPLOAD_DIR = path.resolve(__dirname, '../../uploads/apps');
 
+// 确保备份目录和上传目录存在（启动时自动创建）
+if (!fs.existsSync(BACKUP_DIR)) {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+}
+if (!fs.existsSync(UPLOAD_DIR)) {
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+}
+
 const BACKUP_TABLES = [
   'apps_original', 'apps_localized',
   'meta_localized', 'collection_localized',
