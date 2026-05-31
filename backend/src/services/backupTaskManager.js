@@ -99,9 +99,9 @@ async function importTable(tableName, rows) {
     for (const row of rows) {
       const values = keys.map(k => {
         const v = row[k] ?? null;
-        // JSON/JSONB 列中的纯字符串值必须显式序列化，
-        // 否则 pg 驱动发送时不带 JSON 引号，引发类型错误
-        if (v !== null && jsonColumns.has(k) && typeof v === 'string') {
+        // JSON/JSONB 列必须全部序列化，否则 JS 对象直接传给 pg
+        // 驱动会遇到 "invalid input syntax for type json" 错误
+        if (v !== null && jsonColumns.has(k)) {
           return JSON.stringify(v);
         }
         return v;
