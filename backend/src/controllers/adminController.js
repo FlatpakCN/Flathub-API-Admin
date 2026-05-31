@@ -493,17 +493,21 @@ async function getCollectionLocalized(req, res) {
       });
     }
 
-    // 补充缓存中不存在的已知类型（首次运行时）
+    // 补充缓存中不存在的已知类型（首次运行时 / 无缓存但可能有本地化数据时）
     const existingTypes = new Set(result.map(r => r.collection_type));
     for (const type of knownTypes) {
       if (!existingTypes.has(type)) {
         const loc = localizedMap[type] || {};
+        const savedAppIds = (loc.app_ids && Array.isArray(loc.app_ids) && loc.app_ids.length > 0)
+          ? loc.app_ids : null;
+        // 有已保存的 app_ids 时，解析 app 详情供前端展示
+        const apps = savedAppIds ? await resolveApps(savedAppIds, {}) : [];
         result.push({
           collection_type: type,
           name_zh: loc.name_zh || '',
           description_zh: loc.description_zh || '',
-          app_ids: loc.app_ids || null,
-          apps: [],
+          app_ids: savedAppIds,
+          apps,
           cache_apps: [],
           synced_at: null,
         });

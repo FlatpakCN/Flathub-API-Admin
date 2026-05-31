@@ -220,9 +220,50 @@ async function getAppDetail(req, res) {
 async function getCollection(req, res) {
   try {
     const { type } = req.params;
-    const validTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile'];
+    const validTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile', 'domestic'];
     if (!validTypes.includes(type)) {
       return fail(res, `无效的收藏集类型: ${type}`, 400, 400);
+    }
+
+    // 对于 domestic 类型，从 collection_localized 读取自定义列表
+    if (type === 'domestic') {
+      const locResult = await pool.query(
+        `SELECT app_ids FROM collection_localized WHERE collection_type = 'domestic'`
+      );
+      if (locResult.rows.length === 0 || !locResult.rows[0].app_ids) {
+        return fail(res, '收藏集数据尚未同步', 404, 404);
+      }
+      const appIds = locResult.rows[0].app_ids;
+      // 查询 apps_original 和 apps_localized 获取详情
+      const result = [];
+      for (const appId of appIds) {
+        const appResult = await pool.query(`
+          SELECT o.app_id, o.name_en, o.summary_en, o.description,
+                 l.name_zh, l.summary_zh, l.description_zh
+          FROM apps_original o
+          LEFT JOIN apps_localized l ON o.app_id = l.app_id
+          WHERE o.app_id = $1
+        `, [appId]);
+        if (appResult.rows.length > 0) {
+          const row = appResult.rows[0];
+          result.push({
+            app_id: row.app_id,
+            name: row.name_zh || row.name_en || row.app_id,
+            summary: row.summary_zh || row.summary_en || '',
+            description: row.description_zh || row.description || '',
+            _localized: true,
+          });
+        } else {
+          result.push({
+            app_id: appId,
+            name: appId,
+            summary: '',
+            description: '',
+            _localized: false,
+          });
+        }
+      }
+      return success(res, result);
     }
 
     const result = await pool.query(
