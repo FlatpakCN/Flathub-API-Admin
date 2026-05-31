@@ -41,13 +41,18 @@ async function translateSingleApp(appId) {
 }
 
 /**
- * 后台轮询处理下一批（10条）
+ * 延时工具函数
+ */
+const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * 后台轮询处理下一批（5条，批量查询并统一发送给AI翻译）
  */
 async function processNextBatch(jobId) {
   const job = translationJobs[jobId];
   if (!job || job.cancelled) return;
 
-  const batch = job.pending.splice(0, 10);
+  const batch = job.pending.splice(0, 5);
   if (batch.length === 0) {
     job.status = 'completed';
     job.finishedAt = new Date().toISOString();
@@ -59,22 +64,41 @@ async function processNextBatch(jobId) {
   job.currentBatch = batch;
   console.log(`[TranslateJob ${jobId}] 开始批次 ${job.processed + 1}-${Math.min(job.processed + batch.length, job.total)} (${batch.length}条)`);
 
-  // 并行处理当前批次的所有应用
-  await Promise.all(batch.map(async (appId) => {
-    try {
-      const result = await translateSingleApp(appId);
-      if (result.status === 'success') job.successCount++;
-    } catch (e) {
-      job.errorCount++;
-      job.errors.push({ app_id: appId, message: e.message });
-      console.error(`[TranslateJob ${jobId}] ${appId} 失败: ${e.message}`);
+  try {
+    // 一次性查询所有应用数据
+    const { rows } = await pool.query(
+      'SELECT app_id, name_en, summary_en, description_en FROM apps_original WHERE app_id = ANY($1)',
+      [batch]
+    );
+
+    // 调用批量翻译接口（所有记录一次性发送给AI）
+    const { translateBatchAppData } = require('../services/aiService');
+    const translatedList = await translateBatchAppData(rows);
+
+    // 逐条保存翻译结果，失败则跳过
+    for (const translated of translatedList) {
+      try {
+        await pool.query(`
+          INSERT INTO apps_localized (app_id, summary_zh, description_zh, updated_at)
+          VALUES ($1, $2, $3, NOW())
+          ON CONFLICT (app_id) DO UPDATE SET
+            summary_zh = EXCLUDED.summary_zh,
+            description_zh = EXCLUDED.description_zh,
+            updated_at = NOW()
+        `, [translated.app_id, translated.summary_zh || null, translated.description_zh || null]);
+        job.successCount++;
+      } catch (e) {
+        console.error(`[TranslateJob ${jobId}] ${translated.app_id} 保存失败已跳过: ${e.message}`);
+      }
     }
-  }));
+  } catch (e) {
+    console.error(`[TranslateJob ${jobId}] 批次处理失败已跳过: ${e.message}`);
+  }
 
   job.processed += batch.length;
 
-  // 延时 1.5 秒后处理下一批，避免请求过快
-  setTimeout(() => processNextBatch(jobId), 1500);
+  // 当前批次完成，立即处理下一批
+  setImmediate(() => processNextBatch(jobId));
 }
 
 /**
@@ -1234,7 +1258,8 @@ async function batchAiTranslate(req, res) {
     const { translateAppData } = require('../services/aiService');
     const results = [];
 
-    for (const appId of app_ids) {
+    for (let i = 0; i < app_ids.length; i++) {
+      const appId = app_ids[i];
       try {
         const { rows } = await pool.query(
           'SELECT app_id, name_en, summary_en, description_en FROM apps_original WHERE app_id = $1',
@@ -1265,6 +1290,11 @@ async function batchAiTranslate(req, res) {
         results.push({ app_id: appId, status: 'success' });
       } catch (e) {
         results.push({ app_id: appId, status: 'error', message: e.message });
+      }
+
+      // 每条之间延时 0.8-1.2 秒，避免触发限流
+      if (i < app_ids.length - 1) {
+        await delay(800 + Math.random() * 400);
       }
     }
 
@@ -1322,7 +1352,7 @@ async function startAllAiTranslate(req, res) {
     return success(res, {
       jobId,
       total: appIds.length,
-      message: `已启动翻译任务，共 ${appIds.length} 个应用，将分批（10条/批）后台处理`,
+      message: `已启动翻译任务，共 ${appIds.length} 个应用，将分批（10条/批，批量发送给AI统一翻译）后台处理`,
     });
   } catch (err) {
     console.error('[Admin] startAllAiTranslate error:', err.message);

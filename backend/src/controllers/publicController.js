@@ -716,6 +716,7 @@ async function searchApps(req, res) {
         o.app_id, o.name_en, o.summary_en, o.developer_name,
         o.type, o.project_license, o.categories, o.keywords,
         o.is_free_license, o.is_mobile_friendly, o.is_eol,
+        o.metadata,
         l.name_zh, l.summary_zh, l.is_recommended
       FROM apps_original o
       LEFT JOIN apps_localized l ON o.app_id = l.app_id
@@ -724,22 +725,25 @@ async function searchApps(req, res) {
       LIMIT $${idx} OFFSET $${idx + 1}
     `, [...values, limit, offset]);
 
-    const list = dataResult.rows.map(row => ({
-      id: row.app_id,
-      name: row.name_zh || row.name_en,
-      summary: row.summary_zh || row.summary_en,
-      developer_name: row.developer_name,
-      type: row.type,
-      project_license: row.project_license,
-      categories: parseJson(row.categories) || [],
-      keywords: parseJson(row.keywords) || [],
-      is_free_license: row.is_free_license || false,
-      isMobileFriendly: row.is_mobile_friendly || false,
-      is_eol: row.is_eol || false,
-      is_recommended: row.is_recommended || false,
-    }));
-
-    return success(res, { list, total, page: safePage(page), pageSize: safePageSize(pageSize) });
+    const list = dataResult.rows.map(row => {
+      const metadata = parseJson(row.metadata) || {};
+      return {
+        id: row.app_id,
+        name: row.name_zh || row.name_en,
+        summary: row.summary_zh || row.summary_en,
+        icon: metadata._localLogo || null,
+        developer_name: row.developer_name,
+        type: row.type,
+        project_license: row.project_license,
+        categories: parseJson(row.categories) || [],
+        keywords: parseJson(row.keywords) || [],
+        is_free_license: row.is_free_license || false,
+        isMobileFriendly: row.is_mobile_friendly || false,
+        is_eol: row.is_eol || false,
+        is_recommended: row.is_recommended || false,
+      };
+    });
+    return success(res, { list, total, page: safePage(page), pageSize: limit });
   } catch (err) {
     console.error('[Public] searchApps error:', err.message);
     return fail(res, '搜索应用失败', 500);

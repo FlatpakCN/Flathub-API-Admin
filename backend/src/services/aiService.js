@@ -21,9 +21,12 @@ async function getDeepSeekConfig() {
 /**
  * 调用 DeepSeek API 进行翻译
  * @param {object} appData - { app_id, name_en, summary_en, description_en }
+ * @param {number} retryCount - 内部重试计数（调用方无需传入）
  * @returns {object} { summary_zh, description_zh }
  */
-async function translateAppData(appData) {
+async function translateAppData(appData, retryCount = 0) {
+  const MAX_RETRIES = 3;
+
   const config = await getDeepSeekConfig();
   const apiKey = config.deepseek_api_key;
   const apiBase = config.deepseek_api_base || 'https://api.deepseek.com';
@@ -68,6 +71,14 @@ App ID: ${appData.app_id}
     }),
   });
 
+  // 429 限流：自动重试（指数退避）
+  if (response.status === 429 && retryCount < MAX_RETRIES) {
+    const wait = Math.pow(2, retryCount + 1) * 1000 + Math.random() * 1000;
+    console.log(`[AIService] 429 限流，第 ${retryCount + 1} 次重试，等待 ${(wait / 1000).toFixed(1)} 秒`);
+    await new Promise(resolve => setTimeout(resolve, wait));
+    return translateAppData(appData, retryCount + 1);
+  }
+
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
     throw new Error(`DeepSeek API 请求失败 (${response.status}): ${errText}`);
@@ -98,6 +109,102 @@ App ID: ${appData.app_id}
   }
 }
 
+/**
+ * 批量翻译多个应用的元数据（单次 API 调用）
+ * @param {Array} appsArray - [{ app_id, name_en, summary_en, description_en }, ...]
+ * @param {number} retryCount - 内部重试计数（调用方无需传入）
+ * @returns {Array} [{ app_id, summary_zh, description_zh }, ...]
+ */
+async function translateBatchAppData(appsArray, retryCount = 0) {
+  const MAX_RETRIES = 3;
+
+  const config = await getDeepSeekConfig();
+  const apiKey = config.deepseek_api_key;
+  const apiBase = config.deepseek_api_base || 'https://api.deepseek.com';
+  const model = config.deepseek_model || 'deepseek-chat';
+
+  if (!apiKey) {
+    throw new Error('DeepSeek API Key 未配置，请先在系统配置中设置');
+  }
+
+  const systemPrompt = `你是一个 Flathub 应用商店的中文本地化助手。你的任务是将一批应用的英文元数据翻译成中文。
+
+规则：
+1. **摘要翻译**：将英文摘要翻译成简洁通顺的中文简介（20 字以内）。
+2. **描述翻译**：将英文描述翻译成自然流畅的中文描述。保留 HTML 标签结构（如果有），不要修改链接和特殊格式。
+3. 只返回 JSON 格式，不要包含任何额外说明。
+4. JSON 格式（key 为 app_id）：{ "com.example.app1": { "summary_zh": "中文摘要1", "description_zh": "中文描述1" }, "com.example.app2": { "summary_zh": "中文摘要2", "description_zh": "中文描述2" } }`;
+
+  const numberedList = appsArray.map((app, i) =>
+    `${i + 1}. App ID: ${app.app_id}\n   英文名称: ${app.name_en}\n   英文摘要: ${app.summary_en}\n   英文描述: ${app.description_en}`
+  ).join('\n\n');
+
+  const userContent = `请翻译以下 ${appsArray.length} 个应用数据（按 app_id 键名返回 JSON 对象）：\n\n${numberedList}`;
+
+  // 兼容 base URL 已经包含 /v1 路径的情况（如 https://xxx.com/v1）
+  const base = apiBase.replace(/\/+$/, '').replace(/\/v1$/, '');
+  const url = `${base}/v1/chat/completions`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userContent },
+      ],
+      temperature: 0.3,
+      max_tokens: 8192,
+    }),
+  });
+
+  // 429 限流：自动重试（指数退避）
+  if (response.status === 429 && retryCount < MAX_RETRIES) {
+    const wait = Math.pow(2, retryCount + 1) * 1000 + Math.random() * 1000;
+    console.log(`[AIService] 批量翻译 429 限流，第 ${retryCount + 1} 次重试，等待 ${(wait / 1000).toFixed(1)} 秒`);
+    await new Promise(resolve => setTimeout(resolve, wait));
+    return translateBatchAppData(appsArray, retryCount + 1);
+  }
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`DeepSeek API 批量请求失败 (${response.status}): ${errText}`);
+  }
+
+  const data = await response.json();
+  const content = data.choices?.[0]?.message?.content?.trim();
+
+  if (!content) {
+    throw new Error('DeepSeek API 批量翻译返回为空');
+  }
+
+  // 尝试从返回内容中提取 JSON（可能包含 markdown 代码块）
+  let jsonStr = content;
+  const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (jsonMatch) {
+    jsonStr = jsonMatch[1].trim();
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonStr);
+  } catch (e) {
+    throw new Error(`解析 AI 批量翻译结果失败: ${e.message}\n返回内容: ${content}`);
+  }
+
+  // 为每个输入 app 组装结果，缺失的用空字符串填充
+  return appsArray.map(app => ({
+    app_id: app.app_id,
+    summary_zh: parsed[app.app_id]?.summary_zh || '',
+    description_zh: parsed[app.app_id]?.description_zh || '',
+  }));
+}
+
 module.exports = {
   translateAppData,
+  translateBatchAppData,
 };
