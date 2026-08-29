@@ -35,8 +35,9 @@ PostgreSQL，无需依赖后端进程内的 node-cron 或人工点击。
 | 模式 | 命令 | 说明 |
 |------|------|------|
 | 增量（默认） | `node scripts/syncNow.js incremental` | 只拉取 Flathub 上**新增**的应用详情，同时始终刷新 Meta 缓存（收藏集/分类/关键词/开发者/App Picks）。对 Flathub 压力小，适合周期自动化 |
-| 仅 Meta | `node scripts/syncNow.js meta` | 只刷新收藏集/分类/关键词/开发者/App Picks，完全不碰应用列表与媒体 |
-| 全量 | `node scripts/syncNow.js full` | 全量拉取所有应用详情（数千个应用，耗时长），建议仅在需要时手动触发 |
+| 仅 Meta | `node scripts/syncNow.js meta` | 只刷新收藏集/分类/关键词/开发者/App Picks，**完全不碰应用列表与媒体**（不会向 COS 传任何文件） |
+| 全量 | `node scripts/syncNow.js full` | 全量拉取所有应用详情（数千个应用，耗时长），媒体重新下载并上传 COS |
+| 媒体补齐 | `node scripts/syncNow.js media` | **只**对 LOGO/截图「缺失」或「仍停留在 `/uploads/` 本地路径」的应用重新下载媒体并上传 COS，不重新拉取全部应用。要求 COS 配置可用，否则直接失败 |
 
 > 增量/全量同步写入 `apps_original` 表（UPSERT），**永不修改** `apps_localized`（管理员本地化数据）。
 
@@ -146,8 +147,8 @@ imports:
 
 本项目配置（`.cnb.yml`）：
 
-- **全量同步**（`web_trigger_sync_full`）：同步 Job 声明 `timeout: 43200`（12 小时），
-  应对 Flathub 全量拉取（数千个应用）的耗时，超时自动销毁容器；
+- **全量同步 / 媒体补齐**（`web_trigger_sync_full` / `web_trigger_sync_media`）：同步 Job 声明
+  `timeout: 43200`（12 小时），应对 Flathub 全量拉取与媒体补传的耗时，超时自动销毁容器；
 - **增量 / 仅 Meta**（定时任务与手动按钮）：保持平台默认（最长 2 小时 + 10 分钟无输出保护），
   正常情况下分钟级完成。
 
@@ -170,6 +171,25 @@ imports:
 - 如需强制行为，设置 `SYNC_MEDIA: 1`（强制下载，未配 COS 时降级到容器本地、
   文件随容器销毁，不推荐）或 `SYNC_MEDIA: 0`（强制跳过）；
 - 上传失败的单个媒体会自动降级到本地下载（`mediaHelper` 的既有容错逻辑），不影响同步结果。
+
+### 为什么 COS 里没有文件？（排查清单）
+
+| 场景 | 说明 |
+|------|------|
+| 跑的是「同步 Meta 数据」 | meta 模式**不下载任何媒体**，COS 为空是正常的。媒体只会在 full / incremental / media 模式下载 |
+| 跑的是增量且库中没有新应用 | incremental 只处理**新增**应用；库里应用都已存在时不会下载任何媒体。需要跑一次 full 或 media 把已有应用媒体补进 COS |
+| COS 凭据/桶/权限问题 | 上传失败会**静默降级到本地**（容器销毁后丢失）。看流水线日志：应有「COS 连通性: ✔ OK」、无「媒体下载失败」警告 |
+| 日志里显示「媒体下载: 跳过」 | COS 四项未齐备（`COS_SECRET_ID/KEY/BUCKET/REGION` 缺项），检查密钥文件 |
+
+每次同步结束后脚本会输出**媒体统计**，一眼看出结果：
+`[Sync] 媒体统计: LOGO→COS: X | LOGO→本地(/uploads): Y | LOGO缺失: Z | 有截图: N`
+（`Y > 0` 说明有媒体落到了本地路径，即 COS 上传失败或未配置；`X` 是已成功上传 COS 的数量。）
+
+### 把已有应用媒体补齐到 COS
+
+后台库里已有应用但媒体未进 COS 时，无需全量重拉：点分支详情页的
+**「补齐媒体到 COS」** 按钮（或 `node scripts/syncNow.js media`），脚本会分两轮只处理
+LOGO/截图缺失或仍指向 `/uploads/` 本地路径的应用，重新下载并上传 COS（12 小时超时上限）。
 
 ## 七、备选方案：流水线调用后端管理 API 触发同步
 

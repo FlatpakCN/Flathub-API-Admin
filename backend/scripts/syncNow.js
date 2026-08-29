@@ -7,16 +7,19 @@
  *   - 服务器 crontab 等外部调度
  *
  * 用法：
- *   node scripts/syncNow.js [full|incremental|meta] [并发数]
+ *   node scripts/syncNow.js [full|incremental|meta|media] [并发数]
  *
  * 示例：
  *   node scripts/syncNow.js                 # 默认增量同步
  *   node scripts/syncNow.js incremental 4   # 增量同步，4 并发
  *   node scripts/syncNow.js meta            # 仅同步 Meta 数据（收藏集/分类/关键词/开发者/App Picks）
- *   node scripts/syncNow.js full            # 全量同步
+ *   node scripts/syncNow.js full            # 全量同步（重新拉取所有应用）
+ *   node scripts/syncNow.js media           # 媒体补齐：仅重新同步 LOGO/截图缺失或
+ *                                           #   仍停留在 /uploads 本地路径的应用，上传 COS
+ *                                           #   （要求 COS 配置可用，否则直接失败）
  *
  * 环境变量（优先级低于命令行参数）：
- *   SYNC_MODE           full | incremental | meta（默认 incremental）
+ *   SYNC_MODE           full | incremental | meta | media（默认 incremental）
  *   SYNC_CONCURRENCY    并发线程数（默认 3）
  *   SYNC_MEDIA          1=强制下载 LOGO/截图；0=强制跳过；不设置=自动
  *                       （自动模式：COS 配置齐备时才下载媒体，见 decideSkipMedia）
@@ -28,7 +31,7 @@
  *
  * 退出码：
  *   0 = 成功（含「无新应用，无需同步」）
- *   1 = 失败（全部应用同步失败，或执行异常）
+ *   1 = 失败（全部应用同步失败、media 模式 COS 不可用，或执行异常）
  */
 const path = require('path');
 
@@ -40,13 +43,35 @@ const pool = require('../src/config/database');
 const { initDatabase } = require('../src/config/dbInit');
 const { fullSync, incrementalSync } = require('../src/services/syncService');
 
-const MODES = ['full', 'incremental', 'meta'];
+const MODES = ['full', 'incremental', 'meta', 'media'];
 
 function parseArgs(argv) {
   const modeArg = (argv[2] || '').toLowerCase();
   const mode = MODES.includes(modeArg) ? modeArg : (process.env.SYNC_MODE || 'incremental');
   const concurrency = parseInt(argv[3], 10) || parseInt(process.env.SYNC_CONCURRENCY, 10) || config.SYNC_CONCURRENCY || 3;
   return { mode, concurrency };
+}
+
+function modeLabel(mode) {
+  switch (mode) {
+    case 'full': return '全量';
+    case 'meta': return '仅 Meta';
+    case 'media': return '媒体补齐';
+    default: return '增量';
+  }
+}
+
+/**
+ * COS 配置是否可用（四项必填齐备）
+ */
+async function cosConfigUsable() {
+  try {
+    const cosHelper = require('../src/utils/cosHelper');
+    const cosConfig = await cosHelper.loadCosConfig();
+    return !!(cosConfig && cosConfig.secret_id && cosConfig.secret_key && cosConfig.bucket && cosConfig.region);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -59,15 +84,56 @@ function parseArgs(argv) {
 async function decideSkipMedia() {
   if (process.env.SYNC_MEDIA === '1') return false;
   if (process.env.SYNC_MEDIA === '0') return true;
+  return !(await cosConfigUsable());
+}
+
+/**
+ * 输出 COS 配置来源与连通性（best-effort，不阻断同步）
+ */
+async function printCosInfo() {
   try {
     const cosHelper = require('../src/utils/cosHelper');
-    const cosConfig = await cosHelper.loadCosConfig();
-    const usable = cosConfig
-      && cosConfig.secret_id && cosConfig.secret_key
-      && cosConfig.bucket && cosConfig.region;
-    return !usable;
-  } catch {
-    return true;
+    const cfg = await cosHelper.loadCosConfig();
+    if (!cfg) {
+      console.log('[Sync] COS: 未配置（无 COS_* 环境变量，且数据库 system_config 无 cos_config）');
+      return;
+    }
+    const fromEnv = ['COS_SECRET_ID', 'COS_SECRET_KEY', 'COS_BUCKET', 'COS_REGION', 'COS_URL']
+      .some(k => process.env[k]);
+    const mask = s => (s ? String(s).slice(0, 4) + '***' : '(空)');
+    console.log(`[Sync] COS: 来源=${fromEnv ? '环境变量(密钥文件)' : '数据库'} bucket=${cfg.bucket || '(空)'} region=${cfg.region || '(空)'} SecretId=${mask(cfg.secret_id)}`);
+    const { cos, bucket, region } = await cosHelper.getCos();
+    // 真实连通性探测（headBucket），8 秒超时；失败会走 catch 打印 ⚠
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('COS 探测超时(8s)')), 8000);
+      cos.headBucket({ Bucket: bucket, Region: region }, (err) => {
+        clearTimeout(timer);
+        if (err) reject(new Error(err.message || err.code || 'headBucket 失败'));
+        else resolve();
+      });
+    });
+    console.log('[Sync] COS 连通性: ✔ OK（headBucket 成功）');
+  } catch (err) {
+    console.warn(`[Sync] COS 连通性: ⚠ 检查失败（${err.message || err}）——上传时会降级到容器本地（容器销毁后丢失）`);
+  }
+}
+
+/**
+ * 输出当前媒体落库统计（COS URL / 本地路径 / 缺失）
+ */
+async function printMediaStats() {
+  try {
+    const r = await pool.query(`
+      SELECT
+        COUNT(*) FILTER (WHERE metadata->>'_localLogo' LIKE 'http%') AS cos_logo,
+        COUNT(*) FILTER (WHERE metadata->>'_localLogo' LIKE '/uploads/%') AS local_logo,
+        COUNT(*) FILTER (WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '') AS no_logo,
+        COUNT(*) FILTER (WHERE COALESCE(jsonb_array_length(metadata->'_localScreenshots'), 0) > 0) AS has_ss
+      FROM apps_original`);
+    const x = r.rows[0];
+    console.log(`[Sync] 媒体统计: LOGO→COS: ${x.cos_logo} | LOGO→本地(/uploads): ${x.local_logo} | LOGO缺失: ${x.no_logo} | 有截图: ${x.has_ss}`);
+  } catch (err) {
+    console.warn(`[Sync] 媒体统计查询失败: ${err.message}`);
   }
 }
 
@@ -76,7 +142,7 @@ async function main() {
 
   console.log('========================================');
   console.log('  Flathub 元数据同步（流水线模式）');
-  console.log(`  模式: ${mode}（${mode === 'full' ? '全量' : mode === 'meta' ? '仅 Meta' : '增量'}）`);
+  console.log(`  模式: ${mode}（${modeLabel(mode)}）`);
   console.log(`  并发: ${concurrency}`);
   console.log(`  Flathub API: ${config.FLATHUB_API_BASE}`);
   console.log(`  数据库: ${config.DB_HOST}:${config.DB_PORT}/${config.DB_NAME}`);
@@ -86,28 +152,52 @@ async function main() {
   await initDatabase();
 
   // 2. 媒体策略
-  const skipMedia = mode === 'meta' ? true : await decideSkipMedia();
+  let skipMedia;
+  if (mode === 'meta') {
+    skipMedia = true;
+  } else if (mode === 'media') {
+    // media 模式目的就是把媒体落到 COS；COS 不可用直接失败，避免白下载一场
+    if (!(await cosConfigUsable())) {
+      console.error('[Sync] ✘ media 模式要求 COS 配置可用（COS_SECRET_ID/COS_SECRET_KEY/COS_BUCKET/COS_REGION 四项必填），否则下载的媒体会随容器销毁。请检查密钥文件 Flathub-Sync.yml 中的 COS_* 配置。');
+      return 1;
+    }
+    skipMedia = false;
+  } else {
+    skipMedia = await decideSkipMedia();
+  }
   console.log(`[Sync] 媒体下载: ${skipMedia ? '跳过（SYNC_MEDIA 未开启或未配置 COS）' : '开启（下载 LOGO/截图）'}`);
+  if (!skipMedia) await printCosInfo();
 
   // 3. 执行同步
-  let result;
+  const results = [];
   const start = Date.now();
   if (mode === 'full') {
-    result = await fullSync(concurrency, 'all', null, { skipMedia });
+    results.push(await fullSync(concurrency, 'all', null, { skipMedia }));
   } else if (mode === 'meta') {
     // 仅同步 Meta 数据：收藏集 / 分类 / 关键词 / 开发者 / App Picks
-    result = await fullSync(concurrency, 'all', { skipApps: true }, { skipMedia: true });
+    results.push(await fullSync(concurrency, 'all', { skipApps: true }, { skipMedia: true }));
+  } else if (mode === 'media') {
+    // 两轮：先补 LOGO，再补截图（均只处理缺失或停留在 /uploads 本地路径的应用）
+    console.log('');
+    console.log('[Sync] ◉ 第 1/2 轮：补齐 LOGO');
+    results.push(await fullSync(concurrency, 'logo', null, { skipMedia: false }));
+    console.log('');
+    console.log('[Sync] ◉ 第 2/2 轮：补齐截图');
+    results.push(await fullSync(concurrency, 'screenshot', null, { skipMedia: false }));
   } else {
-    result = await incrementalSync(concurrency, 'all', null, { skipMedia });
+    results.push(await incrementalSync(concurrency, 'all', null, { skipMedia }));
   }
   const duration = Math.round((Date.now() - start) / 1000);
 
   console.log('');
   console.log(`[Sync] 执行完成，耗时 ${duration}s`);
-  console.log(`[Sync] 成功: ${result.success}, 失败: ${result.failed}, 总计: ${result.total}`);
+  for (const result of results) {
+    console.log(`[Sync] 成功: ${result.success}, 失败: ${result.failed}, 总计: ${result.total}`);
+  }
+  await printMediaStats();
 
-  // 4. 判定退出码：全部失败视为流水线失败
-  const failed = result.aborted || (result.failed > 0 && result.success === 0);
+  // 4. 判定退出码：任一阶段全部失败视为流水线失败
+  const failed = results.some(r => r.aborted || (r.failed > 0 && r.success === 0));
   if (failed) {
     console.error('[Sync] ✘ 同步失败（全部应用同步失败或已被中止），流水线将标记为失败');
     return 1;

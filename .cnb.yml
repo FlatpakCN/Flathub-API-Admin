@@ -40,18 +40,29 @@
     script:
       - cd backend && node scripts/syncNow.js
 
-# 全量同步 stages：同步 Job 最长执行 12 小时（CNB 上限），超时自动销毁容器
+# 长时间同步 Job（全量 / 媒体补齐共用）：最长执行 12 小时（CNB Job timeout 上限），超时自动销毁容器
+.long_sync_job: &long_sync_job
+  - name: run-long-sync
+    # 12 小时 = 43200 秒（参考超时策略: https://docs.cnb.cool/zh/build/timeout.html）
+    timeout: 43200
+    script:
+      - cd backend && node scripts/syncNow.js
+
+# 全量同步 stages
 .sync_stages_full: &sync_stages_full
   - name: 安装后端依赖
     script:
       - cd backend && npm i --no-audit --no-fund
   - name: 同步 Flathub 元数据（全量）
-    jobs:
-      - name: run-full-sync
-        # 12 小时 = 43200 秒（CNB Job timeout 最大不超过 12 小时）
-        timeout: 43200
-        script:
-          - cd backend && node scripts/syncNow.js
+    jobs: *long_sync_job
+
+# 媒体补齐 stages（把缺失/本地路径的 LOGO、截图重新下载并上传 COS）
+.sync_stages_media: &sync_stages_media
+  - name: 安装后端依赖
+    script:
+      - cd backend && npm i --no-audit --no-fund
+  - name: 补齐媒体到 COS
+    jobs: *long_sync_job
 
 main:
   push:
@@ -126,3 +137,10 @@ main:
       stages: *sync_stages_full
       env:
         SYNC_MODE: full
+  web_trigger_sync_media:
+    flathub_sync_media:
+      <<: *sync_common
+      name: 补齐媒体到 COS
+      stages: *sync_stages_media
+      env:
+        SYNC_MODE: media

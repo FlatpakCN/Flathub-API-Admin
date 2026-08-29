@@ -17,3 +17,7 @@ branch:
         description: 全量拉取所有应用详情（耗时长，请谨慎使用）
         event: web_trigger_sync_full
         groupName: 数据同步
+      - name: 补齐媒体到 COS
+        description: 重新下载 LOGO/截图缺失或停留在本地路径的应用媒体，上传到 COS（不重新拉取全部应用）
+        event: web_trigger_sync_media
+        groupName: 数据同步

@@ -119,14 +119,14 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = ''`
+          `SELECT app_id FROM apps_original WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '' OR metadata->>'_localLogo' LIKE '/uploads/%'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE metadata->'_localScreenshots' IS NULL OR jsonb_array_length(metadata->'_localScreenshots') = 0`
+          `SELECT app_id FROM apps_original WHERE metadata->'_localScreenshots' IS NULL OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
@@ -436,14 +436,14 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = ''`
+          `SELECT app_id FROM apps_original WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '' OR metadata->>'_localLogo' LIKE '/uploads/%'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE metadata->'_localScreenshots' IS NULL OR jsonb_array_length(metadata->'_localScreenshots') = 0`
+          `SELECT app_id FROM apps_original WHERE metadata->'_localScreenshots' IS NULL OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
