@@ -182,11 +182,19 @@ imports:
 | 跑的是「同步 Meta 数据」 | meta 模式**不下载任何媒体**，COS 为空是正常的。媒体只会在 full / incremental / media 模式下载 |
 | 跑的是增量且库中没有新应用 | incremental 只处理**新增**应用；库里应用都已存在时不会下载任何媒体。需要跑一次 full 或 media 把已有应用媒体补进 COS |
 | COS 凭据/桶/权限问题 | 上传失败会**静默降级到本地**（容器销毁后丢失）。看流水线日志：应有「COS 连通性: ✔ OK」、无「媒体下载失败」警告 |
-| 日志里显示「媒体下载: 跳过」 | COS 四项未齐备（`COS_SECRET_ID/KEY/BUCKET/REGION` 缺项），检查密钥文件 |
+| 日志里显示「媒体下载: 跳过」 | COS 四项未齐备或连通性探测失败，检查密钥文件 |
+| SecretId 格式错误 | 腾讯云 SecretId 固定以 **`AKID`** 开头（如 `AKIDyMnH...`）。脚本会做格式校验，发现异常会明确报错 `SecretId 格式异常` 并中止 media 模式。常见事故：手误多写一个字符（如 `yAKID...`）导致全部上传 403/Invalid |
+| 重新同步把已有媒体清掉了 | 已修复：`syncService` 的 UPSERT 会保留旧 `_localLogo`/`_localScreenshots`，仅在本次下载成功时覆盖，失败/跳过时保留原值 |
 
 每次同步结束后脚本会输出**媒体统计**，一眼看出结果：
 `[Sync] 媒体统计: LOGO→COS: X | LOGO→本地(/uploads): Y | LOGO缺失: Z | 有截图: N`
 （`Y > 0` 说明有媒体落到了本地路径，即 COS 上传失败或未配置；`X` 是已成功上传 COS 的数量。）
+
+**COS 探测失败时的行为**（`probeCos`，headBucket 校验 + SecretId 格式校验）：
+
+- **media 模式**：直接失败（退出码 1），避免产生失效的 `/uploads` 路径；
+- **full / incremental（自动模式）**：跳过媒体下载、只同步文本与 Meta（旧媒体引用保留）；
+- `SYNC_MEDIA=1` 强制模式：仅告警不阻断（用户明确要求下载）。
 
 ### 把已有应用媒体补齐到 COS
 

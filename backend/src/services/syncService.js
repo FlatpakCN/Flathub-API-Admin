@@ -218,7 +218,10 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
         categories = EXCLUDED.categories,
         screenshots = EXCLUDED.screenshots,
         releases = EXCLUDED.releases,
-        metadata = EXCLUDED.metadata,
+        metadata = EXCLUDED.metadata || jsonb_build_object(
+          '_localLogo', apps_original.metadata->'_localLogo',
+          '_localScreenshots', apps_original.metadata->'_localScreenshots'
+        ),
         keywords = EXCLUDED.keywords,
         urls = EXCLUDED.urls,
         is_free_license = EXCLUDED.is_free_license,
@@ -582,7 +585,10 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
             categories = EXCLUDED.categories,
             screenshots = EXCLUDED.screenshots,
             releases = EXCLUDED.releases,
-            metadata = EXCLUDED.metadata,
+            metadata = EXCLUDED.metadata || jsonb_build_object(
+          '_localLogo', apps_original.metadata->'_localLogo',
+          '_localScreenshots', apps_original.metadata->'_localScreenshots'
+        ),
             keywords = EXCLUDED.keywords,
             urls = EXCLUDED.urls,
             is_free_license = EXCLUDED.is_free_license,

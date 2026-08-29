@@ -77,31 +77,41 @@ async function cosConfigUsable() {
 /**
  * 决定是否跳过媒体下载
  * SYNC_MEDIA=1 → 下载；SYNC_MEDIA=0 → 跳过；未设置 → 自动
- * 自动模式：COS 配置（环境变量 COS_* 或数据库 system_config）四项齐备才下载媒体，
- * 否则跳过 —— 流水线容器是临时的，未配置 COS 时本地媒体文件会随容器销毁，
- * 且会在 apps_original.metadata 中留下失效的 /uploads/... 路径。
+ * 自动模式：COS 配置（环境变量 COS_* 或数据库 system_config）四项齐备且连通性探测通过
+ * 才下载媒体，否则跳过 —— 流水线容器是临时的，未配置/不可用的 COS 会让媒体落进
+ * /uploads 本地路径并随容器销毁，同时污染 apps_original.metadata。
  */
 async function decideSkipMedia() {
   if (process.env.SYNC_MEDIA === '1') return false;
   if (process.env.SYNC_MEDIA === '0') return true;
-  return !(await cosConfigUsable());
+  if (!(await cosConfigUsable())) return true;
+  // 配置齐备但连通性探测失败 → 同样跳过（并已在 probeCos 中打印 ⚠ 原因）
+  return !(await probeCos());
 }
 
 /**
- * 输出 COS 配置来源与连通性（best-effort，不阻断同步）
+ * 探测 COS 连通性并输出诊断信息
+ * - 校验 SecretId 格式（腾讯云 SecretId 以 AKID 开头）
+ * - headBucket 真实连通性探测（8 秒超时）
+ * @returns {boolean} 连通性是否 OK
  */
-async function printCosInfo() {
+async function probeCos() {
   try {
     const cosHelper = require('../src/utils/cosHelper');
     const cfg = await cosHelper.loadCosConfig();
     if (!cfg) {
       console.log('[Sync] COS: 未配置（无 COS_* 环境变量，且数据库 system_config 无 cos_config）');
-      return;
+      return false;
     }
     const fromEnv = ['COS_SECRET_ID', 'COS_SECRET_KEY', 'COS_BUCKET', 'COS_REGION', 'COS_URL']
       .some(k => process.env[k]);
     const mask = s => (s ? String(s).slice(0, 4) + '***' : '(空)');
-    console.log(`[Sync] COS: 来源=${fromEnv ? '环境变量(密钥文件)' : '数据库'} bucket=${cfg.bucket || '(空)'} region=${cfg.region || '(空)'} SecretId=${mask(cfg.secret_id)}`);
+    const secretId = cfg.secret_id || '';
+    if (secretId && !secretId.startsWith('AKID')) {
+      console.warn(`[Sync] COS: ⚠ SecretId 格式异常（腾讯云 SecretId 应以 AKID 开头，当前: ${mask(secretId)}）——上传必然失败，请检查密钥文件 COS_SECRET_ID`);
+      return false;
+    }
+    console.log(`[Sync] COS: 来源=${fromEnv ? '环境变量(密钥文件)' : '数据库'} bucket=${cfg.bucket || '(空)'} region=${cfg.region || '(空)'} SecretId=${mask(secretId)}`);
     const { cos, bucket, region } = await cosHelper.getCos();
     // 真实连通性探测（headBucket），8 秒超时；失败会走 catch 打印 ⚠
     await new Promise((resolve, reject) => {
@@ -113,8 +123,10 @@ async function printCosInfo() {
       });
     });
     console.log('[Sync] COS 连通性: ✔ OK（headBucket 成功）');
+    return true;
   } catch (err) {
-    console.warn(`[Sync] COS 连通性: ⚠ 检查失败（${err.message || err}）——上传时会降级到容器本地（容器销毁后丢失）`);
+    console.warn(`[Sync] COS 连通性: ⚠ 检查失败（${err.message || err}）——本次将跳过媒体下载，避免写入失效的 /uploads 路径；请检查 COS_* 配置（SecretId 应以 AKID 开头）`);
+    return false;
   }
 }
 
@@ -156,17 +168,24 @@ async function main() {
   if (mode === 'meta') {
     skipMedia = true;
   } else if (mode === 'media') {
-    // media 模式目的就是把媒体落到 COS；COS 不可用直接失败，避免白下载一场
+    // media 模式目的就是把媒体落到 COS；配置或连通性不达标直接失败，避免白下载
     if (!(await cosConfigUsable())) {
       console.error('[Sync] ✘ media 模式要求 COS 配置可用（COS_SECRET_ID/COS_SECRET_KEY/COS_BUCKET/COS_REGION 四项必填），否则下载的媒体会随容器销毁。请检查密钥文件 Flathub-Sync.yml 中的 COS_* 配置。');
       return 1;
     }
+    if (!(await probeCos())) {
+      console.error('[Sync] ✘ media 模式在 COS 连通性检查失败时中止，避免产生失效的 /uploads 路径。请修复 COS 配置后重试（SecretId 应以 AKID 开头）。');
+      return 1;
+    }
     skipMedia = false;
+  } else if (process.env.SYNC_MEDIA === '1') {
+    // 显式强制下载：仍输出诊断，但不阻断（用户明确要求）
+    skipMedia = false;
+    await probeCos();
   } else {
     skipMedia = await decideSkipMedia();
   }
-  console.log(`[Sync] 媒体下载: ${skipMedia ? '跳过（SYNC_MEDIA 未开启或未配置 COS）' : '开启（下载 LOGO/截图）'}`);
-  if (!skipMedia) await printCosInfo();
+  console.log(`[Sync] 媒体下载: ${skipMedia ? '跳过（COS 未配置/不可用，或 SYNC_MEDIA=0）' : '开启（下载 LOGO/截图并上传 COS）'}`);
 
   // 3. 执行同步
   const results = [];
