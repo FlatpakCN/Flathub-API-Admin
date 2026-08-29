@@ -29,13 +29,29 @@
   imports:
     - >-
       https://cnb.cool/FlatpakCN/EO-Token/-/blob/main/Flathub-Sync.yml
-  stages:
-    - name: 安装后端依赖
-      script:
-        - cd backend && npm i --no-audit --no-fund
-    - name: 同步 Flathub 元数据
-      script:
-        - cd backend && node scripts/syncNow.js
+
+# 常规同步 stages（增量 / Meta）：Job 默认最长 2 小时 + 10 分钟无输出保护
+# 参考超时策略: https://docs.cnb.cool/zh/build/timeout.html
+.sync_stages: &sync_stages
+  - name: 安装后端依赖
+    script:
+      - cd backend && npm i --no-audit --no-fund
+  - name: 同步 Flathub 元数据
+    script:
+      - cd backend && node scripts/syncNow.js
+
+# 全量同步 stages：同步 Job 最长执行 12 小时（CNB 上限），超时自动销毁容器
+.sync_stages_full: &sync_stages_full
+  - name: 安装后端依赖
+    script:
+      - cd backend && npm i --no-audit --no-fund
+  - name: 同步 Flathub 元数据（全量）
+    jobs:
+      - name: run-full-sync
+        # 12 小时 = 43200 秒（CNB Job timeout 最大不超过 12 小时）
+        timeout: 43200
+        script:
+          - cd backend && node scripts/syncNow.js
 
 main:
   push:
@@ -86,23 +102,27 @@ main:
     flathub_sync:
       <<: *sync_common
       name: Flathub 定时元数据同步（增量）
+      stages: *sync_stages
 
   # ---------- 手动触发（分支详情页按钮，见 .cnb/web_trigger.yml） ----------
   web_trigger_sync_incr:
     flathub_sync_incremental:
       <<: *sync_common
       name: 手动增量同步
+      stages: *sync_stages
       env:
         SYNC_MODE: incremental
   web_trigger_sync_meta:
     flathub_sync_meta:
       <<: *sync_common
       name: 手动 Meta 同步（收藏集/分类/关键词/开发者/精选）
+      stages: *sync_stages
       env:
         SYNC_MODE: meta
   web_trigger_sync_full:
     flathub_sync_full:
       <<: *sync_common
       name: 手动全量同步
+      stages: *sync_stages_full
       env:
         SYNC_MODE: full
