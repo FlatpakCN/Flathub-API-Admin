@@ -126,7 +126,7 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE metadata->'_localScreenshots' IS NULL OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%'`
+          `SELECT app_id FROM apps_original WHERE jsonb_typeof(metadata->'_localScreenshots') IS DISTINCT FROM 'array' OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
@@ -218,10 +218,11 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
         categories = EXCLUDED.categories,
         screenshots = EXCLUDED.screenshots,
         releases = EXCLUDED.releases,
-        metadata = EXCLUDED.metadata || jsonb_build_object(
-          '_localLogo', apps_original.metadata->'_localLogo',
-          '_localScreenshots', apps_original.metadata->'_localScreenshots'
-        ),
+        metadata = EXCLUDED.metadata
+          || CASE WHEN apps_original.metadata ? '_localLogo'
+                  THEN jsonb_build_object('_localLogo', apps_original.metadata->'_localLogo') ELSE '{}'::jsonb END
+          || CASE WHEN apps_original.metadata ? '_localScreenshots'
+                  THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END,
         keywords = EXCLUDED.keywords,
         urls = EXCLUDED.urls,
         is_free_license = EXCLUDED.is_free_license,
@@ -446,7 +447,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE metadata->'_localScreenshots' IS NULL OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%'`
+          `SELECT app_id FROM apps_original WHERE jsonb_typeof(metadata->'_localScreenshots') IS DISTINCT FROM 'array' OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
@@ -585,10 +586,11 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
             categories = EXCLUDED.categories,
             screenshots = EXCLUDED.screenshots,
             releases = EXCLUDED.releases,
-            metadata = EXCLUDED.metadata || jsonb_build_object(
-          '_localLogo', apps_original.metadata->'_localLogo',
-          '_localScreenshots', apps_original.metadata->'_localScreenshots'
-        ),
+            metadata = EXCLUDED.metadata
+          || CASE WHEN apps_original.metadata ? '_localLogo'
+                  THEN jsonb_build_object('_localLogo', apps_original.metadata->'_localLogo') ELSE '{}'::jsonb END
+          || CASE WHEN apps_original.metadata ? '_localScreenshots'
+                  THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END,
             keywords = EXCLUDED.keywords,
             urls = EXCLUDED.urls,
             is_free_license = EXCLUDED.is_free_license,

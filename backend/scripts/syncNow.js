@@ -140,7 +140,7 @@ async function printMediaStats() {
         COUNT(*) FILTER (WHERE metadata->>'_localLogo' LIKE 'http%') AS cos_logo,
         COUNT(*) FILTER (WHERE metadata->>'_localLogo' LIKE '/uploads/%') AS local_logo,
         COUNT(*) FILTER (WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '') AS no_logo,
-        COUNT(*) FILTER (WHERE COALESCE(jsonb_array_length(metadata->'_localScreenshots'), 0) > 0) AS has_ss
+        COUNT(*) FILTER (WHERE jsonb_typeof(metadata->'_localScreenshots') = 'array' AND jsonb_array_length(metadata->'_localScreenshots') > 0) AS has_ss
       FROM apps_original`);
     const x = r.rows[0];
     console.log(`[Sync] 媒体统计: LOGO→COS: ${x.cos_logo} | LOGO→本地(/uploads): ${x.local_logo} | LOGO缺失: ${x.no_logo} | 有截图: ${x.has_ss}`);

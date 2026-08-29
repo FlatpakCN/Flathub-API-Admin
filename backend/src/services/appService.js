@@ -184,7 +184,7 @@ async function getAppList(params) {
   if (dataFilter === 'logo') {
     where.push(`o.metadata->>'_localLogo' IS NOT NULL AND o.metadata->>'_localLogo' != ''`);
   } else if (dataFilter === 'screenshot') {
-    where.push(`o.metadata->'_localScreenshots' IS NOT NULL AND jsonb_array_length(o.metadata->'_localScreenshots') > 0`);
+    where.push(`jsonb_typeof(o.metadata->'_localScreenshots') = 'array' AND jsonb_array_length(o.metadata->'_localScreenshots') > 0`);
   }
   // 新增 logo / 截图独立筛选（与 dataFilter 互不影响，可叠加使用）
   if (hasLogo === 'yes') {
@@ -193,12 +193,12 @@ async function getAppList(params) {
     where.push(`(o.metadata->>'_localLogo' IS NULL OR o.metadata->>'_localLogo' = '')`);
   }
   if (screenshotStatus === 'has') {
-    where.push(`o.metadata->'_localScreenshots' IS NOT NULL AND jsonb_array_length(o.metadata->'_localScreenshots') > 0`);
+    where.push(`jsonb_typeof(o.metadata->'_localScreenshots') = 'array' AND jsonb_array_length(o.metadata->'_localScreenshots') > 0`);
   } else if (screenshotStatus === 'incomplete') {
     // 原始截图存在但本地截图缺失或数量不足
     where.push(`o.screenshots IS NOT NULL AND jsonb_array_length(o.screenshots) > 0`);
     where.push(`(
-      o.metadata->'_localScreenshots' IS NULL
+      jsonb_typeof(o.metadata->'_localScreenshots') IS DISTINCT FROM 'array'
       OR jsonb_array_length(o.metadata->'_localScreenshots') = 0
       OR jsonb_array_length(o.metadata->'_localScreenshots') < jsonb_array_length(o.screenshots)
     )`);
