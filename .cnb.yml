@@ -1,3 +1,42 @@
+# ============================================================
+# Flathub-API-Admin 云原生构建流水线配置
+# 参考: https://docs.cnb.cool/zh/build/intro.html
+#
+# 包含:
+#   - main.push              前端构建 + EdgeOne Pages 部署
+#   - main."crontab: ..."    定时任务：自动同步 Flathub 元数据（默认每 6 小时增量同步）
+#   - main.web_trigger_*     分支详情页手动同步按钮（按钮定义见 .cnb/web_trigger.yml）
+#
+# 敏感配置: DB_HOST/DB_PASSWORD 等通过 imports 从私有密钥仓库注入
+# （沿用 EO_SECRET 的既有方式），切勿在本仓库明文提交。
+# 密钥文件内容示例见 PIPELINE_SYNC.md。
+# ============================================================
+
+# ---------- 同步流水线公共配置（YAML 锚点，仅供下方复用） ----------
+.sync_common: &sync_common
+  runner:
+    cpus: 2
+  docker:
+    image: docker.cnb.cool/arsrna/dev-env/node22
+    volumes:
+      - /root/.npm:cow
+      - /root/.pnpm-store:cow
+  git:
+    enable: true
+    submodules: false
+  # 数据库连接等敏感变量：请在私有密钥仓库（如 FlatpakCN/EO-Token）创建 Flathub-Sync.yml
+  # 并把下方地址换成你的密钥文件地址（支持分支或固定 commit，如 .../-/blob/<commit>/Flathub-Sync.yml）
+  imports:
+    - >-
+      https://cnb.cool/FlatpakCN/EO-Token/-/blob/main/Flathub-Sync.yml
+  stages:
+    - name: 安装后端依赖
+      script:
+        - cd backend && npm i --no-audit --no-fund
+    - name: 同步 Flathub 元数据
+      script:
+        - cd backend && node scripts/syncNow.js
+
 main:
   push:
     eo_deploy:
@@ -39,3 +78,31 @@ main:
           script:
             - rm -rf ./frontend/node_modules/.vite/*.tsbuildinfo
       retry: 1
+
+  # ---------- 定时任务：每 6 小时自动同步 Flathub 元数据 ----------
+  # 定时任务时区为 Asia/Shanghai，最小调度间隔 5 分钟；
+  # 默认增量同步（只拉新应用 + 刷新收藏集/分类/关键词/开发者/精选），可按需修改 cron 表达式。
+  "crontab: 0 */6 * * *":
+    flathub_sync:
+      <<: *sync_common
+      name: Flathub 定时元数据同步（增量）
+
+  # ---------- 手动触发（分支详情页按钮，见 .cnb/web_trigger.yml） ----------
+  web_trigger_sync_incr:
+    flathub_sync_incremental:
+      <<: *sync_common
+      name: 手动增量同步
+      env:
+        SYNC_MODE: incremental
+  web_trigger_sync_meta:
+    flathub_sync_meta:
+      <<: *sync_common
+      name: 手动 Meta 同步（收藏集/分类/关键词/开发者/精选）
+      env:
+        SYNC_MODE: meta
+  web_trigger_sync_full:
+    flathub_sync_full:
+      <<: *sync_common
+      name: 手动全量同步
+      env:
+        SYNC_MODE: full

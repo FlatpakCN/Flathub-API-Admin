@@ -1,0 +1,19 @@
+# ============================================================
+# 分支详情页手动触发按钮（web_trigger）
+# 参考: https://docs.cnb.cool/zh/build/web-trigger.html
+# 对应事件需在 .cnb.yml 中配置（web_trigger_sync_incr / web_trigger_sync_meta / web_trigger_sync_full）
+# ============================================================
+branch:
+  - buttons:
+      - name: 增量同步
+        description: 拉取 Flathub 新应用并刷新收藏集/分类/关键词/开发者/精选缓存
+        event: web_trigger_sync_incr
+        groupName: 数据同步
+      - name: 同步 Meta 数据
+        description: 仅刷新收藏集/分类/关键词/开发者/App Picks，不碰应用列表
+        event: web_trigger_sync_meta
+        groupName: 数据同步
+      - name: 全量同步
+        description: 全量拉取所有应用详情（耗时长，请谨慎使用）
+        event: web_trigger_sync_full
+        groupName: 数据同步

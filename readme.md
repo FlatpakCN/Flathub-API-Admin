@@ -284,6 +284,19 @@ docker-compose up -d   # 需自行编写 docker-compose.yml
 
 ---
 
+## ⏰ 使用 CNB 流水线自动同步元数据
+
+本仓库已配置 [CNB 云原生构建](https://docs.cnb.cool/zh/build/intro.html) 流水线，定时自动从
+Flathub 官方 API 同步应用元数据到本地数据库，不依赖后端进程内的 node-cron：
+
+- 定时任务：默认每 6 小时增量同步（`.cnb.yml` 中 `"crontab: 0 */6 * * *"`，时区 Asia/Shanghai）
+- 手动触发：分支详情页按钮（增量 / 仅 Meta / 全量，见 `.cnb/web_trigger.yml`）
+- 独立无头脚本：`backend/scripts/syncNow.js`，可直接 `node scripts/syncNow.js [full|incremental|meta]`
+
+**启用步骤与密钥配置详见 [`PIPELINE_SYNC.md`](PIPELINE_SYNC.md)。**
+
+---
+
 ## 📄 许可证
 
 MIT License

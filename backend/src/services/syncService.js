@@ -76,13 +76,18 @@ async function httpGet(url, signal, extraHeaders = {}) {
 /**
  * 并发池全量同步
  * @param {number} [concurrency] - 并发线程数（默认从 config 读取）
+ * @param {string} [dataFilter] - 数据过滤：all / logo / screenshot
+ * @param {object} [contentRange] - 同步范围（collections / picks / other / skipApps）
+ * @param {object} [options] - 扩展选项
+ * @param {boolean} [options.skipMedia] - true 时跳过 LOGO/截图下载（仅同步文本元数据）
  * @returns {object} { success, failed, total, duration }
  */
-async function fullSync(concurrency, dataFilter, contentRange) {
+async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
   // 创建新的 abort controller
   abortController = new AbortController();
   const signal = abortController.signal;
   const poolSize = concurrency || DEFAULT_CONCURRENCY;
+  const skipMedia = options.skipMedia === true;
 
   const startTime = Date.now();
   let successCount = 0;
@@ -251,6 +256,8 @@ async function fullSync(concurrency, dataFilter, contentRange) {
     `, [appId]);
 
     // 下载 LOGO 和截图到本地（异步非阻塞，失败不影响同步）
+    // skipMedia 时跳过：流水线场景下未配置 COS 时本地文件会随容器销毁
+    if (!skipMedia) {
     try {
       const ssList = Array.isArray(detail.screenshots) ? detail.screenshots : [];
       if (detail.icon || ssList.length > 0) {
@@ -270,6 +277,7 @@ async function fullSync(concurrency, dataFilter, contentRange) {
     } catch (err) {
       // 图片下载失败不影响同步结果，但记录日志便于排查
       console.warn(`[Sync] 媒体下载失败 ${appId}: ${err.message}`);
+    }
     }
 
     return detail;
@@ -386,12 +394,17 @@ async function cleanupSyncLogs() {
  * 增量同步：仅同步新应用（apps_original 中不存在的 app_id）
  * 流程：获取 Flathub 官方列表 → 对比 DB 已有 ID → 只拉取新增的
  * @param {number} [concurrency] - 并发线程数（默认从 config 读取）
+ * @param {string} [dataFilter] - 数据过滤：all / logo / screenshot
+ * @param {object} [contentRange] - 同步范围（collections / picks / other / skipApps）
+ * @param {object} [options] - 扩展选项
+ * @param {boolean} [options.skipMedia] - true 时跳过 LOGO/截图下载（仅同步文本元数据）
  * @returns {object} { success, failed, total, duration }
  */
-async function incrementalSync(concurrency, dataFilter, contentRange) {
+async function incrementalSync(concurrency, dataFilter, contentRange, options = {}) {
   abortController = new AbortController();
   const signal = abortController.signal;
   const poolSize = concurrency || DEFAULT_CONCURRENCY;
+  const skipMedia = options.skipMedia === true;
 
   const startTime = Date.now();
   let successCount = 0;
@@ -605,7 +618,8 @@ async function incrementalSync(concurrency, dataFilter, contentRange) {
           ON CONFLICT (app_id) DO NOTHING
         `, [appId]);
 
-        // 下载 LOGO 和截图到本地
+        // 下载 LOGO 和截图到本地（skipMedia 时跳过）
+        if (!skipMedia) {
         try {
           const ssList = Array.isArray(detail.screenshots) ? detail.screenshots : [];
           if (detail.icon || ssList.length > 0) {
@@ -625,6 +639,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange) {
         } catch (err) {
           // 图片下载失败不影响同步结果，但记录日志便于排查
           console.warn(`[Sync] 增量媒体下载失败 ${appId}: ${err.message}`);
+        }
         }
 
         successCount++;
