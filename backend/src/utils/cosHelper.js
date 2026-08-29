@@ -1,7 +1,7 @@
 /**
  * 腾讯云 COS 对象存储工具
  * 封装 cos-nodejs-sdk-v5 的上传/删除/获取 URL 操作
- * 配置从数据库 system_config 读取，运行时动态初始化
+ * 配置来源优先级：环境变量（流水线密钥文件注入）→ 数据库 system_config（后台配置）
  */
 const path = require('path');
 const pool = require('../config/database');
@@ -11,9 +11,30 @@ let cosInstance = null;
 let currentConfig = {};
 
 /**
- * 从数据库加载 COS 配置
+ * 从环境变量加载 COS 配置（流水线场景：密钥文件 Flathub-Sync.yml 注入）
+ * 支持：COS_SECRET_ID / COS_SECRET_KEY / COS_BUCKET / COS_REGION / COS_URL
+ */
+function loadCosConfigFromEnv() {
+  const hasAny = ['COS_SECRET_ID', 'COS_SECRET_KEY', 'COS_BUCKET', 'COS_REGION', 'COS_URL']
+    .some(key => process.env[key]);
+  if (!hasAny) return null;
+  return {
+    secret_id: process.env.COS_SECRET_ID || '',
+    secret_key: process.env.COS_SECRET_KEY || '',
+    bucket: process.env.COS_BUCKET || '',
+    region: process.env.COS_REGION || '',
+    cos_url: process.env.COS_URL || '',
+  };
+}
+
+/**
+ * 加载 COS 配置：环境变量优先，其次数据库 system_config
+ * @returns {Promise<object|null>} 配置对象（可能缺字段，调用方需校验四项必填），无配置返回 null
  */
 async function loadCosConfig() {
+  const envConfig = loadCosConfigFromEnv();
+  if (envConfig) return envConfig;
+
   const result = await pool.query(
     `SELECT value FROM system_config WHERE key = 'cos_config'`
   );
@@ -31,7 +52,7 @@ async function loadCosConfig() {
 async function getCos() {
   const config = await loadCosConfig();
   if (!config || !config.secret_id || !config.secret_key || !config.bucket || !config.region) {
-    throw new Error('COS 配置未完成，请先在系统配置中设置 SecretId/SecretKey/Bucket/Region');
+    throw new Error('COS 配置未完成，请设置环境变量 COS_SECRET_ID/COS_SECRET_KEY/COS_BUCKET/COS_REGION，或在系统配置中设置 SecretId/SecretKey/Bucket/Region');
   }
 
   // 配置未变化时复用实例

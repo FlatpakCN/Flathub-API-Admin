@@ -80,9 +80,18 @@ DB_PASSWORD: 你的数据库密码
 FLATHUB_API_BASE: https://flathub.org/api/v2
 FLATHUB_API_KEY:
 
+# ---------- 腾讯云 COS 对象存储（可选，推荐配置） ----------
+# 配置后流水线会把应用 LOGO/截图上传到 COS 持久化（容器销毁不影响媒体文件）
+# 注意：四项必填（SECRET_ID/SECRET_KEY/BUCKET/REGION），COS_URL 为可选的自定义域名/CDN
+COS_SECRET_ID: your-cos-secret-id
+COS_SECRET_KEY: your-cos-secret-key
+COS_BUCKET: your-bucket-1250000000
+COS_REGION: ap-guangzhou
+# COS_URL: https://media.example.com
+
 # ---------- 同步参数（可选） ----------
 SYNC_CONCURRENCY: 4
-# SYNC_MEDIA: 1   # 1=强制下载媒体；0=强制跳过；不设置=自动（配置了 COS 才下载）
+# SYNC_MEDIA: 1   # 1=强制下载媒体；0=强制跳过；不设置=自动（COS 配置齐备才下载）
 ```
 
 > 注意：`allow_events` 中 `crontab` 对应定时任务事件；定时任务事件属于可信事件，密钥文件
@@ -127,17 +136,25 @@ imports:
 默认周期 `0 */6 * * *` 与后端默认 `SYNC_CRON` 一致（每 6 小时整点）。建议保留增量模式；
 如应用量大或需降低对 Flathub 的压力，可改为每天一次，如 `"crontab: 0 3 * * *"`（每天 03:00）。
 
-## 六、媒体文件与 SYNC_MEDIA
+## 六、媒体文件与 COS 对象存储
 
-流水线容器是**临时**的：下载到容器本地的 LOGO/截图会随任务结束销毁。因此：
+流水线容器是**临时**的：下载到容器本地的 LOGO/截图会随任务结束销毁。因此媒体必须落到
+**对象存储**（腾讯云 COS）才能持久化。COS 配置支持两种来源（`backend/src/utils/cosHelper.js`
+按「环境变量 → 数据库」顺序读取）：
 
-- 默认（`SYNC_MEDIA` 不设置，自动模式）：仅当数据库 `system_config` 中配置了腾讯云 COS
-  （后台「系统配置」页设置 SecretId/SecretKey/Bucket/Region）时才下载媒体，媒体会上传到
-  COS 持久化；
-- 未配置 COS 时自动跳过媒体下载，只同步文本元数据与 Meta 缓存（避免在 `apps_original.metadata`
-  中写入失效的 `/uploads/...` 路径）；
-- 如需强制行为，设置 `SYNC_MEDIA: 1`（强制下载）或 `SYNC_MEDIA: 0`（强制跳过）；
-- 后端自己的同步（前端按钮 / 后端 cron）不受此影响，行为保持原样。
+| 来源 | 配置方式 | 适用场景 |
+|------|----------|----------|
+| 环境变量（推荐用于流水线） | 在密钥文件 `Flathub-Sync.yml` 中声明 `COS_SECRET_ID / COS_SECRET_KEY / COS_BUCKET / COS_REGION`（可选 `COS_URL` 自定义域名） | 流水线同步自动上传媒体到 COS，后台无需预先配置 |
+| 数据库 `system_config.cos_config` | 后台「系统配置」页设置 SecretId/SecretKey/Bucket/Region | 后端自身同步（前端按钮 / 后端 cron） |
+
+媒体判定规则（`SYNC_MEDIA` 不设置时自动）：
+
+- COS 配置四项齐备（无论来自密钥文件还是数据库）→ 下载媒体并上传 COS，持久化；
+- 未配置或配置不完整 → 自动**跳过**媒体下载，只同步文本元数据与 Meta 缓存
+  （避免在 `apps_original.metadata` 中写入失效的 `/uploads/...` 路径）；
+- 如需强制行为，设置 `SYNC_MEDIA: 1`（强制下载，未配 COS 时降级到容器本地、
+  文件随容器销毁，不推荐）或 `SYNC_MEDIA: 0`（强制跳过）；
+- 上传失败的单个媒体会自动降级到本地下载（`mediaHelper` 的既有容错逻辑），不影响同步结果。
 
 ## 七、备选方案：流水线调用后端管理 API 触发同步
 

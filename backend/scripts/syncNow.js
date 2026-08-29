@@ -19,9 +19,10 @@
  *   SYNC_MODE           full | incremental | meta（默认 incremental）
  *   SYNC_CONCURRENCY    并发线程数（默认 3）
  *   SYNC_MEDIA          1=强制下载 LOGO/截图；0=强制跳过；不设置=自动
- *                       （自动模式：仅当数据库 system_config 中配置了腾讯云 COS 时才下载媒体。
- *                         因为流水线容器是临时的，未配置 COS 时本地媒体文件会随容器销毁，
- *                         且会在 apps_original.metadata 中留下失效的 /uploads/... 路径。）
+ *                       （自动模式：COS 配置齐备时才下载媒体，见 decideSkipMedia）
+ *   COS_SECRET_ID / COS_SECRET_KEY / COS_BUCKET / COS_REGION / COS_URL
+ *                       腾讯云 COS 配置（流水线密钥文件 Flathub-Sync.yml 注入；
+ *                       配置齐备时媒体上传 COS 持久化，容器销毁不影响）
  *   DB_HOST / DB_PORT / DB_NAME / DB_USER / DB_PASSWORD   数据库连接
  *   FLATHUB_API_BASE / FLATHUB_API_KEY                    Flathub API（可选）
  *
@@ -50,7 +51,10 @@ function parseArgs(argv) {
 
 /**
  * 决定是否跳过媒体下载
- * SYNC_MEDIA=1 → 下载；SYNC_MEDIA=0 → 跳过；未设置 → 自动（有 COS 配置才下载）
+ * SYNC_MEDIA=1 → 下载；SYNC_MEDIA=0 → 跳过；未设置 → 自动
+ * 自动模式：COS 配置（环境变量 COS_* 或数据库 system_config）四项齐备才下载媒体，
+ * 否则跳过 —— 流水线容器是临时的，未配置 COS 时本地媒体文件会随容器销毁，
+ * 且会在 apps_original.metadata 中留下失效的 /uploads/... 路径。
  */
 async function decideSkipMedia() {
   if (process.env.SYNC_MEDIA === '1') return false;
@@ -58,7 +62,10 @@ async function decideSkipMedia() {
   try {
     const cosHelper = require('../src/utils/cosHelper');
     const cosConfig = await cosHelper.loadCosConfig();
-    return !cosConfig;
+    const usable = cosConfig
+      && cosConfig.secret_id && cosConfig.secret_key
+      && cosConfig.bucket && cosConfig.region;
+    return !usable;
   } catch {
     return true;
   }
