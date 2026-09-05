@@ -110,7 +110,7 @@ main:
   # ---------- 定时任务：每 6 小时自动同步 Flathub 元数据 ----------
   # 定时任务时区为 Asia/Shanghai，最小调度间隔 5 分钟；
   # 默认增量同步（只拉新应用 + 刷新收藏集/分类/关键词/开发者/精选），可按需修改 cron 表达式。
-  "crontab: * */6 * * *":
+  "crontab: 0 */6 * * *":
     flathub_sync:
       <<: *sync_common
       name: Flathub 定时元数据同步（增量）
