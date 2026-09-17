@@ -233,12 +233,21 @@ async function getCollection(req, res) {
       if (locResult.rows.length === 0 || !locResult.rows[0].app_ids) {
         return fail(res, '收藏集数据尚未同步', 404, 404);
       }
-      const appIds = locResult.rows[0].app_ids;
+      // app_ids 为 JSONB，兜底成数组，避免脏数据导致 500
+      const allAppIds = Array.isArray(locResult.rows[0].app_ids) ? locResult.rows[0].app_ids : [];
+
+      // 与其它收藏集保持一致的分页（否则前端「加载更多」会重复拉到同一批）
+      const page = safePage(req.query.page);
+      const pageSize = safePageSize(req.query.pageSize, 20, 500);
+      const offset = (page - 1) * pageSize;
+      const appIds = allAppIds.slice(offset, offset + pageSize);
+
       // 查询 apps_original 和 apps_localized 获取详情
       const result = [];
       for (const appId of appIds) {
         const appResult = await pool.query(`
-          SELECT o.app_id, o.name_en, o.summary_en, o.description,
+          SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
+                 o.metadata->>'_localLogo' AS local_logo,
                  l.name_zh, l.summary_zh, l.description_zh
           FROM apps_original o
           LEFT JOIN apps_localized l ON o.app_id = l.app_id
@@ -250,7 +259,9 @@ async function getCollection(req, res) {
             app_id: row.app_id,
             name: row.name_zh || row.name_en || row.app_id,
             summary: row.summary_zh || row.summary_en || '',
-            description: row.description_zh || row.description || '',
+            description: row.description_zh || row.description_en || '',
+            // 与其它收藏集一样注入本地图标，否则首页卡片没有图标
+            ...(row.local_logo ? { icon: row.local_logo } : {}),
             _localized: true,
           });
         } else {
