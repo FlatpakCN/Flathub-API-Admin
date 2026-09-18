@@ -498,9 +498,20 @@ async function getCollectionLocalized(req, res) {
     for (const type of knownTypes) {
       if (!existingTypes.has(type)) {
         const loc = localizedMap[type] || {};
-        const savedAppIds = (loc.app_ids && Array.isArray(loc.app_ids) && loc.app_ids.length > 0)
+        let savedAppIds = (loc.app_ids && Array.isArray(loc.app_ids) && loc.app_ids.length > 0)
           ? loc.app_ids : null;
-        // 有已保存的 app_ids 时，解析 app 详情供前端展示
+
+        // recommended：后台还没保存过列表时，用管理员逐个标记的「推荐」应用预填
+        // （前端保存列表后即以列表为准）
+        if (!savedAppIds && type === 'recommended') {
+          const rec = await pool.query(`
+            SELECT app_id FROM apps_localized
+            WHERE is_recommended = true AND (is_hidden IS NULL OR is_hidden = false)
+          `);
+          savedAppIds = rec.rows.map((r) => r.app_id);
+        }
+
+        // 有 app_ids 时，解析 app 详情供前端展示
         const apps = savedAppIds ? await resolveApps(savedAppIds, {}) : [];
         result.push({
           collection_type: type,

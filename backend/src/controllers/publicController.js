@@ -229,17 +229,43 @@ async function getCollection(req, res) {
     }
 
     // 自定义收藏集（domestic / recommended）：列表存在 collection_localized.app_ids，
-    // 由后台「收藏集 App 列表管理」维护，与编辑页里的「推荐」标识互不影响
+    // 由后台「收藏集 App 列表管理」维护
     if (type === 'domestic' || type === 'recommended') {
       const locResult = await pool.query(
         'SELECT app_ids FROM collection_localized WHERE collection_type = $1',
         [type]
       );
-      if (locResult.rows.length === 0 || !locResult.rows[0].app_ids) {
+      const savedIds = locResult.rows[0] ? locResult.rows[0].app_ids : null;
+      const hasSavedList = Array.isArray(savedIds) && savedIds.length > 0;
+
+      // recommended 特例：后台还没维护过列表时，回退到管理员逐个标记的「推荐」应用
+      // （两处是同一份数据；后台保存列表之后即以列表为准）
+      if (type === 'recommended' && !hasSavedList) {
+        const recResult = await pool.query(`
+          SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
+                 o.metadata->>'_localLogo' AS local_logo,
+                 l.name_zh, l.summary_zh, l.description_zh
+          FROM apps_localized l
+          JOIN apps_original o ON o.app_id = l.app_id
+          WHERE l.is_recommended = true
+            AND (l.is_hidden IS NULL OR l.is_hidden = false)
+          ORDER BY l.updated_at DESC NULLS LAST, o.app_id ASC
+        `);
+        return success(res, recResult.rows.map((row) => ({
+          app_id: row.app_id,
+          name: row.name_zh || row.name_en || row.app_id,
+          summary: row.summary_zh || row.summary_en || '',
+          description: row.description_zh || row.description_en || '',
+          ...(row.local_logo ? { icon: row.local_logo } : {}),
+          _localized: true,
+        })));
+      }
+
+      if (!hasSavedList) {
         return fail(res, '收藏集数据尚未同步', 404, 404);
       }
       // app_ids 为 JSONB，兜底成数组，避免脏数据导致 500
-      const allAppIds = Array.isArray(locResult.rows[0].app_ids) ? locResult.rows[0].app_ids : [];
+      const allAppIds = savedIds;
 
       // 与其它收藏集保持一致的分页（否则前端「加载更多」会重复拉到同一批）
       const page = safePage(req.query.page);
