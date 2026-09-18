@@ -85,8 +85,9 @@ main:
         volumes:
           - /root/.npm:cow
           - /root/.pnpm-store:cow
+          # 注意：CNB 不允许声明存在包含关系的卷路径（/a 与 /a/b/c），
+          # 因此不能再单独挂 /workspace/frontend/node_modules/.vite（它已被下面这行覆盖）。
           - /workspace/frontend/node_modules:cow
-          - /workspace/frontend/node_modules/.vite:cow
       git:
         enable: true
         submodules: false
