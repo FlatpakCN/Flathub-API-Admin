@@ -7,19 +7,23 @@
  *   - 服务器 crontab 等外部调度
  *
  * 用法：
- *   node scripts/syncNow.js [full|incremental|meta|media] [并发数]
+ *   node scripts/syncNow.js [full|full-meta|incremental|meta|media] [并发数]
  *
  * 示例：
  *   node scripts/syncNow.js                 # 默认增量同步
  *   node scripts/syncNow.js incremental 4   # 增量同步，4 并发
  *   node scripts/syncNow.js meta            # 仅同步 Meta 数据（收藏集/分类/关键词/开发者/App Picks）
- *   node scripts/syncNow.js full            # 全量同步（重新拉取所有应用）
+ *   node scripts/syncNow.js full            # 全量同步（重新拉取所有应用，含媒体）
+ *   node scripts/syncNow.js full-meta       # 全量同步但【跳过 LOGO/截图】：重新拉取所有应用
+ *                                           #   文本元数据，保留库中已有媒体引用，不下载/不上传
+ *                                           #   （别名：full-nomedia / full-no-media / fullmeta）
  *   node scripts/syncNow.js media           # 媒体补齐：仅重新同步 LOGO/截图缺失或
  *                                           #   仍停留在 /uploads 本地路径的应用，上传 COS
  *                                           #   （要求 COS 配置可用，否则直接失败）
  *
  * 环境变量（优先级低于命令行参数）：
- *   SYNC_MODE           full | incremental | meta | media（默认 incremental）
+ *   SYNC_MODE           full | full-meta | incremental | meta | media（默认 incremental）
+ *                       full-meta 模式下 SYNC_MEDIA 被忽略（固定跳过媒体）
  *   SYNC_CONCURRENCY    并发线程数（默认 3）
  *   SYNC_MEDIA          1=强制下载 LOGO/截图；0=强制跳过；不设置=自动
  *                       （自动模式：COS 配置齐备时才下载媒体，见 decideSkipMedia）
@@ -43,11 +47,28 @@ const pool = require('../src/config/database');
 const { initDatabase } = require('../src/config/dbInit');
 const { fullSync, incrementalSync } = require('../src/services/syncService');
 
-const MODES = ['full', 'incremental', 'meta', 'media'];
+const MODES = ['full', 'full-meta', 'incremental', 'meta', 'media'];
+
+// 兼容别名 → 规范模式名（大小写、下划线/中划线均可）
+const MODE_ALIASES = {
+  'full-nomedia': 'full-meta',
+  'full-no-media': 'full-meta',
+  'fullmeta': 'full-meta',
+  'full-without-media': 'full-meta',
+};
+
+/**
+ * 解析模式字符串，返回规范模式名；无法识别时返回 null
+ */
+function normalizeMode(raw) {
+  const v = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
+  if (!v) return null;
+  if (MODES.includes(v)) return v;
+  return MODE_ALIASES[v] || null;
+}
 
 function parseArgs(argv) {
-  const modeArg = (argv[2] || '').toLowerCase();
-  const mode = MODES.includes(modeArg) ? modeArg : (process.env.SYNC_MODE || 'incremental');
+  const mode = normalizeMode(argv[2]) || normalizeMode(process.env.SYNC_MODE) || 'incremental';
   const concurrency = parseInt(argv[3], 10) || parseInt(process.env.SYNC_CONCURRENCY, 10) || config.SYNC_CONCURRENCY || 3;
   return { mode, concurrency };
 }
@@ -55,6 +76,7 @@ function parseArgs(argv) {
 function modeLabel(mode) {
   switch (mode) {
     case 'full': return '全量';
+    case 'full-meta': return '全量（不含媒体）';
     case 'meta': return '仅 Meta';
     case 'media': return '媒体补齐';
     default: return '增量';
@@ -165,7 +187,13 @@ async function main() {
 
   // 2. 媒体策略
   let skipMedia;
-  if (mode === 'meta') {
+  if (mode === 'full-meta') {
+    // 全量但固定跳过媒体：只刷新所有应用的文本元数据，保留库中已有 LOGO/截图引用
+    skipMedia = true;
+    if (process.env.SYNC_MEDIA === '1') {
+      console.warn('[Sync] ⚠ 已忽略 SYNC_MEDIA=1：full-meta 模式固定跳过 LOGO/截图下载');
+    }
+  } else if (mode === 'meta') {
     skipMedia = true;
   } else if (mode === 'media') {
     // media 模式目的就是把媒体落到 COS；配置或连通性不达标直接失败，避免白下载
@@ -185,13 +213,20 @@ async function main() {
   } else {
     skipMedia = await decideSkipMedia();
   }
-  console.log(`[Sync] 媒体下载: ${skipMedia ? '跳过（COS 未配置/不可用，或 SYNC_MEDIA=0）' : '开启（下载 LOGO/截图并上传 COS）'}`);
+  console.log(`[Sync] 媒体下载: ${skipMedia
+    ? (mode === 'full-meta'
+      ? '跳过（full-meta 模式：仅更新文本元数据，保留已有 LOGO/截图引用）'
+      : '跳过（COS 未配置/不可用，或 SYNC_MEDIA=0）')
+    : '开启（下载 LOGO/截图并上传 COS）'}`);
 
   // 3. 执行同步
   const results = [];
   const start = Date.now();
   if (mode === 'full') {
     results.push(await fullSync(concurrency, 'all', null, { skipMedia }));
+  } else if (mode === 'full-meta') {
+    // 全量刷新文本元数据，跳过 LOGO/截图（不动 COS、不产生 /uploads 路径）
+    results.push(await fullSync(concurrency, 'all', null, { skipMedia: true }));
   } else if (mode === 'meta') {
     // 仅同步 Meta 数据：收藏集 / 分类 / 关键词 / 开发者 / App Picks
     results.push(await fullSync(concurrency, 'all', { skipApps: true }, { skipMedia: true }));

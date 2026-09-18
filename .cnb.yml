@@ -148,6 +148,14 @@ main:
       stages: *sync_stages_full
       env:
         SYNC_MODE: full
+  # 全量刷新所有应用的文本元数据，但不下载/上传 LOGO 与截图（保留库中已有媒体引用，不碰 COS）
+  web_trigger_sync_full_meta:
+    flathub_sync_full_meta:
+      <<: *sync_common
+      name: 手动全量同步（不含媒体/截图）
+      stages: *sync_stages_full
+      env:
+        SYNC_MODE: full-meta
   web_trigger_sync_media:
     flathub_sync_media:
       <<: *sync_common
