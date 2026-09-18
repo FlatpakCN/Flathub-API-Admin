@@ -220,7 +220,10 @@ async function getAppDetail(req, res) {
 async function getCollection(req, res) {
   try {
     const { type } = req.params;
-    const validTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile', 'domestic'];
+    const validTypes = [
+      'popular', 'trending', 'recently-added', 'recently-updated', 'mobile',
+      'domestic', 'recommended',
+    ];
     if (!validTypes.includes(type)) {
       return fail(res, `无效的收藏集类型: ${type}`, 400, 400);
     }
@@ -275,6 +278,34 @@ async function getCollection(req, res) {
         }
       }
       return success(res, result);
+    }
+
+    // recommended：管理员在 apps_localized 里标记为推荐的应用
+    if (type === 'recommended') {
+      const page = safePage(req.query.page);
+      const pageSize = safePageSize(req.query.pageSize, 20, 500);
+      const offset = (page - 1) * pageSize;
+
+      const recResult = await pool.query(`
+        SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
+               o.metadata->>'_localLogo' AS local_logo,
+               l.name_zh, l.summary_zh, l.description_zh
+        FROM apps_localized l
+        JOIN apps_original o ON o.app_id = l.app_id
+        WHERE l.is_recommended = true
+          AND (l.is_hidden IS NULL OR l.is_hidden = false)
+        ORDER BY l.updated_at DESC NULLS LAST, o.app_id ASC
+        LIMIT $1 OFFSET $2
+      `, [pageSize, offset]);
+
+      return success(res, recResult.rows.map(row => ({
+        app_id: row.app_id,
+        name: row.name_zh || row.name_en || row.app_id,
+        summary: row.summary_zh || row.summary_en || '',
+        description: row.description_zh || row.description_en || '',
+        ...(row.local_logo ? { icon: row.local_logo } : {}),
+        _localized: true,
+      })));
     }
 
     const result = await pool.query(
