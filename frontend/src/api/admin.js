@@ -61,27 +61,9 @@ const admin = {
     return request.put('/admin/app-picks/localized', data);
   },
 
-  // ===== 同步管理 =====
-  triggerSync(concurrency, dataFilter = 'all', contentRange = null) {
-    return request.post('/admin/sync/trigger', { concurrency, dataFilter, contentRange });
-  },
-  triggerIncrementalSync(concurrency, dataFilter = 'all', contentRange = null) {
-    return request.post('/admin/sync/trigger-incremental', { concurrency, dataFilter, contentRange });
-  },
-  abortSync() {
-    return request.post('/admin/sync/abort');
-  },
+  // ===== 同步日志（只读；数据同步由 CNB 流水线执行，后台不再触发同步） =====
   getSyncLogs(params) {
     return request.get('/admin/sync/logs', { params });
-  },
-  getSyncConfig() {
-    return request.get('/admin/sync/config');
-  },
-  updateSyncConfig(data) {
-    return request.put('/admin/sync/config', data);
-  },
-  getSyncStatus() {
-    return request.get('/admin/sync/status');
   },
 
   // ===== 用户管理 =====

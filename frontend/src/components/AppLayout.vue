@@ -41,10 +41,6 @@
         <a-sub-menu key="data-sync">
           <template #icon><sync-outlined /></template>
           <template #title>数据同步</template>
-          <a-menu-item key="sync">
-            <template #icon><sync-outlined /></template>
-            同步管理
-          </a-menu-item>
           <a-menu-item key="sync-logs">
             <template #icon><file-text-outlined /></template>
             同步日志
@@ -164,7 +160,6 @@ const stats = computed(() => appStore.stats);
 const menuRouteMap = {
   dashboard: 'Dashboard',
   apps: 'AppList',
-  sync: 'SyncManage',
   'sync-logs': 'SyncLog',
   config: 'SystemConfig',
   collection: 'CollectionLocalize',

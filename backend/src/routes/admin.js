@@ -1,6 +1,7 @@
 /**
  * 管理员后台 API 路由
- * 应用管理、同步管理、系统配置、用户管理
+ * 应用管理、系统配置、用户管理
+ * （数据同步已移至 CNB 流水线，仅保留同步日志只读查询）
  */
 const express = require('express');
 const router = express.Router();
@@ -8,7 +9,6 @@ const multer = require('multer');
 const path = require('path');
 const authMiddleware = require('../middleware/auth');
 const adminCtrl = require('../controllers/adminController');
-const syncCtrl = require('../controllers/syncController');
 const authCtrl = require('../controllers/authController');
 const userCtrl = require('../controllers/userController');
 const backupCtrl = require('../controllers/backupController');
@@ -66,14 +66,8 @@ router.put('/collection/localized', adminCtrl.updateCollectionLocalized);
 router.get('/app-picks/localized', adminCtrl.getAppPicksLocalized);
 router.put('/app-picks/localized', adminCtrl.updateAppPicksLocalized);
 
-// ========== 同步管理 ==========
-router.post('/sync/trigger', syncCtrl.triggerSync);
-router.post('/sync/trigger-incremental', syncCtrl.triggerIncrementalSync);
-router.post('/sync/abort', syncCtrl.abortSyncHandler);
-router.get('/sync/logs', syncCtrl.getSyncLogs);
-router.get('/sync/config', syncCtrl.getSyncConfig);
-router.put('/sync/config', syncCtrl.updateSyncConfig);
-router.get('/sync/status', syncCtrl.getSyncRunningStatus);
+// ========== 同步日志（只读；同步本身由 CNB 流水线执行） ==========
+router.get('/sync/logs', adminCtrl.getSyncLogs);
 
 // ========== 用户管理 ==========
 router.get('/users', userCtrl.listUsers);

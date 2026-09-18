@@ -30,14 +30,17 @@
 
         <a-divider />
 
-        <h4>同步配置 <a-tag v-if="configForm.syncEnabled" color="green">已启用</a-tag><a-tag v-else color="red">已禁用</a-tag></h4>
+        <h4>数据同步</h4>
         <a-descriptions :column="1" size="small">
-          <a-descriptions-item label="定时同步">
-            <a-tag :color="configForm.syncEnabled ? 'green' : 'red'">{{ configForm.syncEnabled ? '已启用' : '已禁用' }}</a-tag>
+          <a-descriptions-item label="同步方式">
+            由 CNB 流水线执行（服务端不再有定时同步任务）
           </a-descriptions-item>
-          <a-descriptions-item label="Cron 表达式">{{ configForm.syncCron }}</a-descriptions-item>
-          <a-descriptions-item label="并发同步数">{{ configForm.syncConcurrency }}</a-descriptions-item>
-          <a-descriptions-item label="下次运行时间">{{ configForm.syncNextRun || '未设置' }}</a-descriptions-item>
+          <a-descriptions-item label="定时周期">
+            见仓库 <code>.cnb.yml</code> 的 <code>"crontab: ..."</code>（默认每 6 小时增量）
+          </a-descriptions-item>
+          <a-descriptions-item label="手动触发">
+            CNB「代码 → 分支详情页」的数据同步按钮，或在后端管理页查看同步日志
+          </a-descriptions-item>
         </a-descriptions>
 
         <a-divider />
@@ -97,7 +100,7 @@
           <a-descriptions-item label="系统版本">v1.0.0</a-descriptions-item>
           <a-descriptions-item label="运行环境">Node.js + Express + PostgreSQL</a-descriptions-item>
           <a-descriptions-item label="数据模式">双表分离（apps_original + apps_localized）</a-descriptions-item>
-          <a-descriptions-item label="同步策略">定时拉取，仅覆盖原始表，不碰本地化表</a-descriptions-item>
+          <a-descriptions-item label="同步策略">CNB 流水线拉取，仅覆盖原始表，不碰本地化表</a-descriptions-item>
         </a-descriptions>
       </a-form>
     </a-card>
@@ -249,11 +252,6 @@ const configForm = reactive({
   dbName: 'flathub',
   apiBase: 'https://flathub.org/api/v2',
   port: 3000,
-  // 同步配置（从后端加载）
-  syncCron: '',
-  syncEnabled: false,
-  syncConcurrency: 3,
-  syncNextRun: null,
   // DeepSeek 配置
   deepseekApiKey: '',
   deepseekApiBase: '',
@@ -436,18 +434,6 @@ function updateFormFromConfig(data) {
 }
 
 onMounted(async () => {
-  try {
-    const res = await admin.getSyncConfig();
-    if (res?.data) {
-      configForm.syncCron = res.data.cron || '';
-      configForm.syncEnabled = !!res.data.enabled;
-      configForm.syncConcurrency = res.data.concurrency || 3;
-      configForm.syncNextRun = res.data.nextRun || null;
-    }
-  } catch (err) {
-    console.error('加载同步配置失败:', err.message);
-  }
-
   // 加载 DeepSeek + COS 配置
   try {
     const sysRes = await admin.getSystemConfig();

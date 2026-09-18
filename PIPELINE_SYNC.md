@@ -30,26 +30,28 @@ PostgreSQL，无需依赖后端进程内的 node-cron 或人工点击。
   与后端 HTTP 服务完全同源，行为一致。
 - 数据库凭据等敏感变量通过 `imports` 从**私有密钥仓库**注入，不写入本仓库。
 
-## 二、三种同步模式
+## 二、四种同步模式
 
 | 模式 | 命令 | 说明 |
 |------|------|------|
 | 增量（默认） | `node scripts/syncNow.js incremental` | 只拉取 Flathub 上**新增**的应用详情，同时始终刷新 Meta 缓存（收藏集/分类/关键词/开发者/App Picks）。对 Flathub 压力小，适合周期自动化 |
 | 仅 Meta | `node scripts/syncNow.js meta` | 只刷新收藏集/分类/关键词/开发者/App Picks，**完全不碰应用列表与媒体**（不会向 COS 传任何文件） |
 | 全量 | `node scripts/syncNow.js full` | 全量拉取所有应用详情（数千个应用，耗时长），媒体重新下载并上传 COS |
+| 全量（不含媒体） | `node scripts/syncNow.js full-meta` | 全量重新拉取所有应用的**文本元数据**，但**跳过 LOGO/截图**（不下载、不上传 COS，也不产生 `/uploads` 路径）。UPSERT 会保留库中已有的 `_localLogo` / `_localScreenshots`，适合只想刷新名称/描述/版本等信息时使用。别名：`full-nomedia` / `full-no-media` / `fullmeta` |
 | 媒体补齐 | `node scripts/syncNow.js media` | **只**对 LOGO/截图「缺失」或「仍停留在 `/uploads/` 本地路径」的应用重新下载媒体并上传 COS，不重新拉取全部应用。要求 COS 配置可用，否则直接失败 |
 
 > 增量/全量同步写入 `apps_original` 表（UPSERT），**永不修改** `apps_localized`（管理员本地化数据）。
+> `full-meta` 模式固定跳过媒体（即使设置 `SYNC_MEDIA=1` 也会被忽略），因此不会触碰 COS。
 
 ## 三、涉及文件
 
 | 文件 | 说明 |
 |------|------|
-| `backend/scripts/syncNow.js` | 无头同步脚本（新增） |
-| `backend/src/config/dbInit.js` | 数据库建表/种子数据，抽自 app.js 供脚本复用（新增） |
-| `backend/src/app.js` | 改为引用 `dbInit`，行为不变 |
-| `backend/src/services/syncService.js` | 新增 `skipMedia` 选项，默认行为不变 |
-| `.cnb.yml` | 新增定时同步 + 手动触发流水线 |
+| `backend/scripts/syncNow.js` | 无头同步脚本（流水线入口），支持 `incremental` / `meta` / `full` / `full-meta` / `media` |
+| `backend/src/config/dbInit.js` | 数据库建表/种子数据，供脚本复用 |
+| `backend/src/services/syncService.js` | 同步内核（`fullSync` / `incrementalSync`，含 `skipMedia` 选项），仅由流水线脚本调用 |
+| `backend/src/app.js` | Express 服务入口：**不再**包含 node-cron 定时同步与 Socket.IO 实时日志，只提供 Web API 与同步日志查询 |
+| `.cnb.yml` | 定时同步 + 手动触发流水线 |
 | `.cnb/web_trigger.yml` | 分支详情页手动同步按钮 |
 
 ## 四、启用步骤
@@ -151,11 +153,11 @@ imports:
 
 - CNB 会解析 `.cnb.yml`，自动注册 `"crontab: 0 */6 * * *"` 定时任务（仓库 → 云原生构建 → 定时任务可见）；
 - 定时任务每次执行身份为「最后修改该配置并推送的用户」；
-- 也可在**代码 → 分支详情页**点击「增量同步 / 同步 Meta 数据 / 全量同步」按钮手动触发。
+- 也可在**代码 → 分支详情页**点击「增量同步 / 同步 Meta 数据 / 全量同步 / 全量同步（不含媒体）」按钮手动触发。
 
 ### 4. 验证
 
-- 首次执行后，在后端管理后台「同步管理」页可看到 `sync_logs` 中新增的流水线同步记录；
+- 首次执行后，在后端管理后台「同步日志」页可看到 `sync_logs` 中新增的流水线同步记录（后台只读日志，不再提供触发入口）；
 - 流水线日志中可见 `Flathub 元数据同步（流水线模式）` 及同步统计；
 - 失败时流水线标红（`syncNow.js` 退出码 1），可在日志中定位原因。
 
@@ -169,7 +171,7 @@ imports:
 | 修改周期 | 修改 `.cnb.yml` 中 `"crontab: ..."` 的 cron 表达式并推送即可 |
 | 删除任务 | 从配置中移除该键值对并推送 |
 
-默认周期 `0 */6 * * *` 与后端默认 `SYNC_CRON` 一致（每 6 小时整点）。建议保留增量模式；
+默认周期 `0 */6 * * *`（每 6 小时整点）。建议保留增量模式；
 如应用量大或需降低对 Flathub 的压力，可改为每天一次，如 `"crontab: 0 3 * * *"`（每天 03:00）。
 
 ## 超时策略（CNB 平台规则，参考[超时策略文档](https://docs.cnb.cool/zh/build/timeout.html)）
@@ -182,8 +184,9 @@ imports:
 
 本项目配置（`.cnb.yml`）：
 
-- **全量同步 / 媒体补齐**（`web_trigger_sync_full` / `web_trigger_sync_media`）：同步 Job 声明
-  `timeout: 43200000`（12 小时 = 43200000 毫秒），应对 Flathub 全量拉取与媒体补传的耗时，超时自动销毁容器；
+- **全量同步 / 全量（不含媒体） / 媒体补齐**（`web_trigger_sync_full` / `web_trigger_sync_full_meta` /
+  `web_trigger_sync_media`）：同步 Job 声明 `timeout: 43200000`（12 小时 = 43200000 毫秒），
+  应对 Flathub 全量拉取与媒体补传的耗时，超时自动销毁容器；
 - **增量 / 仅 Meta**（定时任务与手动按钮）：保持平台默认（最长 2 小时 + 10 分钟无输出保护），
   正常情况下分钟级完成。
 
@@ -199,7 +202,7 @@ imports:
 | 来源 | 配置方式 | 适用场景 |
 |------|----------|----------|
 | 环境变量（推荐用于流水线） | 在密钥文件 `Flathub-Sync.yml` 中声明 `COS_SECRET_ID / COS_SECRET_KEY / COS_BUCKET / COS_REGION`（可选 `COS_URL` 自定义域名） | 流水线同步自动上传媒体到 COS，后台无需预先配置 |
-| 数据库 `system_config.cos_config` | 后台「系统配置」页设置 SecretId/SecretKey/Bucket/Region | 后端自身同步（前端按钮 / 后端 cron） |
+| 数据库 `system_config.cos_config` | 后台「系统配置」页设置 SecretId/SecretKey/Bucket/Region | 流水线脚本也会读取数据库里的 COS 配置（环境变量优先） |
 
 媒体判定规则（`SYNC_MEDIA` 不设置时自动）：
 
@@ -237,34 +240,18 @@ imports:
 **「补齐媒体到 COS」** 按钮（或 `node scripts/syncNow.js media`），脚本会分两轮只处理
 LOGO/截图缺失或仍指向 `/uploads/` 本地路径的应用，重新下载并上传 COS（12 小时超时上限）。
 
-## 七、备选方案：流水线调用后端管理 API 触发同步
+## 七、服务端不再触发同步
 
-若数据库不便对 CNB 构建节点开放，可改用 API 触发：流水线登录管理后台
-（`POST /api/admin/auth/login`）拿 JWT 后调用 `POST /api/admin/sync/trigger`，同步仍在后端
-进程内执行（媒体、WebSocket 日志均正常）。需要管理 API 公网可达，并在密钥文件中增加：
+为避免双份实现与重复同步，服务进程内的同步能力已移除：
 
-```yaml
-ADMIN_API_BASE: https://your-admin-api.example.com   # 管理后台 API 地址
-ADMIN_USERNAME: admin
-ADMIN_PASSWORD: 管理员密码
-```
+- 不再注册 node-cron 定时任务（周期统一在 `.cnb.yml` 的 `"crontab: ..."` 配置）；
+- 不再提供 `POST /api/admin/sync/trigger` / `trigger-incremental` / `abort` 与
+  `GET|PUT /api/admin/sync/config`、`GET /api/admin/sync/status`；
+- 不再通过 Socket.IO 推送同步日志，后台「同步管理」页已下线；
+- 后台仅保留**只读**的「同步日志」页（`GET /api/admin/sync/logs`），日志由流水线同步时写入。
 
-把 `.cnb.yml` 中 `.sync_common` 的 stages 替换为（示意）：
-
-```yaml
-  stages:
-    - name: 触发后端同步
-      script: |
-        cd backend
-        TOKEN=$(curl -s -X POST "$ADMIN_API_BASE/api/admin/auth/login" \
-          -H 'Content-Type: application/json' \
-          -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASSWORD\"}" \
-          | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).data?.token||''))")
-        curl -s -X POST "$ADMIN_API_BASE/api/admin/sync/trigger" \
-          -H "Authorization: Bearer $TOKEN" \
-          -H 'Content-Type: application/json' \
-          -d '{"concurrency":4}'
-```
+`backend/src/services/syncService.js` 作为同步内核保留，只由流水线脚本 `syncNow.js` 调用。
+需要手动同步时用分支详情页按钮，或在服务器上直接执行第八节的命令。
 
 ## 八、本地手动运行（调试）
 
@@ -274,7 +261,8 @@ cp .env.example .env   # 按需修改数据库连接
 npm i
 node scripts/syncNow.js incremental 4   # 增量
 node scripts/syncNow.js meta            # 仅 Meta
-node scripts/syncNow.js full            # 全量
+node scripts/syncNow.js full            # 全量（含媒体）
+node scripts/syncNow.js full-meta       # 全量但跳过 LOGO/截图
 echo $?                                 # 0=成功 1=失败
 ```
 

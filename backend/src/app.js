@@ -1,27 +1,23 @@
 /**
  * Flathub 应用镜像加速 & 本地化增强后台管理系统
- * 入口文件 - Express 应用启动（含 Socket.IO 实时日志）
+ * 入口文件 - Express 应用启动
+ *
+ * 说明：数据同步不在本服务进程内执行。同步由 CNB 流水线完成
+ * （定时任务 "crontab: ..." 或分支详情页按钮 → backend/scripts/syncNow.js），
+ * 本服务只提供 Web API、静态资源托管与同步日志查询。
  */
 const express = require('express');
 const http = require('http');
 const path = require('path');
-const { Server } = require('socket.io');
 const cors = require('cors');
 const helmet = require('helmet');
-const cron = require('node-cron');
 const config = require('./config');
-const pool = require('./config/database');
 const { initDatabase, seedData } = require('./config/dbInit');
 const { notFoundHandler, globalErrorHandler } = require('./utils/errorHandler');
-const syncCtrl = require('./controllers/syncController');
-const syncEmitter = require('./services/syncEmitter');
 
-// ========== Express + HTTP + Socket.IO ==========
+// ========== Express + HTTP ==========
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, {
-  cors: { origin: '*', methods: ['GET', 'POST'] },
-});
 
 // 中间件
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } })); // 安全头
@@ -40,19 +36,6 @@ app.use((req, res, next) => {
     console.log(`[${new Date().toISOString()}] ${req.method} ${req.path} ${res.statusCode} ${ms}ms`);
   });
   next();
-});
-
-// ========== Socket.IO 实时日志推送 ==========
-io.on('connection', (socket) => {
-  console.log(`[Socket.IO] 客户端已连接: ${socket.id}`);
-
-  const onLog = (data) => socket.emit('sync:log', data);
-  syncEmitter.on('sync:log', onLog);
-
-  socket.on('disconnect', () => {
-    console.log(`[Socket.IO] 客户端已断开: ${socket.id}`);
-    syncEmitter.removeListener('sync:log', onLog);
-  });
 });
 
 // ========== 路由注册 ==========
@@ -81,23 +64,8 @@ async function startServer() {
     // 写入种子数据（幂等，仅首次插入）
     await seedData();
 
-    // ========== 定时同步任务（默认禁用，由前端手动触发） ==========
-    let syncJob = null;
-    if (config.SYNC_ENABLED) {
-      const { fullSync } = require('./services/syncService');
-      syncJob = cron.schedule(config.SYNC_CRON, async () => {
-        console.log('[Cron] 触发定时同步任务...');
-        try {
-          await fullSync();
-        } catch (err) {
-          console.error('[Cron] 定时同步失败:', err.message);
-        }
-      });
-      console.log(`[Cron] 定时同步已启动，Cron: ${config.SYNC_CRON}`);
-      syncCtrl.setScheduleRef(syncJob);
-    } else {
-      console.log('[Cron] 定时同步已禁用，用户可通过前端手动触发');
-    }
+    // 数据同步已移出服务进程：由 CNB 流水线的定时任务 / 分支详情页按钮触发，
+    // 服务端只负责 Web API 与同步日志查询，不再注册 node-cron 定时任务。
 
     // 启动 HTTP 服务
     server.listen(PORT, () => {

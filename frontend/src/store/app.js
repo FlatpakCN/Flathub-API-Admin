@@ -20,12 +20,6 @@ export const useAppStore = defineStore('app', {
     apps: [],
     total: 0,
     loading: false,
-    // 同步配置
-    syncConfig: {
-      cron: '0 */6 * * *',
-      enabled: true,
-      nextRun: null,
-    },
   }),
 
   actions: {
@@ -48,15 +42,6 @@ export const useAppStore = defineStore('app', {
         console.error('获取应用列表失败:', err.message);
       } finally {
         this.loading = false;
-      }
-    },
-
-    async fetchSyncConfig() {
-      try {
-        const res = await admin.getSyncConfig();
-        this.syncConfig = res.data;
-      } catch (err) {
-        console.error('获取同步配置失败:', err.message);
       }
     },
   },

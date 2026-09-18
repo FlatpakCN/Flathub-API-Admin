@@ -104,19 +104,11 @@
           </a-space>
         </div>
         <div class="quick-group">
-          <div class="quick-group-title">同步管理</div>
+          <div class="quick-group-title">同步记录</div>
           <a-space wrap>
-            <a-button @click="goToSync">
-              <template #icon><sync-outlined /></template>
-              同步管理
-            </a-button>
             <a-button @click="goToSyncLog">
               <template #icon><file-text-outlined /></template>
               同步日志
-            </a-button>
-            <a-button @click="triggerSync" :loading="syncing" type="dashed">
-              <template #icon><reload-outlined /></template>
-              手动同步
             </a-button>
           </a-space>
         </div>
@@ -135,25 +127,21 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAppStore } from '../store/app';
-import admin from '../api/admin';
-import { message } from 'ant-design-vue';
 import {
   AppstoreOutlined,
   SyncOutlined,
   StarOutlined,
   TagsOutlined,
   TranslationOutlined,
-  ReloadOutlined,
   FileTextOutlined,
   SettingOutlined,
 } from '@ant-design/icons-vue';
 
 const router = useRouter();
 const appStore = useAppStore();
-const syncing = ref(false);
 
 const stats = computed(() => appStore.stats);
 
@@ -192,9 +180,6 @@ function formatTime(time) {
 function goToAppList() {
   router.push({ name: 'AppList' });
 }
-function goToSync() {
-  router.push({ name: 'SyncManage' });
-}
 function goToPicks() {
   router.push({ name: 'AppPicksLocalize' });
 }
@@ -206,19 +191,6 @@ function goToSyncLog() {
 }
 function goToConfig() {
   router.push({ name: 'SystemConfig' });
-}
-
-async function triggerSync() {
-  syncing.value = true;
-  try {
-    await admin.triggerSync();
-    message.success('同步任务已启动，请查看同步日志了解进度');
-    appStore.fetchStats();
-  } catch (err) {
-    message.error(err.message || '同步失败');
-  } finally {
-    syncing.value = false;
-  }
 }
 
 onMounted(() => {

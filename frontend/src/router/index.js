@@ -1,6 +1,7 @@
 /**
  * 路由配置
- * 侧边栏导航：仪表盘、应用管理、同步管理、同步日志、系统配置
+ * 侧边栏导航：仪表盘、应用管理、同步日志、系统配置
+ * （数据同步由 CNB 流水线执行，后台不再提供同步管理页）
  */
 import { createRouter, createWebHistory } from 'vue-router';
 
@@ -33,12 +34,6 @@ const routes = [
         name: 'AppEdit',
         component: () => import('../views/AppEdit.vue'),
         meta: { title: '编辑', hidden: true },
-      },
-      {
-        path: 'sync',
-        name: 'SyncManage',
-        component: () => import('../views/SyncManage.vue'),
-        meta: { title: '同步管理', icon: 'SyncOutlined' },
       },
       {
         path: 'sync-logs',

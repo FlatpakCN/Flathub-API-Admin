@@ -28,17 +28,17 @@
 │                     用户浏览器                             │
 │   Vue 3 + Ant Design Vue 4 + Pinia + Vue Router          │
 └────────────────────┬────────────────────────────────────┘
-                     │  HTTP / WebSocket
+                     │  HTTP
 ┌────────────────────▼────────────────────────────────────┐
 │              Vite 开发代理 (localhost:5173)                │
-│    /api/* → localhost:3000   /socket.io → ws localhost   │
+│    /api/* → localhost:3000                                │
 └────────────────────┬────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────┐
 │           Express.js 后端 (localhost:3000)                 │
 │   Controllers → Services → Database (pg pool)             │
-│   Socket.IO (实时同步日志推送)                               │
 │   JWT 认证中间层                                            │
+│   （不执行数据同步；同步由 CNB 流水线调用 syncNow.js 完成）   │
 └────────────────────┬────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────┐
@@ -59,13 +59,11 @@
 | **状态管理** | Pinia |
 | **路由** | Vue Router 4 |
 | **HTTP 客户端** | Axios |
-| **实时通信** | Socket.IO Client |
 | **构建工具** | Vite 5 |
 | **后端框架** | Express.js |
 | **数据库** | PostgreSQL (pg 连接池) |
 | **认证** | JWT (jsonwebtoken + bcryptjs) |
-| **定时任务** | node-cron |
-| **实时推送** | Socket.IO |
+| **数据同步** | CNB 流水线（`.cnb.yml` + `backend/scripts/syncNow.js`），见 `PIPELINE_SYNC.md` |
 | **文件上传** | multer |
 | **容器化** | Docker (Node 20 Alpine) |
 
@@ -129,16 +127,15 @@ npm run dev
 flathub/
 ├── backend/                        # Express.js 后端
 │   ├── src/
-│   │   ├── app.js                  # 应用入口（Express + Socket.IO）
+│   │   ├── app.js                  # 应用入口（Express + 数据库初始化）
 │   │   ├── config/
 │   │   │   ├── index.js            # 环境变量统一导出
 │   │   │   └── database.js         # PostgreSQL 连接池
 │   │   ├── controllers/
-│   │   │   ├── adminController.js  # 仪表盘 / 应用管理 / 本地化 / 收藏集 / 元数据本地化 / 关联应用
+│   │   │   ├── adminController.js  # 仪表盘 / 应用管理 / 本地化 / 收藏集 / 元数据本地化 / 关联应用 / 同步日志
 │   │   │   ├── authController.js   # 登录 / 修改密码
 │   │   │   ├── backupController.js # 备份创建/列表/恢复/删除/上传
 │   │   │   ├── publicController.js # 对外 API（镜像加速）
-│   │   │   ├── syncController.js   # 同步触发/中止/日志/配置
 │   │   │   └── userController.js   # 用户/角色/权限/操作日志 CRUD
 │   │   ├── middleware/
 │   │   │   └── auth.js             # JWT 认证中间件
@@ -147,12 +144,14 @@ flathub/
 │   │   │   └── public.js           # 公共 API 路由（无需认证）
 │   │   ├── services/
 │   │   │   ├── appService.js       # 应用数据合并（本地化 > 原始英文）
-│   │   │   ├── syncService.js      # 全量/增量同步核心逻辑
+│   │   │   ├── syncService.js      # 全量/增量同步核心逻辑（仅由流水线脚本调用）
 │   │   │   └── syncEmitter.js      # 同步事件发射器（EventEmitter）
 │   │   └── utils/
 │   │       ├── errorHandler.js     # 全局错误处理
 │   │       ├── mediaHelper.js      # 媒体文件下载/管理
 │   │       └── response.js         # 统一响应格式
+│   ├── scripts/
+│   │   └── syncNow.js              # 无头同步脚本（CNB 流水线入口）
 │   ├── uploads/                    # 本地媒体文件（LOGO/截图）
 │   ├── backups/                    # 备份文件存储
 │   ├── migrations/                 # 数据库迁移 SQL
@@ -174,7 +173,7 @@ flathub/
 │   │   │   ├── CollectionLocalize.vue   # 收藏集本地化
 │   │   │   ├── AppPicksLocalize.vue     # 精选应用本地化
 │   │   │   ├── DataView.vue             # 数据浏览（分类/关键词/开发者）
-│   │   │   ├── SyncManage.vue           # 同步管理（触发/中止/范围筛选）
+│   │   │   ├── SyncLog.vue              # 同步日志（只读，日志由 CNB 流水线写入）
 │   │   │   ├── SystemConfig.vue         # 系统配置（备份+配置展示）
 │   │   │   ├── Login.vue                # 登录页
 │   │   │   ├── UserAccounts.vue         # 账号管理
@@ -183,7 +182,7 @@ flathub/
 │   │   │   ├── UserOperations.vue       # 操作定义管理
 │   │   │   └── UserLogs.vue             # 操作日志
 │   │   ├── store/
-│   │   │   └── app.js              # Pinia 状态（仪表盘+应用列表+同步配置）
+│   │   │   └── app.js              # Pinia 状态（仪表盘+应用列表）
 │   │   ├── router/
 │   │   │   └── index.js            # 路由配置 + 路由守卫
 │   │   ├── App.vue                 # 根组件（Ant Design 中文配置）
@@ -263,7 +262,7 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 | POST | `/api/admin/auth/login` | 登录获取 Token |
 | GET | `/api/admin/dashboard/stats` | 仪表盘统计 |
 | GET/PUT | `/api/admin/apps` / `app/:id/localize` | 应用列表 / 编辑本地化 |
-| POST | `/api/admin/sync/trigger` | 触发全量同步 |
+| GET | `/api/admin/sync/logs` | 同步日志分页查询（只读；同步由 CNB 流水线执行） |
 | POST | `/api/admin/backup/create` | 创建备份 |
 | POST | `/api/admin/backup/upload` | 上传备份 |
 | GET | `/api/admin/users` / `roles` / `permissions` | 用户/角色/权限管理 |
@@ -287,11 +286,13 @@ docker-compose up -d   # 需自行编写 docker-compose.yml
 ## ⏰ 使用 CNB 流水线自动同步元数据
 
 本仓库已配置 [CNB 云原生构建](https://docs.cnb.cool/zh/build/intro.html) 流水线，定时自动从
-Flathub 官方 API 同步应用元数据到本地数据库，不依赖后端进程内的 node-cron：
+Flathub 官方 API 同步应用元数据到本地数据库；后端服务进程**不执行同步**（已移除 node-cron
+与同步触发 API，仅保留只读的同步日志查询）：
 
 - 定时任务：默认每 6 小时增量同步（`.cnb.yml` 中 `"crontab: 0 */6 * * *"`，时区 Asia/Shanghai）
-- 手动触发：分支详情页按钮（增量 / 仅 Meta / 全量，见 `.cnb/web_trigger.yml`）
-- 独立无头脚本：`backend/scripts/syncNow.js`，可直接 `node scripts/syncNow.js [full|incremental|meta]`
+- 手动触发：分支详情页按钮（增量 / 仅 Meta / 全量 / 全量（不含媒体），见 `.cnb/web_trigger.yml`）
+- 独立无头脚本：`backend/scripts/syncNow.js`，可直接
+  `node scripts/syncNow.js [full|full-meta|incremental|meta|media]`
 
 **启用步骤与密钥配置详见 [`PIPELINE_SYNC.md`](PIPELINE_SYNC.md)。**
 

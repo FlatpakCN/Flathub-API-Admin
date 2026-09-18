@@ -14,9 +14,8 @@ module.exports = {
   DB_USER: process.env.DB_USER || 'postgres',
   DB_PASSWORD: process.env.DB_PASSWORD || 'postgres',
 
-  // 同步配置
-  SYNC_CRON: process.env.SYNC_CRON || '0 */6 * * *',
-  SYNC_ENABLED: process.env.SYNC_ENABLED === 'true',
+  // 同步配置（同步由 CNB 流水线执行：周期在 .cnb.yml 的 "crontab: ..." 配置，
+  // 服务端不再有定时任务；这里仅保留流水线脚本 syncNow.js 使用的并发数）
   SYNC_CONCURRENCY: parseInt(process.env.SYNC_CONCURRENCY, 10) || 3,
 
   // Flathub API

@@ -1415,6 +1415,31 @@ async function cancelAiTranslate(req, res) {
   }
 }
 
+/**
+ * GET /api/admin/sync/logs
+ * 同步日志分页查询（日志由 CNB 流水线同步时写入 sync_logs，服务端只读）
+ */
+async function getSyncLogs(req, res) {
+  try {
+    const page = parseInt(req.query.page, 10) || 1;
+    const pageSize = parseInt(req.query.pageSize, 10) || 20;
+    const offset = (page - 1) * pageSize;
+
+    const countResult = await pool.query('SELECT COUNT(*) AS total FROM sync_logs');
+    const total = parseInt(countResult.rows[0].total, 10);
+
+    const listResult = await pool.query(
+      'SELECT * FROM sync_logs ORDER BY created_at DESC LIMIT $1 OFFSET $2',
+      [pageSize, offset]
+    );
+
+    return paginate(res, listResult.rows, total, page, pageSize);
+  } catch (err) {
+    console.error('[Sync] getSyncLogs error:', err.message);
+    return fail(res, '获取同步日志失败');
+  }
+}
+
 module.exports = {
   dashboardStats,
   listApps,
@@ -1442,4 +1467,5 @@ module.exports = {
   startAllAiTranslate,
   getAiTranslateStatus,
   cancelAiTranslate,
+  getSyncLogs,
 };

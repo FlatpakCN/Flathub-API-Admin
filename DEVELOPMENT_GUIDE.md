@@ -6,7 +6,7 @@
 
 ## 📋 项目概述
 
-本系统为 Flathub 官方应用商店提供镜像加速与中文本地化编辑能力。后端从 Flathub 官方 API 同步全量应用数据缓存到本地 PostgreSQL，前端提供管理后台进行本地化编辑、同步管理、系统配置、用户权限管理等操作。对外公共 API 100% 兼容 Flathub 原生 OpenAPI 规范。
+本系统为 Flathub 官方应用商店提供镜像加速与中文本地化编辑能力。应用数据由 **CNB 流水线**从 Flathub 官方 API 同步并缓存到本地 PostgreSQL（服务进程内不再执行同步），前端提供管理后台进行本地化编辑、同步日志查看、系统配置、用户权限管理等操作。对外公共 API 100% 兼容 Flathub 原生 OpenAPI 规范。
 
 ---
 
@@ -15,26 +15,28 @@
 ```
 用户浏览器 (Vue 3 + Ant Design Vue)
   │  http://localhost:5173
-  │  Vite dev proxy: /api/* → :3000, /socket.io → ws://:3000
+  │  Vite dev proxy: /api/* → :3000
   ▼
 Express.js 后端 (:3000)
   ├─ Controllers (业务逻辑编排)
-  ├─ Services (核心业务 + 数据同步)
+  ├─ Services (核心业务；同步内核仅供流水线脚本调用)
   ├─ Middleware (JWT 认证)
-  ├─ Utils (响应格式 / 媒体工具 / 错误处理)
-  └─ Socket.IO (实时推送同步日志)
+  └─ Utils (响应格式 / 媒体工具 / 错误处理)
   │
   ▼
 PostgreSQL 数据库 (flathub)
   ├─ apps_original      (只读镜像数据，同步覆盖)
   ├─ apps_localized     (管理员手动编辑，同步永不修改)
-  ├─ sync_logs          (同步历史记录)
+  ├─ sync_logs          (同步历史记录，由 CNB 流水线写入)
   ├─ collection_cache   (收藏集缓存)
   ├─ app_picks          (App Picks 缓存)
   ├─ users / roles / role_permissions / permissions  (RBAC)
   ├─ operation_logs     (操作审计日志)
   ├─ user_operations    (操作定义)
   └─ system_config      (系统配置键值对)
+
+CNB 流水线 (.cnb.yml)
+  └─ backend/scripts/syncNow.js → syncService → Flathub API → PostgreSQL
 ```
 
 ---
@@ -49,11 +51,11 @@ PostgreSQL 数据库 (flathub)
 | pg | PostgreSQL 连接池 | ^8.13.0 |
 | jsonwebtoken | JWT 签发/验证 | ^9.0.3 |
 | bcryptjs | 密码哈希 | ^3.0.3 |
-| node-cron | 定时任务调度 | ^3.0.3 |
-| socket.io | 实时日志推送 | ^4.8.3 |
 | multer | 文件上传处理 | ^2.1.1 |
-| cron-parser | Cron 表达式解析 | ^5.5.0 |
 | dotenv | 环境变量加载 | ^16.4.5 |
+
+> 数据同步不在服务进程内：由 CNB 流水线运行 `backend/scripts/syncNow.js` 完成，
+> 因此后端不再依赖 `node-cron` / `socket.io`。
 
 ## 环境变量说明
 
@@ -65,9 +67,7 @@ PostgreSQL 数据库 (flathub)
 | `DB_NAME` | `flathub` | 数据库名 |
 | `DB_USER` | `postgres` | 数据库用户 |
 | `DB_PASSWORD` | `postgres` | 数据库密码 |
-| `SYNC_CRON` | `0 */6 * * *` | 同步 Cron 表达式 |
-| `SYNC_ENABLED` | `false` | 是否启用定时同步 |
-| `SYNC_CONCURRENCY` | `3` | 同步并发数 |
+| `SYNC_CONCURRENCY` | `3` | 同步并发数（流水线脚本使用；周期见 `.cnb.yml`） |
 | `FLATHUB_API_BASE` | `https://flathub.org/api/v2` | Flathub API 地址 |
 | `FLATHUB_API_KEY` | (空) | Flathub API 密钥 |
 | `JWT_SECRET` | `flathub_jwt_secret_change_me` | JWT 签名密钥 |
@@ -79,16 +79,15 @@ PostgreSQL 数据库 (flathub)
 ```
 backend/
 ├── src/
-│   ├── app.js                    # 应用入口：Express + Socket.IO + 数据库初始化 + 种子数据 + 定时任务
+│   ├── app.js                    # 应用入口：Express + 数据库初始化 + 种子数据（无定时任务/Socket.IO）
 │   ├── config/
 │   │   ├── index.js              # 环境变量统一读取
 │   │   └── database.js           # pg 连接池（max 20 连接）
 │   ├── controllers/
-│   │   ├── adminController.js    # 仪表盘、应用列表/编辑/重置、收藏集/精选本地化、媒体上传
+│   │   ├── adminController.js    # 仪表盘、应用列表/编辑/重置、收藏集/精选本地化、媒体上传、同步日志
 │   │   ├── authController.js     # 登录、获取当前用户、修改密码
 │   │   ├── backupController.js   # 备份创建/列表/恢复/删除/上传校验
 │   │   ├── publicController.js   # 对外公共 API（镜像加速）
-│   │   ├── syncController.js     # 同步触发/中止/日志/配置
 │   │   └── userController.js     # 用户/角色/权限/操作定义/操作日志 CRUD
 │   ├── middleware/
 │   │   └── auth.js               # JWT Bearer Token 验证中间件
@@ -97,12 +96,13 @@ backend/
 │   │   └── public.js             # 对外公共 API 路由
 │   ├── services/
 │   │   ├── appService.js         # 应用数据合并：本地化 > 英文，对外 API 响应构建
-│   │   ├── syncService.js        # 全量/增量同步核心逻辑，并发 Worker 池
-│   │   └── syncEmitter.js        # EventEmitter 单例，驱动 Socket.IO 日志推送
+│   │   ├── syncService.js        # 全量/增量同步核心逻辑，并发 Worker 池（仅流水线脚本调用）
+│   │   └── syncEmitter.js        # EventEmitter 单例，同步进度事件
 │   └── utils/
 │       ├── errorHandler.js       # Express 全局错误处理中间件
 │       ├── mediaHelper.js        # LOGO/截图下载、本地文件管理
 │       └── response.js           # success / paginate / fail 统一响应格式
+├── scripts/syncNow.js            # 无头同步脚本（CNB 流水线入口：incremental/meta/full/full-meta/media）
 ├── uploads/apps/                 # 媒体文件：{app_id}/logo/icon.png, screenshots/screenshot_N.png
 ├── backups/                      # 备份文件：backup_YYYYMMDD_HHmmss.tar.gz
 ├── migrations/                   # 增量迁移 SQL 脚本
@@ -161,30 +161,36 @@ fail(res, message = '服务器内部错误', status = 500, code = -1)
 
 ## 同步机制详解
 
+> 同步由 **CNB 流水线**触发（定时任务 / 分支详情页按钮），执行
+> `backend/scripts/syncNow.js`；服务进程内没有定时任务、没有触发 API。
+> 同步内核 `syncService.js` 被脚本复用，因此下面的流程同样适用于流水线。
+> 详见 `PIPELINE_SYNC.md`。
+
 ### 同步类型
 
 | 类型 | 触发方式 | 行为 |
 |------|----------|------|
-| **全量同步** | `POST /api/admin/sync/trigger` | 拉取 Flathub 完整 `appstream` 列表，逐应用获取详情，下载媒体文件 |
-| **增量同步** | `POST /api/admin/sync/trigger-incremental` | 仅同步本地 `apps_original` 中不存在的应用 |
-| **定时同步** | `SYNC_CRON` 配置 | 全量同步，由 `node-cron` 调度 |
-| **筛选同步** | `body: { dataFilter: 'logo'|'screenshot' }` | 查询 DB 中缺少该字段的应用 ID，只同步这些应用 |
-| **范围同步** | `body: { contentRange: { collections, picks, other, skipApps } }` | 控制同步哪些 Meta 数据，skipApps 仅同步 Meta 不同步应用 |
+| **全量同步** | `node scripts/syncNow.js full` | 拉取 Flathub 完整 `appstream` 列表，逐应用获取详情，下载媒体文件 |
+| **全量（不含媒体）** | `node scripts/syncNow.js full-meta` | 全量刷新文本元数据，跳过 LOGO/截图（保留库中已有媒体引用） |
+| **增量同步** | `node scripts/syncNow.js incremental` | 仅同步本地 `apps_original` 中不存在的应用 |
+| **仅 Meta** | `node scripts/syncNow.js meta` | 只刷新收藏集/分类/关键词/开发者/App Picks |
+| **媒体补齐** | `node scripts/syncNow.js media` | 只重新下载缺失或仍在 `/uploads/` 的媒体并上传 COS |
+| **筛选同步** | `fullSync` 的 `dataFilter: 'logo'|'screenshot'` | 查询 DB 中缺少该字段的应用 ID，只同步这些应用 |
+| **范围同步** | `fullSync` 的 `contentRange: { collections, picks, other, skipApps }` | 控制同步哪些 Meta 数据，skipApps 仅同步 Meta 不同步应用 |
 
 ### 同步流程 (`syncService.js`)
 
 ```
-fullSync(concurrency, dataFilter)
+fullSync(concurrency, dataFilter, contentRange, { skipMedia })
   │
   ├─ 1. 获取 Flathub 应用列表 GET /appstream
   ├─ 2. 如果 dataFilter !== 'all'，查询 DB 筛选应用
   ├─ 3. 创建并发 Worker 池（信号量模式）
   │   └─ 每个 Worker:
   │       ├─ GET /appstream/{app_id} 获取详情
-  │       ├─ 插入/更新 apps_original 表（ON CONFLICT DO UPDATE）
-  │       ├─ 下载 LOGO → uploads/{app_id}/logo/icon.png
-  │       ├─ 下载截图 → uploads/{app_id}/screenshots/screenshot_N.png
-  │       └─ 更新 metadata 中本地图片引用路径
+  │       ├─ 插入/更新 apps_original 表（ON CONFLICT DO UPDATE，保留 _localLogo/_localScreenshots）
+  │       ├─ skipMedia=false 时：下载 LOGO / 截图（本地或上传 COS）
+  │       └─ 更新 metadata 中媒体引用路径
   ├─ 4. 同步 Collection Cache（popular / trending / recently-added / recently-updated / mobile）
   ├─ 5. 同步 App Picks（app-of-the-day / apps-of-the-week）
   ├─ 6. 同步 Categories（分类映射）
@@ -197,13 +203,14 @@ fullSync(concurrency, dataFilter)
 - 使用 `SYNC_CONCURRENCY`（1-20）控制同时请求 Flathub 的 Worker 数
 - 基于信号量模式：固定 Worker 数，从队列取任务
 - 每个 HTTP 请求 30 秒超时
-- 支持通过 `POST /api/admin/sync/abort` 发送中止信号
+- 流水线任务没有交互式中止入口（服务端 `POST /api/admin/sync/abort` 已移除）；需要停止时在 CNB 构建页面取消流水线
 
 ### 实时日志
 
-- `syncService.js` 各步骤通过 `syncEmitter.js` 的 `EventEmitter` 发射事件
-- `app.js` 中的 `connection` 事件监听并转发到对应的 Socket.IO 客户端
-- 前端 `SyncManage.vue` 通过 `socket.io-client` 接收并追加到日志面板
+- `syncService.js` 各步骤通过 `syncEmitter.js` 的 `EventEmitter` 发射 `sync:log` 事件
+- 流水线场景下没有监听者，日志直接输出到 CNB 构建日志（`console.log`）
+- 服务端 Socket.IO 与前端 `SyncManage.vue` 已移除；同步历史可在后台「同步日志」页查询
+  （`sync_logs` 表由同步过程写入）
 
 ### 媒体文件
 
@@ -318,17 +325,13 @@ backup_20260524_231322.tar.gz
 | DELETE | `/api/admin/meta/localized` | 删除元数据本地化 |
 | GET | `/api/admin/meta/associated-apps` | 查询分类/关键词/开发者关联的应用列表 |
 
-#### 同步管理
+#### 同步日志（只读）
+
+> 同步触发/中止/配置类接口已移除（同步改由 CNB 流水线执行），仅保留日志查询。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/admin/sync/trigger` | 触发全量同步（body: `{ concurrency, dataFilter }`） |
-| POST | `/api/admin/sync/trigger-incremental` | 触发增量同步 |
-| POST | `/api/admin/sync/abort` | 中止正在执行的同步 |
-| GET | `/api/admin/sync/logs` | 同步日志分页查询 |
-| GET | `/api/admin/sync/config` | 获取同步配置（cron/enabled/concurrency/nextRun） |
-| PUT | `/api/admin/sync/config` | 更新同步配置 |
-| GET | `/api/admin/sync/status` | 获取同步运行状态 |
+| GET | `/api/admin/sync/logs` | 同步日志分页查询（`sync_logs` 表，由流水线同步写入） |
 
 #### 备份
 
@@ -393,7 +396,6 @@ backup_20260524_231322.tar.gz
 | Pinia | 状态管理 | ^2.2.4 |
 | Vue Router | 路由 | ^4.4.5 |
 | Axios | HTTP 客户端 | ^1.7.7 |
-| Socket.IO Client | 实时通信 | ^4.8.3 |
 | Vite | 构建工具 | ^5.4.10 |
 | @ant-design/icons-vue | 图标库 | ^7.0.1 |
 
@@ -415,8 +417,7 @@ frontend/
 │   │   ├── CollectionLocalize.vue    # 收藏集本地化编辑
 │   │   ├── AppPicksLocalize.vue      # 精选应用本地化编辑
 │   │   ├── DataView.vue              # 数据浏览（分类/关键词/开发者 + 本地化 + 关联 APP）
-│   │   ├── SyncManage.vue            # 同步管理（触发中止、同步范围筛选、实时日志）
-│   │   ├── SyncLog.vue               # 同步日志查看
+│   │   ├── SyncLog.vue               # 同步日志查看（只读，日志由 CNB 流水线写入）
 │   │   ├── SystemConfig.vue          # 系统配置展示 + 备份管理（含下载）
 │   │   ├── UserAccounts.vue          # 账号管理 CRUD
 │   │   ├── UserRoles.vue             # 角色管理 CRUD + 权限分配
@@ -424,13 +425,13 @@ frontend/
 │   │   ├── UserOperations.vue        # 操作定义 CRUD
 │   │   └── UserLogs.vue              # 操作日志筛选查看
 │   ├── store/
-│   │   └── app.js              # Pinia store：仪表盘数据、应用列表、同步配置
+│   │   └── app.js              # Pinia store：仪表盘数据、应用列表
 │   ├── router/
 │   │   └── index.js            # 路由定义 + 路由守卫（未登录跳转）
 │   ├── App.vue                 # 根组件：ant-design-vue 中文语言包
 │   └── main.js                 # 入口：挂载 App + Pinia + Router + Antd
 ├── index.html
-├── vite.config.js              # Vite 配置：代理到 :3000，含 WebSocket
+├── vite.config.js              # Vite 配置：代理到 :3000
 └── package.json
 ```
 
@@ -445,7 +446,6 @@ frontend/
 | `/collection` | `CollectionLocalize.vue` | 收藏集 | TagsOutlined |
 | `/app-picks` | `AppPicksLocalize.vue` | 精选应用 | StarOutlined |
 | `/data-view` | `DataView.vue` | 数据浏览 | DatabaseOutlined |
-| `/sync` | `SyncManage.vue` | 同步管理 | SyncOutlined |
 | `/sync-logs` | `SyncLog.vue` | 同步日志 | FileTextOutlined |
 | `/config` | `SystemConfig.vue` | 系统配置 | SettingOutlined |
 | `/users/accounts` | `UserAccounts.vue` | 账号管理 | UserOutlined |
@@ -464,8 +464,7 @@ frontend/
   ├─ 精选应用
   └─ 数据浏览
 - 数据同步
-  ├─ 同步管理
-  └─ 同步日志
+  ├─ 同步日志
 - 系统配置
 - 用户管理
   ├─ 账号管理
@@ -518,14 +517,8 @@ export default {
   deleteMetaLocalized(data)                → DELETE /meta/localized
   getMetaAssociatedApps(params)           → GET /meta/associated-apps
   
-  // 同步
-  triggerSync(data)                       → POST /sync/trigger
-  triggerIncrementalSync(data)            → POST /sync/trigger-incremental
-  abortSync()                             → POST /sync/abort
+  // 同步日志（只读；同步由 CNB 流水线执行）
   getSyncLogs(params)                     → GET /sync/logs
-  getSyncConfig()                         → GET /sync/config
-  updateSyncConfig(data)                  → PUT /sync/config
-  getSyncRunningStatus()                  → GET /sync/status
   
   // 备份
   createBackup()                          → POST /backup/create
@@ -604,19 +597,15 @@ export const useAppStore = defineStore('app', {
 - 每项可查看关联 APP（通过数据库关联查询）
 - 支持搜索筛选
 
-### SyncManage.vue（同步管理）
-- 全量同步 / 增量同步按钮
-- 同步设置模态框：自动同步开关、Cron 表达式、并发数
-- 同步范围筛选：收藏集（多选）、精选（多选）、其他（分类/关键词/开发者）
-- "同步应用"开关：关闭时仅同步 Meta 数据
-- 筛选条件下拉：所有应用 / 缺少 LOGO / 缺少截图
-- 实时日志面板（Socket.IO 连接）
-- 中止按钮
+### SyncLog.vue（同步日志）
+- 只读列表：任务名、状态、耗时、时间
+- 数据来自 `sync_logs` 表，由 CNB 流水线同步时写入
+- 同步的触发与配置已移至 CNB 流水线（`.cnb.yml` + `.cnb/web_trigger.yml`），后台不再提供触发入口
 
 ### SystemConfig.vue（系统配置）
 - 数据库连接信息展示（只读）
 - API 地址、端口展示
-- 同步配置展示
+- 数据同步说明（同步方式/周期/手动触发入口，周期在 `.cnb.yml` 配置）
 - 备份管理：
   - 创建备份（带 loading）
   - 备份列表（文件名、大小、创建时间）
