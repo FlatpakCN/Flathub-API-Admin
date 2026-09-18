@@ -64,8 +64,10 @@ PostgreSQL，无需依赖后端进程内的 node-cron 或人工点击。
 # 以下 allow_* 字段是 CNB 文件引用权限控制（可选，见 https://docs.cnb.cool/zh/build/file-reference.html）
 allow_slugs: "FlatpakCN/**"     # 允许哪些仓库的流水线读取本文件
 allow_events:                   # 允许哪些事件读取（crontab 定时任务 / web_trigger 手动按钮 / push）
-  - crontab
-  - web_trigger
+  - crontab                     # 定时任务事件族（必须显式声明，否则定时任务必失败）
+  - "crontab**"                 # 兜底：兼容按完整事件键 "crontab: 0 */6 * * *" 匹配（`**` 可跨 `/`）
+  - web_trigger                 # 手动按钮事件族（web_trigger_sync_incr/meta/full/media）
+  - "web_trigger**"             # 兜底：兼容按具体事件名 web_trigger_sync_* 匹配
   - push
 allow_branches:
   - main
@@ -95,8 +97,41 @@ SYNC_CONCURRENCY: 4
 # SYNC_MEDIA: 1   # 1=强制下载媒体；0=强制跳过；不设置=自动（COS 配置齐备才下载）
 ```
 
-> 注意：`allow_events` 中 `crontab` 对应定时任务事件；定时任务事件属于可信事件，密钥文件
-> 若不声明 `allow_*` 字段，则要求流水线触发者对密钥仓库具备开发者及以上角色。
+> 注意：一旦密钥文件声明了任意 `allow_*` 字段，CNB 会**忽略触发者角色**，完全按 `allow_*`
+> 规则校验（见[文件引用](https://docs.cnb.cool/zh/build/file-reference.html#权限检查)）。
+> 所以 `crontab` 必须显式出现在 `allow_events` 中；只写 `push`/`web_trigger` 时，定时任务会在
+> Pipeline init 阶段直接失败：
+>
+> ```
+> Pipeline init error: event: crontab: 0 */6 * * * does not conform to allow_events of
+> https://cnb.cool/FlatpakCN/EO-Token/-/blob/main/Flathub-Sync.yml
+> ```
+>
+> 另外，CNB 是按**完整事件键**（`crontab: 0 */6 * * *`）做 glob 匹配的，这一点已实测确认：
+> 写 `crontab*` 会失败——单个 `*` **不匹配 `/`**，而 `*/6` 里正好有 `/`；必须写 `crontab**`
+> （`**` 可匹配含 `/` 的任意字符）。`web_trigger*` 因为事件名 `web_trigger_sync_*` 里没有 `/`
+> 所以一直能匹配，这正是「手动按钮正常、定时任务必挂」的原因。
+>
+> 示例中同时写了 `crontab` 和 `"crontab**"`：前者对应事件族写法，后者保证按完整事件键也能命中，
+> 且以后修改 cron 表达式（如改成 `crontab: 0 3 * * *`）无需再动密钥文件。
+
+#### 1.1 修复：定时任务报 `does not conform to allow_events`
+
+密钥仓库（EO-Token）**禁止本地 clone / push**，只能在 CNB Web 界面编辑，所以这一步无法在
+本仓库代码里完成：
+
+1. 打开 `https://cnb.cool/FlatpakCN/EO-Token/-/blob/main/Flathub-Sync.yml`；
+2. 把 `allow_events` 改成至少包含上例中的 `crontab` + `"crontab**"`（以及本仓库用到的
+   `web_trigger` / `"web_trigger**"` / `push`）。**注意最常见的坑**：只写 `crontab*` 是无效的
+   ——单个 `*` 不匹配 `/`，而事件键 `crontab: 0 */6 * * *` 中的 `*/6` 含 `/`，必须用 `crontab**`；
+3. 保存（密钥仓库的改动即提交，无需 PR）；
+4. 回到 `FlatpakCN/Flathub-API-Admin`，在「云原生构建 → 定时任务」里重新触发一次，
+   或在分支详情页点「增量同步」验证手动事件也通过；
+5. 若仍报同样的错，说明是**另一处** `imports`/`include` 引用了别的密钥文件，按报错里的
+   文件地址重复上述操作。
+
+> 该报错发生在 **Pipeline init** 阶段（`Pipeline imports:` 之后），与数据库、COS、同步脚本
+> 无关——此时容器还没启动，所以不要从同步逻辑上排查。
 
 ### 2. 指向密钥文件地址
 
@@ -248,6 +283,7 @@ echo $?                                 # 0=成功 1=失败
 | 问题 | 处理 |
 |------|------|
 | 流水线报 `connect ECONNREFUSED` / `timeout` | 数据库未对 CNB 构建节点开放，检查 DB_HOST 公网可达性、防火墙/安全组、`pg_hba.conf` |
+| `Pipeline init error: event: crontab: 0 */6 * * * does not conform to allow_events of .../Flathub-Sync.yml` | 定时任务被密钥文件的 `allow_events` 拒绝。密钥仓库禁止本地克隆/推送，需在 CNB Web 界面编辑 `Flathub-Sync.yml`。**最高频原因：写了 `crontab*`——单个 `*` 不匹配 `/`，而 `*/6` 含 `/`，必须写 `crontab**`**（完整事件键才匹配得上）。详见「四、启用步骤 → 1.1」 |
 | 密钥导入为空（`$DB_HOST` 无值） | 检查密钥仓库文件路径、`allow_slugs`/`allow_events`/`allow_branches` 是否允许本仓库的 `crontab`/`web_trigger` 事件读取 |
 | 定时任务未出现 | 确认 cron 表达式符合 POSIX、分支为单一明确分支（`main`），并已推送触发同步注册 |
 | 公开仓库无法引用私有密钥文件 | CNB 规定公开仓库流水线不能访问私有仓库资源；需将密钥仓库设为公开（不推荐）或改用仓库级变量 |
