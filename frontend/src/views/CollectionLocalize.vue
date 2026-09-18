@@ -194,6 +194,7 @@ const collectionOptions = [
   { value: 'recently-updated', label: '最近更新 (Recently Updated)' },
   { value: 'mobile', label: '手机应用 (Mobile)' },
   { value: 'domestic', label: '国产应用' },
+  { value: 'recommended', label: '推荐应用' },
 ];
 
 function initCollectionData() {
@@ -220,6 +221,7 @@ const tabData = reactive({
   'recently-updated': initCollectionData(),
   mobile: initCollectionData(),
   domestic: initCollectionData(),
+  recommended: initCollectionData(),
 });
 
 const cacheColumns = [

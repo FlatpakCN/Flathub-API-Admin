@@ -401,7 +401,7 @@ async function getCollectionLocalized(req, res) {
     const cacheResult = await pool.query('SELECT * FROM collection_cache ORDER BY collection_type');
 
     // 如果缓存为空，返回已知类型的默认数据
-    const knownTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile', 'domestic'];
+    const knownTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile', 'domestic', 'recommended'];
 
     // 从 raw_data 解析 app_ids
     function parseCacheAppIds(rawData) {

@@ -228,10 +228,12 @@ async function getCollection(req, res) {
       return fail(res, `无效的收藏集类型: ${type}`, 400, 400);
     }
 
-    // 对于 domestic 类型，从 collection_localized 读取自定义列表
-    if (type === 'domestic') {
+    // 自定义收藏集（domestic / recommended）：列表存在 collection_localized.app_ids，
+    // 由后台「收藏集 App 列表管理」维护，与编辑页里的「推荐」标识互不影响
+    if (type === 'domestic' || type === 'recommended') {
       const locResult = await pool.query(
-        `SELECT app_ids FROM collection_localized WHERE collection_type = 'domestic'`
+        'SELECT app_ids FROM collection_localized WHERE collection_type = $1',
+        [type]
       );
       if (locResult.rows.length === 0 || !locResult.rows[0].app_ids) {
         return fail(res, '收藏集数据尚未同步', 404, 404);
@@ -278,34 +280,6 @@ async function getCollection(req, res) {
         }
       }
       return success(res, result);
-    }
-
-    // recommended：管理员在 apps_localized 里标记为推荐的应用
-    if (type === 'recommended') {
-      const page = safePage(req.query.page);
-      const pageSize = safePageSize(req.query.pageSize, 20, 500);
-      const offset = (page - 1) * pageSize;
-
-      const recResult = await pool.query(`
-        SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
-               o.metadata->>'_localLogo' AS local_logo,
-               l.name_zh, l.summary_zh, l.description_zh
-        FROM apps_localized l
-        JOIN apps_original o ON o.app_id = l.app_id
-        WHERE l.is_recommended = true
-          AND (l.is_hidden IS NULL OR l.is_hidden = false)
-        ORDER BY l.updated_at DESC NULLS LAST, o.app_id ASC
-        LIMIT $1 OFFSET $2
-      `, [pageSize, offset]);
-
-      return success(res, recResult.rows.map(row => ({
-        app_id: row.app_id,
-        name: row.name_zh || row.name_en || row.app_id,
-        summary: row.summary_zh || row.summary_en || '',
-        description: row.description_zh || row.description_en || '',
-        ...(row.local_logo ? { icon: row.local_logo } : {}),
-        _localized: true,
-      })));
     }
 
     const result = await pool.query(
