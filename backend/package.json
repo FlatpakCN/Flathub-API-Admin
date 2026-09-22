@@ -9,11 +9,13 @@
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "cos-nodejs-sdk-v5": "^2.15.4",
     "dotenv": "^16.4.5",
     "express": "^4.21.0",
     "helmet": "^8.2.0",
+    "jose": "^6.2.12",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",
     "pg": "^8.13.0",

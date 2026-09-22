@@ -217,12 +217,18 @@ async function initDatabase() {
       role_id INTEGER,
       is_super_admin BOOLEAN DEFAULT false,
       status VARCHAR(20) DEFAULT 'active',
+      logto_sub VARCHAR(255),
       last_login_at TIMESTAMP,
       last_login_ip VARCHAR(45),
       created_at TIMESTAMP DEFAULT NOW(),
       updated_at TIMESTAMP DEFAULT NOW()
     );
   `);
+  // 旧库升级：补充 Logto 绑定字段（一个 Logto 身份最多绑定一个本地用户）
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS logto_sub VARCHAR(255)`);
+  await pool.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS users_logto_sub_uidx ON users (logto_sub) WHERE logto_sub IS NOT NULL`
+  );
 
   // 13. 角色表
   await pool.query(`

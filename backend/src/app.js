@@ -10,6 +10,7 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const cors = require('cors');
+const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
 const config = require('./config');
 const { initDatabase, seedData } = require('./config/dbInit');
@@ -21,7 +22,9 @@ const server = http.createServer(app);
 
 // 中间件
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } })); // 安全头
-app.use(cors());                                     // 跨域
+// 跨域：允许携带 Cookie（跨站会话 /api/v2/auth/session 需要）
+app.use(cors({ origin: true, credentials: true }));
+app.use(cookieParser());                             // Cookie 解析
 app.use(express.json({ limit: '10mb' }));            // JSON 解析（限制 10MB）
 app.use(express.urlencoded({ extended: true }));
 

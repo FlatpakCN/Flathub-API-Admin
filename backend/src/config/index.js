@@ -26,6 +26,22 @@ module.exports = {
   JWT_SECRET: process.env.JWT_SECRET || 'flathub_jwt_secret_change_me',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
 
+  // Logto（OIDC 单点登录，可选；配置 LOGTO_APP_ID 后启用）
+  LOGTO_ENDPOINT: process.env.LOGTO_ENDPOINT || 'https://auth.jumbotron.cn',
+  LOGTO_APP_ID: process.env.LOGTO_APP_ID || '',
+  // API 资源标识（Logto 后台注册的 API Indicator，签发的 access token 以它为 audience）
+  LOGTO_API_RESOURCE: process.env.LOGTO_API_RESOURCE || '',
+  // 以下两项一般无需覆盖：默认 <endpoint>/oidc 与 <endpoint>/oidc/jwks
+  LOGTO_ISSUER: process.env.LOGTO_ISSUER || '',
+  LOGTO_JWKS_URI: process.env.LOGTO_JWKS_URI || '',
+  // Logto 首次登录是否自动创建本地用户（否则仅允许已绑定/邮箱匹配的用户登录）
+  LOGTO_AUTO_CREATE_USERS: process.env.LOGTO_AUTO_CREATE_USERS !== 'false',
+
   // 超级管理员初始密码（首次启动时写入数据库）
   SUPER_ADMIN_PASSWORD: process.env.SUPER_ADMIN_PASSWORD || 'admin123',
+
+  // 跨站会话 Cookie（Logto 登录后由 /api/v2/auth/session 签发；
+  // 设置为 .flatpak.cn 时，www/apps 等子域名站点共享登录态；本地开发留空）
+  COOKIE_DOMAIN: process.env.COOKIE_DOMAIN || '',
+  SESSION_COOKIE_NAME: 'flathub_session',
 };

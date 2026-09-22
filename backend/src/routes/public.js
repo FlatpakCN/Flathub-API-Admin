@@ -10,10 +10,19 @@
  * GET /api/v2/app-picks/app-of-the-day[/:date]    - 每日精选
  * GET /api/v2/app-picks/apps-of-the-week[/:date]  - 每周精选
  * GET /api/v2/app-picks/app-of-the-week[/:date]   - 每周精选（别名）
+ * POST   /api/v2/auth/session - 跨站会话：用 Logto idToken 换取父域 Cookie
+ * GET    /api/v2/auth/session - 跨站会话：查询当前登录用户
+ * DELETE /api/v2/auth/session - 跨站会话：退出登录
  */
 const express = require('express');
 const router = express.Router();
 const publicCtrl = require('../controllers/publicController');
+const sessionCtrl = require('../controllers/sessionController');
+
+// 跨站会话（基于父域 Cookie 的登录态共享）
+router.post('/auth/session', sessionCtrl.create);
+router.get('/auth/session', sessionCtrl.get);
+router.delete('/auth/session', sessionCtrl.destroy);
 
 // 应用搜索
 router.get('/search', publicCtrl.searchApps);

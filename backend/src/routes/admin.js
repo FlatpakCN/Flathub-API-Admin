@@ -28,11 +28,30 @@ const upload = multer({
 // ========== 认证（无需中间件） ==========
 router.post('/auth/login', authCtrl.login);
 
+// Logto（OIDC）登录：前端传 Logto 签发的 idToken/accessToken，后端校验并换取后台 JWT
+router.post('/auth/logto', authCtrl.logtoLogin);
+// Logto 配置发现（供前端初始化 SDK 使用；未启用时 enabled=false）
+router.get('/auth/logto/config', (req, res) => {
+  const { isLogtoEnabled } = require('../middleware/logtoAuth');
+  const config = require('../config');
+  res.json({
+    code: 0,
+    data: {
+      enabled: isLogtoEnabled(),
+      endpoint: isLogtoEnabled() ? config.LOGTO_ENDPOINT : '',
+      appId: isLogtoEnabled() ? config.LOGTO_APP_ID : '',
+      resource: isLogtoEnabled() ? config.LOGTO_API_RESOURCE : '',
+    },
+  });
+});
+
 // ========== 以下所有路由均需认证 ==========
 router.use(authMiddleware);
 
 router.get('/auth/me', authCtrl.me);
 router.put('/auth/password', authCtrl.changePassword);
+router.post('/auth/logto/bind', authCtrl.logtoBind);
+router.post('/auth/logto/unbind', authCtrl.logtoUnbind);
 
 // ========== 仪表盘 ==========
 router.get('/dashboard/stats', adminCtrl.dashboardStats);

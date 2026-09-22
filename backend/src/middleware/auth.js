@@ -1,12 +1,14 @@
 /**
  * Admin 后台认证中间件
- * 验证 JWT Bearer Token，解析用户信息并挂载到 req.user
+ * 1. 优先校验本地签发的 JWT Bearer Token
+ * 2. 校验失败时，若已配置 Logto 则尝试校验 Logto access token（按 logto_sub 映射本地用户）
  * 超级管理员通过 is_super_admin 标识，跳过角色权限检查
  */
 const jwt = require('jsonwebtoken');
 const config = require('../config');
+const { isLogtoEnabled, getAppIds, verifyLogtoToken, findUserByLogtoSub } = require('./logtoAuth');
 
-function authMiddleware(req, res, next) {
+async function authMiddleware(req, res, next) {
   // 优先从 query 参数读取 token（支持浏览器直接下载等场景）
   let token = req.query.token;
   if (!token) {
@@ -26,9 +28,37 @@ function authMiddleware(req, res, next) {
       username: decoded.username,
       roleId: decoded.roleId || null,
       isSuperAdmin: decoded.isSuperAdmin || false,
+      authType: 'local',
     };
-    next();
+    return next();
   } catch (err) {
+    // 本地 JWT 无效时，尝试 Logto 令牌
+    if (isLogtoEnabled()) {
+      try {
+        const payload = await verifyLogtoToken(
+          token,
+          config.LOGTO_API_RESOURCE || getAppIds()
+        );
+        const user = await findUserByLogtoSub(payload.sub);
+        if (!user) {
+          return res.status(403).json({ code: 403, message: '该 Logto 账号尚未绑定后台用户' });
+        }
+        if (user.status !== 'active') {
+          return res.status(403).json({ code: 403, message: '账号已被禁用，请联系管理员' });
+        }
+        req.user = {
+          id: user.id,
+          username: user.username,
+          roleId: user.role_id || null,
+          isSuperAdmin: user.is_super_admin || false,
+          authType: 'logto',
+          logtoSub: payload.sub,
+        };
+        return next();
+      } catch {
+        // 落到统一的无效令牌响应
+      }
+    }
     if (err.name === 'TokenExpiredError') {
       return res.status(401).json({ code: 401, message: '未授权：令牌已过期，请重新登录' });
     }
