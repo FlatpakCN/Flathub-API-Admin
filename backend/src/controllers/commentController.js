@@ -15,10 +15,10 @@ const { success, paginate, fail } = require('../utils/response');
 const TARGET_TYPES = ['distro', 'docs', 'app'];
 const MAX_CONTENT_LENGTH = 2000;
 
-/** 校验评论对象参数，非法返回 null */
+/** 校验评论对象参数（兼容 camelCase 与 snake_case），非法返回 null */
 function parseTarget(query) {
-  const targetType = String(query.targetType || '').toLowerCase();
-  const targetKey = String(query.targetKey || '').trim();
+  const targetType = String(query.targetType ?? query.target_type ?? '').toLowerCase();
+  const targetKey = String(query.targetKey ?? query.target_key ?? '').trim();
   if (!TARGET_TYPES.includes(targetType) || !targetKey || targetKey.length > 255) {
     return null;
   }
