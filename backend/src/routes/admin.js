@@ -12,6 +12,7 @@ const adminCtrl = require('../controllers/adminController');
 const authCtrl = require('../controllers/authController');
 const userCtrl = require('../controllers/userController');
 const backupCtrl = require('../controllers/backupController');
+const commentCtrl = require('../controllers/commentController');
 
 // ========== 文件上传配置（内存模式 → COS） ==========
 const storage = multer.memoryStorage();
@@ -94,6 +95,13 @@ router.post('/users', userCtrl.createUser);
 router.get('/users/:id', userCtrl.getUser);
 router.put('/users/:id', userCtrl.updateUser);
 router.delete('/users/:id', userCtrl.deleteUser);
+router.post('/users/:id/unbind-logto', userCtrl.unbindLogto);
+
+// ========== 评论管理 ==========
+router.get('/comments', commentCtrl.adminList);
+router.put('/comments/:id/status', commentCtrl.adminSetStatus);
+router.put('/comments/:id/pin', commentCtrl.adminSetPin);
+router.delete('/comments/:id', commentCtrl.adminDelete);
 
 // ========== 角色管理 ==========
 router.get('/roles', userCtrl.listRoles);

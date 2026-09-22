@@ -18,11 +18,17 @@ const express = require('express');
 const router = express.Router();
 const publicCtrl = require('../controllers/publicController');
 const sessionCtrl = require('../controllers/sessionController');
+const commentCtrl = require('../controllers/commentController');
+const { optionalUser, requireUser } = require('../middleware/sessionAuth');
 
 // 跨站会话（基于父域 Cookie 的登录态共享）
 router.post('/auth/session', sessionCtrl.create);
 router.get('/auth/session', sessionCtrl.get);
 router.delete('/auth/session', sessionCtrl.destroy);
+
+// 评论系统（游客只读；发表需登录，支持会话 Cookie 或 Bearer 鉴权）
+router.get('/comments', commentCtrl.listPublic);
+router.post('/comments', optionalUser, requireUser, commentCtrl.createPublic);
 
 // 应用搜索
 router.get('/search', publicCtrl.searchApps);

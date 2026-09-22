@@ -49,7 +49,7 @@
         row-key="id"
         @change="handleTableChange"
         size="middle"
-        :scroll="{ x: 900 }"
+        :scroll="{ x: 1200 }"
       >
         <template #bodyCell="{ column, record }">
           <!-- 状态 -->
@@ -61,6 +61,11 @@
           <template v-if="column.key === 'is_super_admin'">
             <a-tag v-if="record.is_super_admin" color="gold">超管</a-tag>
             <span v-else class="muted">-</span>
+          </template>
+          <!-- Jumbotron 账号绑定状态 -->
+          <template v-if="column.key === 'logto_binding'">
+            <a-tag v-if="record.logto_sub" color="green">已绑定</a-tag>
+            <span v-else class="muted">未绑定</span>
           </template>
           <!-- 角色 -->
           <template v-if="column.key === 'role_name'">
@@ -87,6 +92,15 @@
               <a-button v-else type="link" size="small" @click="confirmToggleStatus(record, 'active')">
                 启用
               </a-button>
+              <a-popconfirm
+                v-if="record.logto_sub"
+                title="解除绑定后，该用户将无法再用 Jumbotron 账号登录，确定吗？"
+                ok-text="确认解绑"
+                cancel-text="取消"
+                @confirm="unbindJumbotron(record.id)"
+              >
+                <a-button type="link" size="small">解绑</a-button>
+              </a-popconfirm>
               <a-popconfirm
                 title="确定要删除此账号吗？"
                 ok-text="确认删除"
@@ -211,10 +225,11 @@ const columns = [
   { title: '邮箱', dataIndex: 'email', key: 'email', width: 180, ellipsis: true },
   { title: '角色', key: 'role_name', width: 100 },
   { title: '超管', key: 'is_super_admin', width: 70, align: 'center' },
+  { title: 'Jumbotron 账号', key: 'logto_binding', width: 110, align: 'center' },
   { title: '状态', key: 'status', width: 80 },
   { title: '最后登录', key: 'last_login_at', width: 180 },
   { title: '创建时间', key: 'created_at', width: 180 },
-  { title: '操作', key: 'action', fixed: 'right', width: 200 },
+  { title: '操作', key: 'action', fixed: 'right', width: 240 },
 ];
 
 // ====== 分页 ======
@@ -350,6 +365,16 @@ async function deleteUser(id) {
     loadUsers();
   } catch (err) {
     message.error(err.message || '删除失败');
+  }
+}
+
+async function unbindJumbotron(id) {
+  try {
+    await admin.unbindUserLogto(id);
+    message.success('已解除 Jumbotron 账号绑定');
+    loadUsers();
+  } catch (err) {
+    message.error(err.message || '解绑失败');
   }
 }
 

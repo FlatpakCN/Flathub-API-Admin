@@ -82,6 +82,23 @@ const admin = {
   deleteUser(id) {
     return request.delete(`/admin/users/${id}`);
   },
+  unbindUserLogto(id) {
+    return request.post(`/admin/users/${id}/unbind-logto`);
+  },
+
+  // ===== 评论管理 =====
+  listComments(params) {
+    return request.get('/admin/comments', { params });
+  },
+  setCommentStatus(id, status) {
+    return request.put(`/admin/comments/${id}/status`, { status });
+  },
+  setCommentPin(id, pinned) {
+    return request.put(`/admin/comments/${id}/pin`, { pinned });
+  },
+  deleteComment(id) {
+    return request.delete(`/admin/comments/${id}`);
+  },
 
   // ===== 角色管理 =====
   listRoles() {

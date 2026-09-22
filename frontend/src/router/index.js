@@ -42,6 +42,12 @@ const routes = [
         meta: { title: '同步日志', icon: 'FileTextOutlined' },
       },
       {
+        path: 'comments',
+        name: 'CommentManage',
+        component: () => import('../views/CommentManage.vue'),
+        meta: { title: '评论管理', icon: 'CommentOutlined' },
+      },
+      {
         path: 'config',
         name: 'SystemConfig',
         component: () => import('../views/SystemConfig.vue'),

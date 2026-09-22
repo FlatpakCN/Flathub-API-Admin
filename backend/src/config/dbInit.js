@@ -307,6 +307,25 @@ async function initDatabase() {
     );
   `);
 
+  // 19. 评论表（主站发行版配置 / 文档 / Apps 应用详情；先发后审，仅一级回复）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS comments (
+      id SERIAL PRIMARY KEY,
+      target_type VARCHAR(30) NOT NULL,
+      target_key VARCHAR(255) NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      parent_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+      content TEXT NOT NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'visible',
+      is_pinned BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_comments_target ON comments (target_type, target_key)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_comments_user ON comments (user_id)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments (parent_id)`);
+
   console.log('[DB] 数据库表初始化完成');
 }
 

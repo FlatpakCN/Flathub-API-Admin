@@ -46,6 +46,10 @@
             同步日志
           </a-menu-item>
         </a-sub-menu>
+        <a-menu-item key="comments">
+          <template #icon><comment-outlined /></template>
+          评论管理
+        </a-menu-item>
         <a-menu-item key="config">
           <template #icon><setting-outlined /></template>
           系统配置
@@ -134,6 +138,7 @@ import {
   SafetyOutlined,
   ToolOutlined,
   LogoutOutlined,
+  CommentOutlined,
 } from '@ant-design/icons-vue';
 
 const router = useRouter();
@@ -161,6 +166,7 @@ const menuRouteMap = {
   dashboard: 'Dashboard',
   apps: 'AppList',
   'sync-logs': 'SyncLog',
+  comments: 'CommentManage',
   config: 'SystemConfig',
   collection: 'CollectionLocalize',
   'data-view': 'DataView',

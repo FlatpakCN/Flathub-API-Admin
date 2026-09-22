@@ -40,7 +40,7 @@ async function listUsers(req, res) {
     params.push(offset);
     const { rows } = await pool.query(`
       SELECT u.id, u.username, u.display_name, u.email, u.is_super_admin, u.status,
-             u.role_id, r.name AS role_name, u.last_login_at, u.last_login_ip, u.created_at
+             u.role_id, r.name AS role_name, u.logto_sub, u.last_login_at, u.last_login_ip, u.created_at
       FROM users u
       LEFT JOIN roles r ON r.id = u.role_id
       ${where}
@@ -151,7 +151,7 @@ async function getUser(req, res) {
     const { id } = req.params;
     const { rows } = await pool.query(`
       SELECT u.id, u.username, u.display_name, u.email, u.is_super_admin, u.status,
-             u.role_id, r.name AS role_name, u.last_login_at, u.last_login_ip, u.created_at, u.updated_at
+             u.role_id, r.name AS role_name, u.logto_sub, u.last_login_at, u.last_login_ip, u.created_at, u.updated_at
       FROM users u
       LEFT JOIN roles r ON r.id = u.role_id
       WHERE u.id = $1
@@ -161,6 +161,22 @@ async function getUser(req, res) {
   } catch (err) {
     console.error('[User] getUser error:', err.message);
     return fail(res, '获取用户信息失败');
+  }
+}
+
+/** 解除 Jumbotron 账号（Jumbotron 单点登录身份）绑定 */
+async function unbindLogto(req, res) {
+  try {
+    const { id } = req.params;
+    const check = await pool.query('SELECT id, logto_sub FROM users WHERE id = $1', [id]);
+    if (check.rows.length === 0) return fail(res, '用户不存在', 404);
+    if (!check.rows[0].logto_sub) return fail(res, '该账号尚未绑定 Jumbotron 账号', 400);
+
+    await pool.query('UPDATE users SET logto_sub = NULL, updated_at = NOW() WHERE id = $1', [id]);
+    return success(res, { id: parseInt(id, 10) }, '已解除 Jumbotron 账号绑定');
+  } catch (err) {
+    console.error('[User] unbindLogto error:', err.message);
+    return fail(res, '解除绑定失败');
   }
 }
 
@@ -422,6 +438,7 @@ module.exports = {
   updateUser,
   deleteUser,
   getUser,
+  unbindLogto,
   listRoles,
   createRole,
   updateRole,
