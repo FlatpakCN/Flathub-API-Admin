@@ -20,6 +20,7 @@ const publicCtrl = require('../controllers/publicController');
 const sessionCtrl = require('../controllers/sessionController');
 const commentCtrl = require('../controllers/commentController');
 const { optionalUser, requireUser } = require('../middleware/sessionAuth');
+const { rateLimit } = require('../middleware/rateLimit');
 
 // 跨站会话（基于父域 Cookie 的登录态共享）
 router.post('/auth/session', sessionCtrl.create);
@@ -27,8 +28,18 @@ router.get('/auth/session', sessionCtrl.get);
 router.delete('/auth/session', sessionCtrl.destroy);
 
 // 评论系统（游客只读；发表需登录，支持会话 Cookie 或 Bearer 鉴权）
-router.get('/comments', commentCtrl.listPublic);
-router.post('/comments', optionalUser, requireUser, commentCtrl.createPublic);
+// 防刷限流：同一用户每分钟最多 5 条、每小时最多 20 条（未登录按 IP 计数，随后被 401）
+router.get('/comments',
+  rateLimit(60 * 1000, 60),
+  commentCtrl.listPublic
+);
+router.post('/comments',
+  optionalUser,
+  requireUser,
+  rateLimit(60 * 1000, 5, (req) => `c1m:u${req.user?.id ?? req.ip}`),
+  rateLimit(60 * 60 * 1000, 20, (req) => `c1h:u${req.user?.id ?? req.ip}`),
+  commentCtrl.createPublic
+);
 
 // 应用搜索
 router.get('/search', publicCtrl.searchApps);
