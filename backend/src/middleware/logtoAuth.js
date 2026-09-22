@@ -90,15 +90,13 @@ async function findOrCreateLogtoUser(payload) {
   const sub = payload.sub;
   const existing = await findUserByLogtoSub(sub);
   if (existing) {
-    // 同步最新的邮箱 / 昵称（账户中心修改后随新 token 生效），其余字段不动
+    // 同步最新的邮箱（账户中心修改后随新 token 生效）；昵称以站内修改为准，登录时不覆盖
     const { rows } = await pool.query(
       `UPDATE users
-       SET email = COALESCE($1, email),
-           display_name = COALESCE(NULLIF($2, ''), display_name),
-           updated_at = NOW()
-       WHERE id = $3
+       SET email = COALESCE($1, email), updated_at = NOW()
+       WHERE id = $2
        RETURNING id, username, display_name, email, role_id, is_super_admin, status, logto_sub`,
-      [payload.email || null, payload.name || '', existing.id]
+      [payload.email || null, existing.id]
     );
     return { user: rows[0] || existing, action: 'matched' };
   }

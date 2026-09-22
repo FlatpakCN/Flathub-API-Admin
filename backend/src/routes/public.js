@@ -13,6 +13,7 @@
  * POST   /api/v2/auth/session - 跨站会话：用 Logto idToken 换取父域 Cookie
  * GET    /api/v2/auth/session - 跨站会话：查询当前登录用户
  * DELETE /api/v2/auth/session - 跨站会话：退出登录
+ * PUT    /api/v2/auth/profile - 修改个人资料（昵称）
  */
 const express = require('express');
 const router = express.Router();
@@ -26,6 +27,14 @@ const { rateLimit } = require('../middleware/rateLimit');
 router.post('/auth/session', sessionCtrl.create);
 router.get('/auth/session', sessionCtrl.get);
 router.delete('/auth/session', sessionCtrl.destroy);
+
+// 个人资料修改（需登录；防刷限流：每用户每分钟最多 5 次）
+router.put('/auth/profile',
+  optionalUser,
+  requireUser,
+  rateLimit(60 * 1000, 5, (req) => `p1m:u${req.user?.id ?? req.ip}`),
+  sessionCtrl.updateProfile
+);
 
 // 评论系统（游客只读；发表需登录，支持会话 Cookie 或 Bearer 鉴权）
 // 防刷限流：同一用户每分钟最多 5 条、每小时最多 20 条（未登录按 IP 计数，随后被 401）
