@@ -193,6 +193,17 @@ async function importPreset(req, res) {
   }
 }
 
+/** POST /api/admin/sensitive-words/clear - 清空词库（预设 + 自定义全部删除） */
+async function clearAll(req, res) {
+  try {
+    const deleted = await sensitiveWordService.clearAll();
+    return success(res, { deleted }, `已清空词库（共删除 ${deleted} 词），如需恢复请重新导入`);
+  } catch (err) {
+    console.error('[SensitiveWord] clearAll error:', err.message);
+    return fail(res, '清空词库失败');
+  }
+}
+
 /** GET /api/admin/sensitive-words/stats - 统计（总数/启停/来源/分类） */
 async function stats(req, res) {
   try {
@@ -235,4 +246,4 @@ async function test(req, res) {
   }
 }
 
-module.exports = { list, create, update, remove, importPreset, stats, test };
+module.exports = { list, create, update, remove, importPreset, clearAll, stats, test };

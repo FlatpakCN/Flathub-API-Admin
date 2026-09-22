@@ -107,6 +107,7 @@ router.delete('/comments/:id', commentCtrl.adminDelete);
 
 // ========== 敏感词管理（评论内容过滤） ==========
 router.get('/sensitive-words/stats', sensitiveWordCtrl.stats);
+router.post('/sensitive-words/clear', sensitiveWordCtrl.clearAll);
 router.post('/sensitive-words/import', sensitiveWordCtrl.importPreset);
 router.post('/sensitive-words/test', sensitiveWordCtrl.test);
 router.get('/sensitive-words', sensitiveWordCtrl.list);

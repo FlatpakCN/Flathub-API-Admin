@@ -216,6 +216,18 @@ async function init() {
   }
 }
 
+/**
+ * 清空词库（预设 + 自定义全部删除），并清除首次导入标记
+ * （清空后若词库文件仍在位，重启服务会自动重新导入；也可用管理端「重新导入」）
+ * @returns {number} 删除的词数
+ */
+async function clearAll() {
+  const result = await pool.query('DELETE FROM sensitive_words');
+  await pool.query('DELETE FROM system_config WHERE key = $1', [IMPORT_FLAG_KEY]);
+  await reload();
+  return result.rowCount || 0;
+}
+
 /** 服务可用状态（管理端展示用） */
 function getStatus() {
   return {
@@ -231,6 +243,7 @@ module.exports = {
   importPresetWords,
   readPresetFiles,
   init,
+  clearAll,
   getStatus,
   normalize,
 };

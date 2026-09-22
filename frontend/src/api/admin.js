@@ -127,6 +127,9 @@ const admin = {
   importSensitiveWords() {
     return request.post('/admin/sensitive-words/import');
   },
+  clearSensitiveWords() {
+    return request.post('/admin/sensitive-words/clear');
+  },
   getSensitiveWordStats() {
     return request.get('/admin/sensitive-words/stats');
   },

@@ -393,11 +393,15 @@
 
 **POST** `/api/admin/sensitive-words/import` — 只补齐缺失词（ON CONFLICT DO NOTHING），不影响已有词的启停状态
 
-### 3.6 词库统计
+### 3.6 清空词库
+
+**POST** `/api/admin/sensitive-words/clear` — 删除全部预设与自定义敏感词，并清除首次导入标记（词库文件仍在位时，重启服务会自动重新导入）
+
+### 3.7 词库统计
 
 **GET** `/api/admin/sensitive-words/stats` — 总数/启停/来源分布、分类分布、匹配引擎状态
 
-### 3.7 匹配测试
+### 3.8 匹配测试
 
 **POST** `/api/admin/sensitive-words/test`
 

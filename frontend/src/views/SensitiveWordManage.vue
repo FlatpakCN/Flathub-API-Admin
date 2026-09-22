@@ -27,6 +27,14 @@
               <a-popconfirm title="重新导入预设词库？只补齐缺失词，不影响已有词的启停状态。" @confirm="doImport">
                 <a-button size="small" :loading="importing">重新导入词库</a-button>
               </a-popconfirm>
+              <a-popconfirm
+                title="确定清空词库？将删除全部预设与自定义敏感词，清空后可重新导入。"
+                ok-text="确认清空"
+                cancel-text="取消"
+                @confirm="doClear"
+              >
+                <a-button danger size="small" :loading="clearing">清空词库</a-button>
+              </a-popconfirm>
               <a-button size="small" @click="showTest = true">匹配测试</a-button>
             </a-space>
           </div>
@@ -183,6 +191,7 @@ const testResult = ref(null);
 const testing = ref(false);
 
 const importing = ref(false);
+const clearing = ref(false);
 const togglingId = ref(null);
 
 // ====== 表格列定义 ======
@@ -343,6 +352,20 @@ async function doImport() {
     message.error(err.message || '导入失败');
   } finally {
     importing.value = false;
+  }
+}
+
+async function doClear() {
+  clearing.value = true;
+  try {
+    const res = await admin.clearSensitiveWords();
+    message.success(res.message || '已清空');
+    loadWords();
+    loadStats();
+  } catch (err) {
+    message.error(err.message || '清空失败');
+  } finally {
+    clearing.value = false;
   }
 }
 
