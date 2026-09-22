@@ -67,7 +67,7 @@ async function optionalUser(req, res, next) {
 
 function requireUser(req, res, next) {
   if (!req.user) {
-    return res.status(401).json({ code: 401, message: '请先登录后再发表评论' });
+    return res.status(401).json({ code: 401, message: '请先登录后再进行此操作' });
   }
   next();
 }
