@@ -86,6 +86,17 @@ const admin = {
     return request.post(`/admin/users/${id}/unbind-logto`);
   },
 
+  // ===== 个人中心 =====
+  getMe() {
+    return request.get('/admin/auth/me');
+  },
+  updateProfile(data) {
+    return request.put('/admin/auth/profile', data);
+  },
+  changePassword(data) {
+    return request.put('/admin/auth/password', data);
+  },
+
   // ===== 评论管理 =====
   listComments(params) {
     return request.get('/admin/comments', { params });

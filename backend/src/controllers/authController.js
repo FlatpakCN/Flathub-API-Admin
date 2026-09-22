@@ -193,6 +193,63 @@ const authController = {
       next(err);
     }
   },
+
+  /** 修改个人资料（昵称 / 邮箱） */
+  async updateProfile(req, res, next) {
+    try {
+      const { displayName, email } = req.body;
+      const sets = [];
+      const params = [];
+      let idx = 1;
+
+      if (displayName !== undefined) {
+        const name = String(displayName).trim();
+        if (name.length > 50) {
+          return fail(res, '昵称长度不能超过 50 个字符', 400, 400);
+        }
+        sets.push(`display_name = $${idx++}`);
+        params.push(name || null);
+      }
+      if (email !== undefined) {
+        const mail = String(email).trim();
+        if (mail) {
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+            return fail(res, '邮箱格式不正确', 400, 400);
+          }
+          // 邮箱用于 Jumbotron 账号绑定匹配，需保证唯一
+          const dup = await pool.query(
+            'SELECT id FROM users WHERE lower(email) = lower($1) AND id <> $2',
+            [mail, req.user.id]
+          );
+          if (dup.rows.length > 0) {
+            return fail(res, '该邮箱已被其他账号使用', 409, 409);
+          }
+        }
+        sets.push(`email = $${idx++}`);
+        params.push(mail || null);
+      }
+
+      if (sets.length === 0) {
+        return fail(res, '没有需要更新的字段', 400, 400);
+      }
+
+      sets.push('updated_at = NOW()');
+      params.push(req.user.id);
+
+      const { rows } = await pool.query(
+        `UPDATE users SET ${sets.join(', ')} WHERE id = $${idx}
+         RETURNING id, username, display_name, email`,
+        params
+      );
+      if (rows.length === 0) {
+        return fail(res, '用户不存在', 404, 404);
+      }
+
+      success(res, rows[0], '个人资料更新成功');
+    } catch (err) {
+      next(err);
+    }
+  },
 };
 
 module.exports = authController;

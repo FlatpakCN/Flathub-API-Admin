@@ -95,13 +95,25 @@
           <a-badge :count="stats?.localizedApps || 0" :overflow-count="99999">
             <span class="header-info">已汉化: {{ stats?.localizedApps || 0 }} / {{ stats?.totalApps || 0 }}</span>
           </a-badge>
-          <span class="header-user">
-            <user-outlined /> {{ currentUser?.displayName || currentUser?.username || '管理员' }}
-          </span>
-          <a-button type="text" class="logout-btn" @click="handleLogout">
-            <template #icon><logout-outlined /></template>
-            <span v-if="!collapsed">退出</span>
-          </a-button>
+          <a-dropdown>
+            <span class="header-user">
+              <user-outlined /> {{ currentUser?.displayName || currentUser?.username || '管理员' }}
+              <down-outlined class="header-user-arrow" />
+            </span>
+            <template #overlay>
+              <a-menu @click="handleUserMenu">
+                <a-menu-item key="profile">
+                  <template #icon><user-outlined /></template>
+                  个人中心
+                </a-menu-item>
+                <a-menu-divider />
+                <a-menu-item key="logout">
+                  <template #icon><logout-outlined /></template>
+                  退出登录
+                </a-menu-item>
+              </a-menu>
+            </template>
+          </a-dropdown>
         </div>
       </a-layout-header>
 
@@ -119,7 +131,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAppStore } from '../store/app';
 import {
@@ -139,6 +151,7 @@ import {
   ToolOutlined,
   LogoutOutlined,
   CommentOutlined,
+  DownOutlined,
 } from '@ant-design/icons-vue';
 
 const router = useRouter();
@@ -191,6 +204,8 @@ function syncMenuWithRoute() {
   const entry = Object.entries(menuRouteMap).find(([, v]) => v === name);
   if (entry) {
     selectedKeys.value = [entry[0]];
+  } else if (name === 'Profile') {
+    selectedKeys.value = [];
   }
   const key = selectedKeys.value[0];
   if (['apps', 'collection', 'data-view', 'app-picks'].includes(key)) {
@@ -207,6 +222,21 @@ function handleLogout() {
   localStorage.removeItem('admin_user');
   router.push({ name: 'Login' });
 }
+
+function handleUserMenu({ key }) {
+  if (key === 'profile') router.push({ name: 'Profile' });
+  else if (key === 'logout') handleLogout();
+}
+
+// 个人中心保存资料后刷新顶栏显示名
+function reloadUser() {
+  try {
+    const stored = localStorage.getItem('admin_user');
+    if (stored) currentUser.value = JSON.parse(stored);
+  } catch { /* ignore */ }
+}
+window.addEventListener('user-updated', reloadUser);
+onBeforeUnmount(() => window.removeEventListener('user-updated', reloadUser));
 
 onMounted(() => {
   syncMenuWithRoute();
@@ -298,9 +328,16 @@ watch(() => route.name, () => {
   color: #333;
   padding: 0 8px;
   border-left: 1px solid #d9d9d9;
+  cursor: pointer;
+  user-select: none;
 }
 .header-user .anticon {
   margin-right: 4px;
+}
+.header-user-arrow {
+  margin-left: 4px;
+  font-size: 11px;
+  color: #999;
 }
 .content {
   margin: 24px;

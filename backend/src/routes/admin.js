@@ -51,6 +51,7 @@ router.use(authMiddleware);
 
 router.get('/auth/me', authCtrl.me);
 router.put('/auth/password', authCtrl.changePassword);
+router.put('/auth/profile', authCtrl.updateProfile);
 router.post('/auth/logto/bind', authCtrl.logtoBind);
 router.post('/auth/logto/unbind', authCtrl.logtoUnbind);
 
