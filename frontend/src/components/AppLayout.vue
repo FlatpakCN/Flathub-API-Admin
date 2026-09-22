@@ -185,6 +185,7 @@ const menuRouteMap = {
   apps: 'AppList',
   'sync-logs': 'SyncLog',
   comments: 'CommentManage',
+  'sensitive-words': 'SensitiveWordManage',
   config: 'SystemConfig',
   collection: 'CollectionLocalize',
   'data-view': 'DataView',
