@@ -15,6 +15,7 @@ const helmet = require('helmet');
 const config = require('./config');
 const { initDatabase, seedData } = require('./config/dbInit');
 const { notFoundHandler, globalErrorHandler } = require('./utils/errorHandler');
+const sensitiveWordService = require('./services/sensitiveWordService');
 
 // ========== Express + HTTP ==========
 const app = express();
@@ -66,6 +67,8 @@ async function startServer() {
     await initDatabase();
     // 写入种子数据（幂等，仅首次插入）
     await seedData();
+    // 敏感词服务：首次自动导入预设词库并加载匹配引擎（内部容错，失败不阻断启动）
+    await sensitiveWordService.init();
 
     // 数据同步已移出服务进程：由 CNB 流水线的定时任务 / 分支详情页按钮触发，
     // 服务端只负责 Web API 与同步日志查询，不再注册 node-cron 定时任务。

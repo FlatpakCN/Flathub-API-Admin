@@ -83,32 +83,34 @@
           </template>
           <!-- 操作 -->
           <template v-if="column.key === 'action'">
-            <a-space v-if="record.username !== 'admin'">
+            <a-space>
               <a-button type="link" size="small" @click="openEditModal(record)">编辑</a-button>
-              <a-button v-if="record.status === 'active'"
-                        type="link" size="small" danger @click="confirmToggleStatus(record, 'disabled')">
-                禁用
-              </a-button>
-              <a-button v-else type="link" size="small" @click="confirmToggleStatus(record, 'active')">
-                启用
-              </a-button>
-              <a-popconfirm
-                v-if="record.logto_sub"
-                title="解除绑定后，该用户将无法再用 Jumbotron 账号登录，确定吗？"
-                ok-text="确认解绑"
-                cancel-text="取消"
-                @confirm="unbindJumbotron(record.id)"
-              >
-                <a-button type="link" size="small">解绑</a-button>
-              </a-popconfirm>
-              <a-popconfirm
-                title="确定要删除此账号吗？"
-                ok-text="确认删除"
-                cancel-text="取消"
-                @confirm="deleteUser(record.id)"
-              >
-                <a-button type="link" size="small" danger>删除</a-button>
-              </a-popconfirm>
+              <template v-if="record.username !== 'admin'">
+                <a-button v-if="record.status === 'active'"
+                          type="link" size="small" danger @click="confirmToggleStatus(record, 'disabled')">
+                  禁用
+                </a-button>
+                <a-button v-else type="link" size="small" @click="confirmToggleStatus(record, 'active')">
+                  启用
+                </a-button>
+                <a-popconfirm
+                  v-if="record.logto_sub"
+                  title="解除绑定后，该用户将无法再用 Jumbotron 账号登录，确定吗？"
+                  ok-text="确认解绑"
+                  cancel-text="取消"
+                  @confirm="unbindJumbotron(record.id)"
+                >
+                  <a-button type="link" size="small">解绑</a-button>
+                </a-popconfirm>
+                <a-popconfirm
+                  title="确定要删除此账号吗？"
+                  ok-text="确认删除"
+                  cancel-text="取消"
+                  @confirm="deleteUser(record.id)"
+                >
+                  <a-button type="link" size="small" danger>删除</a-button>
+                </a-popconfirm>
+              </template>
             </a-space>
           </template>
         </template>

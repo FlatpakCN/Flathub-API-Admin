@@ -11,6 +11,7 @@
  */
 const pool = require('../config/database');
 const { success, paginate, fail } = require('../utils/response');
+const sensitiveWordService = require('../services/sensitiveWordService');
 
 const TARGET_TYPES = ['distro', 'docs', 'app'];
 const MAX_CONTENT_LENGTH = 2000;
@@ -125,6 +126,18 @@ async function createPublic(req, res) {
     }
     if (content.length > MAX_CONTENT_LENGTH) {
       return fail(res, `评论内容不能超过 ${MAX_CONTENT_LENGTH} 字`, 400, 400);
+    }
+
+    // 敏感词校验（DFA 匹配；服务异常时放行不阻塞评论）
+    let sensitive;
+    try {
+      sensitive = sensitiveWordService.checkText(content);
+    } catch (err) {
+      console.error('[Comment] 敏感词校验异常（放行）:', err.message);
+      sensitive = { hit: false };
+    }
+    if (sensitive.hit) {
+      return fail(res, '评论包含敏感内容，请修改后再发表', 422, 422);
     }
 
     let parentId = null;

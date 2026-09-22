@@ -50,6 +50,10 @@
           <template #icon><comment-outlined /></template>
           评论管理
         </a-menu-item>
+        <a-menu-item key="sensitive-words">
+          <template #icon><stop-outlined /></template>
+          敏感词
+        </a-menu-item>
         <a-menu-item key="config">
           <template #icon><setting-outlined /></template>
           系统配置
@@ -151,6 +155,7 @@ import {
   ToolOutlined,
   LogoutOutlined,
   CommentOutlined,
+  StopOutlined,
   DownOutlined,
 } from '@ant-design/icons-vue';
 

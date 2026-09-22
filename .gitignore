@@ -29,3 +29,7 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.log*
+
+# Sensitive lexicon data (contains violation words, not tracked in repo)
+# 部署时手动放置词库文件到该目录（backend/data/sensitive-lexicon/*.txt），或在管理后台点击「重新导入词库」
+backend/data/

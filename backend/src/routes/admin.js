@@ -13,6 +13,7 @@ const authCtrl = require('../controllers/authController');
 const userCtrl = require('../controllers/userController');
 const backupCtrl = require('../controllers/backupController');
 const commentCtrl = require('../controllers/commentController');
+const sensitiveWordCtrl = require('../controllers/sensitiveWordController');
 
 // ========== 文件上传配置（内存模式 → COS） ==========
 const storage = multer.memoryStorage();
@@ -103,6 +104,15 @@ router.get('/comments', commentCtrl.adminList);
 router.put('/comments/:id/status', commentCtrl.adminSetStatus);
 router.put('/comments/:id/pin', commentCtrl.adminSetPin);
 router.delete('/comments/:id', commentCtrl.adminDelete);
+
+// ========== 敏感词管理（评论内容过滤） ==========
+router.get('/sensitive-words/stats', sensitiveWordCtrl.stats);
+router.post('/sensitive-words/import', sensitiveWordCtrl.importPreset);
+router.post('/sensitive-words/test', sensitiveWordCtrl.test);
+router.get('/sensitive-words', sensitiveWordCtrl.list);
+router.post('/sensitive-words', sensitiveWordCtrl.create);
+router.put('/sensitive-words/:id', sensitiveWordCtrl.update);
+router.delete('/sensitive-words/:id', sensitiveWordCtrl.remove);
 
 // ========== 角色管理 ==========
 router.get('/roles', userCtrl.listRoles);

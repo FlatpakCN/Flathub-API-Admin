@@ -48,6 +48,12 @@ const routes = [
         meta: { title: '评论管理', icon: 'CommentOutlined' },
       },
       {
+        path: 'sensitive-words',
+        name: 'SensitiveWordManage',
+        component: () => import('../views/SensitiveWordManage.vue'),
+        meta: { title: '敏感词', icon: 'StopOutlined' },
+      },
+      {
         path: 'profile',
         name: 'Profile',
         component: () => import('../views/Profile.vue'),

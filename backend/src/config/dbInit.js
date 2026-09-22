@@ -326,6 +326,21 @@ async function initDatabase() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_comments_user ON comments (user_id)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments (parent_id)`);
 
+  // 20. 敏感词表（评论内容过滤；词库来源 konsheng/Sensitive-lexicon + 管理员自定义）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS sensitive_words (
+      id SERIAL PRIMARY KEY,
+      word VARCHAR(100) UNIQUE NOT NULL,
+      category VARCHAR(50) DEFAULT '自定义',
+      source VARCHAR(20) NOT NULL DEFAULT 'custom',
+      enabled BOOLEAN NOT NULL DEFAULT true,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_sensitive_words_category ON sensitive_words (category)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_sensitive_words_enabled ON sensitive_words (enabled)`);
+
   console.log('[DB] 数据库表初始化完成');
 }
 

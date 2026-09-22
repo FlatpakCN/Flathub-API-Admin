@@ -111,6 +111,29 @@ const admin = {
     return request.delete(`/admin/comments/${id}`);
   },
 
+  // ===== 敏感词管理 =====
+  listSensitiveWords(params) {
+    return request.get('/admin/sensitive-words', { params });
+  },
+  createSensitiveWords(data) {
+    return request.post('/admin/sensitive-words', data);
+  },
+  updateSensitiveWord(id, data) {
+    return request.put(`/admin/sensitive-words/${id}`, data);
+  },
+  deleteSensitiveWord(id) {
+    return request.delete(`/admin/sensitive-words/${id}`);
+  },
+  importSensitiveWords() {
+    return request.post('/admin/sensitive-words/import');
+  },
+  getSensitiveWordStats() {
+    return request.get('/admin/sensitive-words/stats');
+  },
+  testSensitiveWord(data) {
+    return request.post('/admin/sensitive-words/test', data);
+  },
+
   // ===== 角色管理 =====
   listRoles() {
     return request.get('/admin/roles');

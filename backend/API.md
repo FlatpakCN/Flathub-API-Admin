@@ -353,6 +353,60 @@
 
 ---
 
+## 三、敏感词管理（评论内容过滤）
+
+评论发表接口（POST /api/v2/comments）在保存前用 DFA 引擎（Trie 字典树，NFKC 归一化 + 抗干扰字符跳过）检测内容，命中敏感词返回 `422`：
+
+```json
+{ "code": 422, "message": "评论包含敏感内容，请修改后再发表", "data": null }
+```
+
+词库数据存于 `sensitive_words` 表：预设词库来自 [konsheng/Sensitive-lexicon](https://github.com/konsheng/Sensitive-lexicon)（`backend/data/sensitive-lexicon/*.txt`，首次启动自动导入），管理员可通过以下接口增删改查，变更即时生效（内存 Trie 重建，无需重启）。
+
+### 3.1 词库列表
+
+**GET** `/api/admin/sensitive-words`
+
+查询参数：`page`、`pageSize`、`category`（分类）、`source`（preset/custom）、`enabled`（true/false）、`keyword`（词模糊搜索）
+
+### 3.2 新增敏感词（支持批量）
+
+**POST** `/api/admin/sensitive-words`
+
+```json
+{ "words": "词1\n词2,词3", "category": "自定义" }
+```
+
+### 3.3 编辑敏感词
+
+**PUT** `/api/admin/sensitive-words/:id`
+
+```json
+{ "word": "新词", "category": "广告", "enabled": false }
+```
+
+### 3.4 删除敏感词
+
+**DELETE** `/api/admin/sensitive-words/:id`
+
+### 3.5 重新导入预设词库
+
+**POST** `/api/admin/sensitive-words/import` — 只补齐缺失词（ON CONFLICT DO NOTHING），不影响已有词的启停状态
+
+### 3.6 词库统计
+
+**GET** `/api/admin/sensitive-words/stats` — 总数/启停/来源分布、分类分布、匹配引擎状态
+
+### 3.7 匹配测试
+
+**POST** `/api/admin/sensitive-words/test`
+
+```json
+{ "text": "待检测文本" }
+```
+
+**成功响应 `data`：** `{ "hit": true, "category": "分类" }`（命中词不回传）
+
 
 ## 错误码说明
 
