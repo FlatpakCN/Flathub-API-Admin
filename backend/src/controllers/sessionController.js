@@ -100,40 +100,6 @@ const sessionController = {
     res.clearCookie(config.SESSION_COOKIE_NAME, sessionCookieOptions());
     success(res, { authenticated: false }, '会话已清除');
   },
-
-  /**
-   * 修改个人资料（昵称）：更新共享会话用户的显示名
-   * 前端各站点的导航栏与评论昵称均以此字段为准
-   */
-  async updateProfile(req, res, next) {
-    try {
-      const { displayName } = req.body || {};
-      if (displayName === undefined) {
-        return fail(res, '没有需要更新的字段', 400, 400);
-      }
-      const name = String(displayName).trim();
-      if (name.length > 50) {
-        return fail(res, '昵称长度不能超过 50 个字符', 400, 400);
-      }
-      const { rows } = await pool.query(
-        `UPDATE users SET display_name = $1, updated_at = NOW() WHERE id = $2
-         RETURNING id, username, display_name, email`,
-        [name || null, req.user.id]
-      );
-      if (rows.length === 0) {
-        return fail(res, '用户不存在', 404, 404);
-      }
-      const user = rows[0];
-      success(res, {
-        id: user.id,
-        username: user.username,
-        displayName: user.display_name,
-        email: user.email,
-      }, '昵称已更新');
-    } catch (err) {
-      next(err);
-    }
-  },
 };
 
 module.exports = sessionController;

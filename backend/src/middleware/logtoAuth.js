@@ -90,12 +90,17 @@ async function findOrCreateLogtoUser(payload) {
   const sub = payload.sub;
   const existing = await findUserByLogtoSub(sub);
   if (existing) {
-    // 同步最新的邮箱 / 显示名，其余字段不动
-    await pool.query(
-      `UPDATE users SET email = COALESCE($1, email), updated_at = NOW() WHERE id = $2`,
-      [payload.email || null, existing.id]
+    // 同步最新的邮箱 / 昵称（账户中心修改后随新 token 生效），其余字段不动
+    const { rows } = await pool.query(
+      `UPDATE users
+       SET email = COALESCE($1, email),
+           display_name = COALESCE(NULLIF($2, ''), display_name),
+           updated_at = NOW()
+       WHERE id = $3
+       RETURNING id, username, display_name, email, role_id, is_super_admin, status, logto_sub`,
+      [payload.email || null, payload.name || '', existing.id]
     );
-    return { user: { ...existing, email: payload.email || existing.email }, action: 'matched' };
+    return { user: rows[0] || existing, action: 'matched' };
   }
 
   // 尝试用已验证的邮箱绑定已有账号
