@@ -13,7 +13,7 @@ const { isLogtoEnabled, getAppIds, verifyLogtoToken, findUserByLogtoSub } = requ
 
 async function loadUserById(id) {
   const { rows } = await pool.query(
-    'SELECT id, username, display_name, email, avatar, role_id, is_super_admin, status FROM users WHERE id = $1',
+    'SELECT id, username, display_name, email, avatar, role_id, is_super_admin, status, logto_sub FROM users WHERE id = $1',
     [id]
   );
   const user = rows[0];

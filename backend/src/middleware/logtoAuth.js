@@ -112,6 +112,20 @@ async function mirrorAvatar(sub, picture) {
 }
 
 /**
+ * 判断头像地址是否为本站 COS 上的地址（myqcloud 域名且位于 avatars/ 路径下）
+ * 已在本站 COS 的头像无需重复转存
+ */
+function isOwnCosAvatar(url) {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.hostname.endsWith('.myqcloud.com') && u.pathname.startsWith('/avatars/');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 用 Account API 访问令牌拉取 Jumbotron 实时资料（姓名/头像）
  * 令牌由前端随 idToken 一并提交；拉取失败返回 null（回退用 idToken claims）
  */
@@ -135,6 +149,35 @@ async function fetchAccountProfile(accountToken) {
 }
 
 /**
+ * 用 Account API 访问令牌修改 Jumbotron 账号资料（PATCH /api/my-account）
+ * fields 形如 { name, avatar }；失败返回 null
+ * 需在 Logto 控制台启用 Account API 并开放对应字段编辑权限
+ */
+async function patchLogtoAccount(accountToken, fields) {
+  if (!accountToken || !config.LOGTO_ENDPOINT || !fields || Object.keys(fields).length === 0) {
+    return null;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(`${config.LOGTO_ENDPOINT.replace(/\/+$/, '')}/api/my-account`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accountToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(fields),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    return await res.json().catch(() => ({}));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 登录时同步 Jumbotron 账号资料（姓名 + 头像）到本地用户
  * 资料来源优先级：Account API 实时拉取 > idToken claims；两者都无则跳过
  * 姓名与头像以 Jumbotron 账号资料为唯一事实源（站内不提供昵称编辑）
@@ -151,10 +194,15 @@ async function syncLogtoProfile(payload, user, accountToken) {
   }
   const rawPicture = profile ? (profile.avatar || null) : payload.picture;
   if (rawPicture) {
-    const hash = crypto.createHash('md5').update(rawPicture).digest('hex').slice(0, 12);
-    if (!user.avatar || !user.avatar.includes(`/${hash}.`)) {
-      const avatar = await mirrorAvatar(payload.sub, rawPicture);
-      if (avatar && avatar !== user.avatar) updates.avatar = avatar;
+    if (isOwnCosAvatar(rawPicture)) {
+      // 已在本站 COS 的头像（站内上传或此前转存）直接对齐，无需下载
+      if (rawPicture !== user.avatar) updates.avatar = rawPicture;
+    } else {
+      const hash = crypto.createHash('md5').update(rawPicture).digest('hex').slice(0, 12);
+      if (!user.avatar || !user.avatar.includes(`/${hash}.`)) {
+        const avatar = await mirrorAvatar(payload.sub, rawPicture);
+        if (avatar && avatar !== user.avatar) updates.avatar = avatar;
+      }
     }
   }
   const keys = Object.keys(updates);
@@ -290,4 +338,7 @@ module.exports = {
   findUserByLogtoSub,
   findOrCreateLogtoUser,
   logtoAuthMiddleware,
+  patchLogtoAccount,
+  isOwnCosAvatar,
+  mirrorAvatar,
 };

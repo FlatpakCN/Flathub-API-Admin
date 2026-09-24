@@ -13,6 +13,8 @@
  * POST   /api/v2/auth/session - 跨站会话：用 Logto idToken 换取父域 Cookie
  * GET    /api/v2/auth/session - 跨站会话：查询当前登录用户
  * DELETE /api/v2/auth/session - 跨站会话：退出登录
+ * POST   /api/v2/auth/avatar  - 上传头像（dataURL 转存 COS）
+ * PUT    /api/v2/auth/profile - 修改姓名/头像（同步 Jumbotron Account API）
  */
 const express = require('express');
 const router = express.Router();
@@ -26,6 +28,22 @@ const { rateLimit } = require('../middleware/rateLimit');
 router.post('/auth/session', sessionCtrl.create);
 router.get('/auth/session', sessionCtrl.get);
 router.delete('/auth/session', sessionCtrl.destroy);
+
+// 头像上传（dataURL 转存 COS；防刷限流：每用户每分钟最多 10 次）
+router.post('/auth/avatar',
+  optionalUser,
+  requireUser,
+  rateLimit(60 * 1000, 10, (req) => `av1m:u${req.user?.id ?? req.ip}`),
+  sessionCtrl.uploadAvatar
+);
+
+// 个人资料修改（姓名/头像，同步 Jumbotron Account API；防刷限流：每用户每分钟最多 5 次）
+router.put('/auth/profile',
+  optionalUser,
+  requireUser,
+  rateLimit(60 * 1000, 5, (req) => `p1m:u${req.user?.id ?? req.ip}`),
+  sessionCtrl.updateProfile
+);
 
 // 评论系统（游客只读；发表需登录，支持会话 Cookie 或 Bearer 鉴权）
 // 防刷限流：同一用户每分钟最多 5 条、每小时最多 20 条（未登录按 IP 计数，随后被 401）

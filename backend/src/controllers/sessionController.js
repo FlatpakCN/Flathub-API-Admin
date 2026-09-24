@@ -10,16 +10,37 @@
  *   POST   /api/v2/auth/session  - 用 Logto idToken 换取会话 Cookie
  *   GET    /api/v2/auth/session  - 查询当前会话用户（未登录返回 authenticated: false）
  *   DELETE /api/v2/auth/session  - 退出登录（清除 Cookie）
+ *   POST   /api/v2/auth/avatar   - 上传头像（dataURL 转存 COS）
+ *   PUT    /api/v2/auth/profile  - 修改姓名/头像（转发 Jumbotron Account API）
  *
- * 昵称/头像以 Jumbotron 账号资料为唯一事实源：登录时由 logtoAuth 同步
- * （姓名覆盖 display_name，头像 picture 转存 COS），站内不再提供资料编辑接口
+ * 姓名与头像以 Jumbotron 账号资料为事实源：登录时同步拉取，站内修改经
+ * Account API 写回 Jumbotron（需控制台启用 Account API 并开放字段编辑）
  */
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const pool = require('../config/database');
 const config = require('../config');
 const { success, fail } = require('../utils/response');
-const { isLogtoEnabled, getAppIds, verifyLogtoToken, findOrCreateLogtoUser } = require('../middleware/logtoAuth');
+const { uploadBuffer } = require('../utils/cosHelper');
+const {
+  isLogtoEnabled,
+  getAppIds,
+  verifyLogtoToken,
+  findOrCreateLogtoUser,
+  patchLogtoAccount,
+  isOwnCosAvatar,
+  mirrorAvatar,
+} = require('../middleware/logtoAuth');
 const { issueToken } = require('./authHelpers');
+
+/** 头像上传限制：2MB，支持 PNG/JPG/WebP/GIF */
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+const AVATAR_MIME_EXT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
 
 /** 会话 Cookie 选项（生产环境 Secure + 父域；开发环境 host-only，localhost 各端口共享） */
 function sessionCookieOptions() {
@@ -102,6 +123,132 @@ const sessionController = {
   async destroy(req, res) {
     res.clearCookie(config.SESSION_COOKIE_NAME, sessionCookieOptions());
     success(res, { authenticated: false }, '会话已清除');
+  },
+
+  /**
+   * 上传头像（dataURL）：转存 COS 后返回地址（不写入资料，由 updateProfile 确认）
+   * body: { imageData: 'data:image/png;base64,...' }
+   */
+  async uploadAvatar(req, res, next) {
+    try {
+      if (!req.user.logto_sub) {
+        return fail(res, '当前账号未绑定 Jumbotron 账号，无法上传头像', 400, 400);
+      }
+      const m = String((req.body || {}).imageData || '').match(
+        /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/
+      );
+      if (!m) {
+        return fail(res, '仅支持 PNG/JPG/WebP/GIF 格式图片', 400, 400);
+      }
+      const buffer = Buffer.from(m[2].replace(/\s/g, ''), 'base64');
+      if (buffer.length === 0) {
+        return fail(res, '图片内容为空', 400, 400);
+      }
+      if (buffer.length > MAX_AVATAR_BYTES) {
+        return fail(res, '头像文件不能超过 2MB', 400, 400);
+      }
+      const hash = crypto.createHash('md5').update(buffer).digest('hex').slice(0, 12);
+      const ext = AVATAR_MIME_EXT[m[1]];
+      const url = await uploadBuffer(`avatars/${req.user.logto_sub}/${hash}.${ext}`, buffer, {
+        ContentType: m[1],
+      });
+      success(res, { url }, '头像已上传');
+    } catch (err) {
+      if (/COS 配置未完成/.test(err.message || '')) {
+        return fail(res, '头像存储服务未配置，请联系管理员', 502, 502);
+      }
+      next(err);
+    }
+  },
+
+  /**
+   * 修改个人资料（姓名/头像）：先同步 Jumbotron 账号（Account API），再更新本地
+   * body: { displayName?, avatar?, accountToken }
+   * - avatar 为本站 COS 地址（uploadAvatar 返回）或 http(s) 外链（后端会转存）
+   * - 需在 Jumbotron 控制台启用 Account API 并开放 Name/Avatar 编辑权限
+   */
+  async updateProfile(req, res, next) {
+    try {
+      const { displayName, avatar, accountToken } = req.body || {};
+      if (displayName === undefined && avatar === undefined) {
+        return fail(res, '没有需要更新的字段', 400, 400);
+      }
+      if (!accountToken) {
+        return fail(res, '缺少账户令牌，请重新登录后再试', 400, 400);
+      }
+      if (!req.user.logto_sub) {
+        return fail(res, '当前账号未绑定 Jumbotron 账号', 400, 400);
+      }
+      // 校验令牌归属（仅解码比对 sub；真实鉴权由 Jumbotron 完成）
+      let tokenSub = null;
+      try {
+        tokenSub = jwt.decode(accountToken)?.sub || null;
+      } catch {
+        tokenSub = null;
+      }
+      if (tokenSub !== req.user.logto_sub) {
+        return fail(res, '账户令牌与当前登录账号不匹配', 403, 403);
+      }
+
+      const fields = {};
+      if (displayName !== undefined) {
+        const name = String(displayName).trim();
+        if (!name) {
+          return fail(res, '昵称不能为空', 400, 400);
+        }
+        if (name.length > 50) {
+          return fail(res, '昵称长度不能超过 50 个字符', 400, 400);
+        }
+        fields.name = name;
+      }
+      let avatarUrl = null;
+      if (avatar !== undefined) {
+        avatarUrl = String(avatar || '').trim();
+        if (!/^https?:\/\//i.test(avatarUrl)) {
+          return fail(res, '头像地址无效', 400, 400);
+        }
+        fields.avatar = avatarUrl;
+      }
+
+      // 同步到 Jumbotron 账号（资料事实源）
+      const updated = await patchLogtoAccount(accountToken, fields);
+      if (!updated) {
+        return fail(res, 'Jumbotron 账号资料修改失败：请确认控制台已启用 Account API 并开放 Name/Avatar 编辑权限', 502, 502);
+      }
+
+      // 更新本地（外链头像转存 COS）
+      const sets = [];
+      const params = [];
+      if (fields.name !== undefined) {
+        sets.push(`display_name = $${params.length + 1}`);
+        params.push(fields.name);
+      }
+      if (avatarUrl) {
+        const finalUrl = isOwnCosAvatar(avatarUrl)
+          ? avatarUrl
+          : (await mirrorAvatar(req.user.logto_sub, avatarUrl)) || avatarUrl;
+        sets.push(`avatar = $${params.length + 1}`);
+        params.push(finalUrl);
+        avatarUrl = finalUrl;
+      }
+      let rows = [];
+      if (sets.length > 0) {
+        sets.push('updated_at = NOW()');
+        const result = await pool.query(
+          `UPDATE users SET ${sets.join(', ')} WHERE id = $${params.length + 1}
+           RETURNING id, username, display_name, email, avatar`,
+          [...params, req.user.id]
+        );
+        rows = result.rows;
+      }
+      const user = rows[0] || {};
+      success(res, {
+        displayName: user.display_name ?? fields.name ?? req.user.display_name,
+        avatar: user.avatar ?? avatarUrl ?? req.user.avatar ?? null,
+      }, '资料已更新');
+    } catch (err) {
+      next(err);
+    }
   },
 };
 
