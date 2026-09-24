@@ -226,6 +226,8 @@ async function initDatabase() {
   `);
   // 旧库升级：补充 Logto 绑定字段（一个 Logto 身份最多绑定一个本地用户）
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS logto_sub VARCHAR(255)`);
+  // 旧库升级：头像（登录时从 Logto picture claim 转存 COS 后的地址）
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar VARCHAR(500)`);
   await pool.query(
     `CREATE UNIQUE INDEX IF NOT EXISTS users_logto_sub_uidx ON users (logto_sub) WHERE logto_sub IS NOT NULL`
   );

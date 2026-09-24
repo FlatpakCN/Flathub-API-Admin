@@ -10,6 +10,9 @@
  *   POST   /api/v2/auth/session  - 用 Logto idToken 换取会话 Cookie
  *   GET    /api/v2/auth/session  - 查询当前会话用户（未登录返回 authenticated: false）
  *   DELETE /api/v2/auth/session  - 退出登录（清除 Cookie）
+ *
+ * 昵称/头像以 Jumbotron 账号资料为唯一事实源：登录时由 logtoAuth 同步
+ * （姓名覆盖 display_name，头像 picture 转存 COS），站内不再提供资料编辑接口
  */
 const jwt = require('jsonwebtoken');
 const pool = require('../config/database');
@@ -36,12 +39,12 @@ const sessionController = {
       if (!isLogtoEnabled()) {
         return fail(res, '服务端未启用 Logto 登录', 404, 404);
       }
-      const { idToken } = req.body || {};
+      const { idToken, accountToken } = req.body || {};
       if (!idToken) {
         return fail(res, '缺少 idToken', 400, 400);
       }
       const payload = await verifyLogtoToken(idToken, getAppIds());
-      const { user } = await findOrCreateLogtoUser(payload);
+      const { user } = await findOrCreateLogtoUser(payload, accountToken);
       if (!user) {
         return fail(res, '该 Logto 账号尚未绑定用户，请联系管理员', 403, 403);
       }
@@ -53,7 +56,7 @@ const sessionController = {
       res.cookie(config.SESSION_COOKIE_NAME, token, sessionCookieOptions());
       success(res, {
         authenticated: true,
-        user: { id: user.id, username: user.username, displayName: user.display_name, email: user.email },
+        user: { id: user.id, username: user.username, displayName: user.display_name, email: user.email, avatar: user.avatar || null },
       }, '会话已创建');
     } catch (err) {
       if (['ERR_JWT_EXPIRED', 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED', 'ERR_JWT_CLAIM_VALIDATION_FAILED', 'ERR_JWT_INVALID'].includes(err.code)) {
@@ -78,7 +81,7 @@ const sessionController = {
         return success(res, { authenticated: false });
       }
       const { rows } = await pool.query(
-        'SELECT id, username, display_name, email, is_super_admin, role_id, status FROM users WHERE id = $1',
+        'SELECT id, username, display_name, email, avatar, is_super_admin, role_id, status FROM users WHERE id = $1',
         [decoded.id]
       );
       const user = rows[0];
@@ -88,7 +91,7 @@ const sessionController = {
       }
       success(res, {
         authenticated: true,
-        user: { id: user.id, username: user.username, displayName: user.display_name, email: user.email },
+        user: { id: user.id, username: user.username, displayName: user.display_name, email: user.email, avatar: user.avatar || null },
       });
     } catch (err) {
       next(err);
@@ -99,40 +102,6 @@ const sessionController = {
   async destroy(req, res) {
     res.clearCookie(config.SESSION_COOKIE_NAME, sessionCookieOptions());
     success(res, { authenticated: false }, '会话已清除');
-  },
-
-  /**
-   * 修改个人资料（昵称）：更新共享会话用户的显示名
-   * 前端各站点的导航栏与评论昵称均以此字段为准
-   */
-  async updateProfile(req, res, next) {
-    try {
-      const { displayName } = req.body || {};
-      if (displayName === undefined) {
-        return fail(res, '没有需要更新的字段', 400, 400);
-      }
-      const name = String(displayName).trim();
-      if (name.length > 50) {
-        return fail(res, '昵称长度不能超过 50 个字符', 400, 400);
-      }
-      const { rows } = await pool.query(
-        `UPDATE users SET display_name = $1, updated_at = NOW() WHERE id = $2
-         RETURNING id, username, display_name, email`,
-        [name || null, req.user.id]
-      );
-      if (rows.length === 0) {
-        return fail(res, '用户不存在', 404, 404);
-      }
-      const user = rows[0];
-      success(res, {
-        id: user.id,
-        username: user.username,
-        displayName: user.display_name,
-        email: user.email,
-      }, '昵称已更新');
-    } catch (err) {
-      next(err);
-    }
   },
 };
 

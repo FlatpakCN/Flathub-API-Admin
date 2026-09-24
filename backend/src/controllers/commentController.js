@@ -31,6 +31,7 @@ function formatAuthor(row) {
     id: row.user_id,
     username: row.author_username,
     displayName: row.author_display_name || row.author_username,
+    avatar: row.author_avatar || null,
   };
 }
 
@@ -57,7 +58,7 @@ async function listPublic(req, res) {
     const offset = (page - 1) * pageSize;
     const { rows: topRows } = await pool.query(
       `SELECT c.id, c.user_id, c.content, c.is_pinned, c.created_at,
-              u.username AS author_username, u.display_name AS author_display_name
+              u.username AS author_username, u.display_name AS author_display_name, u.avatar AS author_avatar
        FROM comments c
        JOIN users u ON u.id = c.user_id
        WHERE c.target_type = $1 AND c.target_key = $2 AND c.parent_id IS NULL AND c.status = 'visible'
@@ -80,7 +81,7 @@ async function listPublic(req, res) {
       const ids = list.map((c) => c.id);
       const { rows: replyRows } = await pool.query(
         `SELECT c.id, c.parent_id, c.user_id, c.content, c.created_at,
-                u.username AS author_username, u.display_name AS author_display_name
+                u.username AS author_username, u.display_name AS author_display_name, u.avatar AS author_avatar
          FROM comments c
          JOIN users u ON u.id = c.user_id
          WHERE c.parent_id = ANY($1) AND c.status = 'visible'
@@ -172,7 +173,7 @@ async function createPublic(req, res) {
       parentId: row.parent_id,
       content: row.content,
       createdAt: row.created_at,
-      author: { id: user.id, username: user.username, displayName: user.display_name || user.username },
+      author: { id: user.id, username: user.username, displayName: user.display_name || user.username, avatar: user.avatar || null },
     }, parentId ? '回复已发表' : '评论已发表');
   } catch (err) {
     console.error('[Comment] createPublic error:', err.message);
