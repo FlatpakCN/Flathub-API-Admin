@@ -28,6 +28,7 @@ const {
   verifyLogtoToken,
   findOrCreateLogtoUser,
   patchLogtoAccount,
+  patchLogtoUser,
   isOwnCosAvatar,
   mirrorAvatar,
 } = require('../middleware/logtoAuth');
@@ -162,10 +163,11 @@ const sessionController = {
   },
 
   /**
-   * 修改个人资料（姓名/头像）：先同步 Jumbotron 账号（Account API），再更新本地
-   * body: { displayName?, avatar?, accountToken }
+   * 修改个人资料（姓名/头像）：先同步 Jumbotron 账号，再更新本地
+   * body: { displayName?, avatar?, accountToken? }
+   * - accountToken 为前端 getAccessToken() 获取的 OP 不透明令牌（新版 Account API 无 resource 标识）
    * - avatar 为本站 COS 地址（uploadAvatar 返回）或 http(s) 外链（后端会转存）
-   * - 需在 Jumbotron 控制台启用 Account API 并开放 Name/Avatar 编辑权限
+   * - 优先 Account API 转发；令牌缺失或失败时回退 Management API（需配置 M2M 应用凭据）
    */
   async updateProfile(req, res, next) {
     try {
@@ -173,21 +175,8 @@ const sessionController = {
       if (displayName === undefined && avatar === undefined) {
         return fail(res, '没有需要更新的字段', 400, 400);
       }
-      if (!accountToken) {
-        return fail(res, '缺少账户令牌，请重新登录后再试', 400, 400);
-      }
       if (!req.user.logto_sub) {
         return fail(res, '当前账号未绑定 Jumbotron 账号', 400, 400);
-      }
-      // 校验令牌归属（仅解码比对 sub；真实鉴权由 Jumbotron 完成）
-      let tokenSub = null;
-      try {
-        tokenSub = jwt.decode(accountToken)?.sub || null;
-      } catch {
-        tokenSub = null;
-      }
-      if (tokenSub !== req.user.logto_sub) {
-        return fail(res, '账户令牌与当前登录账号不匹配', 403, 403);
       }
 
       const fields = {};
@@ -210,10 +199,18 @@ const sessionController = {
         fields.avatar = avatarUrl;
       }
 
-      // 同步到 Jumbotron 账号（资料事实源）
-      const updated = await patchLogtoAccount(accountToken, fields);
+      // 同步到 Jumbotron 账号（资料事实源）：
+      // 优先 Account API（前端携带的 OP 不透明令牌，真实鉴权由 Jumbotron 完成）；
+      // 令牌缺失或失败时回退 Management API（M2M 应用凭据）
+      let updated = null;
+      if (accountToken) {
+        updated = await patchLogtoAccount(accountToken, fields);
+      }
+      if (!updated && config.LOGTO_M2M_APP_ID && config.LOGTO_M2M_APP_SECRET) {
+        updated = await patchLogtoUser(req.user.logto_sub, fields);
+      }
       if (!updated) {
-        return fail(res, 'Jumbotron 账号资料修改失败：请确认控制台已启用 Account API 并开放 Name/Avatar 编辑权限', 502, 502);
+        return fail(res, 'Jumbotron 账号资料修改失败：请确认控制台已启用 Account API 且 Name/Avatar 可编辑，或后端已配置 LOGTO_M2M_APP_ID / LOGTO_M2M_APP_SECRET', 502, 502);
       }
 
       // 更新本地（外链头像转存 COS）

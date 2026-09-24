@@ -177,6 +177,107 @@ async function patchLogtoAccount(accountToken, fields) {
   }
 }
 
+// ===== Logto Management API（M2M 应用凭据，站内修改昵称/头像用） =====
+
+let mgmtResourceCache = null; // 探测成功的 Management API 资源标识
+let mgmtTokenCache = { resource: null, token: null, expiresAt: 0 };
+
+/** 用 M2M 凭据申请指定资源的 access token（client_credentials），失败返回 null */
+async function requestMgmtToken(resource) {
+  const appId = config.LOGTO_M2M_APP_ID;
+  const appSecret = config.LOGTO_M2M_APP_SECRET;
+  if (!appId || !appSecret || !resource) return null;
+  try {
+    const base = config.LOGTO_ENDPOINT.replace(/\/+$/, '');
+    const body = new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: appId,
+      client_secret: appSecret,
+      resource,
+    });
+    const res = await fetch(`${base}/oidc/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.access_token) return null;
+    mgmtTokenCache = {
+      resource,
+      token: data.access_token,
+      expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000 - 60 * 1000,
+    };
+    return data.access_token;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 探测 Management API 资源标识并缓存（新旧版本标识不同）：
+ * 新版为 https://default.logto.management，旧版为 <endpoint>/api
+ */
+async function getMgmtToken() {
+  const cached = mgmtTokenCache;
+  if (cached.token && Date.now() < cached.expiresAt) return cached.token;
+  if (mgmtResourceCache) return requestMgmtToken(mgmtResourceCache);
+  const base = config.LOGTO_ENDPOINT.replace(/\/+$/, '');
+  for (const resource of ['https://default.logto.management', `${base}/api`]) {
+    const token = await requestMgmtToken(resource);
+    if (token) {
+      mgmtResourceCache = resource;
+      return token;
+    }
+  }
+  return null;
+}
+
+/** 强制作废 Management API 令牌缓存（401 时重试用） */
+function invalidateMgmtToken() {
+  mgmtTokenCache = { resource: null, token: null, expiresAt: 0 };
+}
+
+/**
+ * 用 Management API 直接修改 Jumbotron 用户资料（PATCH /api/users/{userId}）
+ * fields 形如 { name, avatar }；失败返回 null
+ * 需在后端配置 LOGTO_M2M_APP_ID / LOGTO_M2M_APP_SECRET（Logto 控制台创建 M2M 应用）
+ */
+async function patchLogtoUser(sub, fields) {
+  if (!sub || !fields || Object.keys(fields).length === 0) return null;
+  let token = await getMgmtToken();
+  if (!token) return null;
+  const base = config.LOGTO_ENDPOINT.replace(/\/+$/, '');
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const res = await fetch(`${base}/api/users/${encodeURIComponent(sub)}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(fields),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.status === 401 && attempt === 0) {
+        // 令牌可能已过期：作废缓存后重试一次
+        invalidateMgmtToken();
+        token = await getMgmtToken();
+        if (!token) return null;
+        continue;
+      }
+      if (!res.ok) return null;
+      return await res.json().catch(() => ({}));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 /**
  * 登录时同步 Jumbotron 账号资料（姓名 + 头像）到本地用户
  * 资料来源优先级：Account API 实时拉取 > idToken claims；两者都无则跳过
@@ -339,6 +440,7 @@ module.exports = {
   findOrCreateLogtoUser,
   logtoAuthMiddleware,
   patchLogtoAccount,
+  patchLogtoUser,
   isOwnCosAvatar,
   mirrorAvatar,
 };

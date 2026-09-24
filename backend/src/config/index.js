@@ -38,6 +38,10 @@ module.exports = {
   LOGTO_JWKS_URI: process.env.LOGTO_JWKS_URI || '',
   // Logto 首次登录是否自动创建本地用户（否则仅允许已绑定/邮箱匹配的用户登录）
   LOGTO_AUTO_CREATE_USERS: process.env.LOGTO_AUTO_CREATE_USERS !== 'false',
+  // Logto Management API 机器对机器（M2M）应用凭据：站内修改昵称/头像时后端用
+  // 它调用 Management API 直接更新用户资料；留空则该功能报错提示配置缺失
+  LOGTO_M2M_APP_ID: process.env.LOGTO_M2M_APP_ID || '',
+  LOGTO_M2M_APP_SECRET: process.env.LOGTO_M2M_APP_SECRET || '',
 
   // 超级管理员初始密码（首次启动时写入数据库）
   SUPER_ADMIN_PASSWORD: process.env.SUPER_ADMIN_PASSWORD || 'admin123',
