@@ -12,6 +12,7 @@
 const pool = require('../config/database');
 const { success, paginate, fail } = require('../utils/response');
 const sensitiveWordService = require('../services/sensitiveWordService');
+const notificationService = require('../services/notificationService');
 
 const TARGET_TYPES = ['distro', 'docs', 'app'];
 const MAX_CONTENT_LENGTH = 2000;
@@ -166,6 +167,17 @@ async function createPublic(req, res) {
       [target.targetType, target.targetKey, user.id, parentId, content]
     );
     const row = rows[0];
+
+    // 生成通知（回复 / @提及）：异步执行，服务内部静默失败，不阻塞评论发表
+    notificationService.createNotifications({
+      commentId: row.id,
+      actorId: user.id,
+      targetType: row.target_type,
+      targetKey: row.target_key,
+      content,
+      parentId: row.parent_id,
+    }).catch(() => {});
+
     return success(res, {
       id: row.id,
       targetType: row.target_type,

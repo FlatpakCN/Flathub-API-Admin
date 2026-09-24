@@ -15,12 +15,16 @@
  * DELETE /api/v2/auth/session - 跨站会话：退出登录
  * POST   /api/v2/auth/avatar  - 上传头像（dataURL 转存 COS）
  * PUT    /api/v2/auth/profile - 修改姓名/头像（同步 Jumbotron Account API）
+ * GET    /api/v2/notifications              - 通知列表（回复 / @提及，含未读数）
+ * GET    /api/v2/notifications/unread-count - 通知未读数
+ * POST   /api/v2/notifications/read         - 通知标记已读
  */
 const express = require('express');
 const router = express.Router();
 const publicCtrl = require('../controllers/publicController');
 const sessionCtrl = require('../controllers/sessionController');
 const commentCtrl = require('../controllers/commentController');
+const notificationCtrl = require('../controllers/notificationController');
 const { optionalUser, requireUser } = require('../middleware/sessionAuth');
 const { rateLimit } = require('../middleware/rateLimit');
 
@@ -57,6 +61,16 @@ router.post('/comments',
   rateLimit(60 * 1000, 5, (req) => `c1m:u${req.user?.id ?? req.ip}`),
   rateLimit(60 * 60 * 1000, 20, (req) => `c1h:u${req.user?.id ?? req.ip}`),
   commentCtrl.createPublic
+);
+
+// 通知中心（回复 / @提及；游客返回空列表 / 0，标记已读需登录）
+router.get('/notifications', optionalUser, notificationCtrl.list);
+router.get('/notifications/unread-count', optionalUser, notificationCtrl.unreadCount);
+router.post('/notifications/read',
+  optionalUser,
+  requireUser,
+  rateLimit(60 * 1000, 30, (req) => `nr1m:u${req.user?.id ?? req.ip}`),
+  notificationCtrl.markRead
 );
 
 // 应用搜索

@@ -328,7 +328,25 @@ async function initDatabase() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_comments_user ON comments (user_id)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments (parent_id)`);
 
-  // 20. 敏感词表（评论内容过滤；词库来源 konsheng/Sensitive-lexicon + 管理员自定义）
+  // 20. 通知表（评论回复 / @提及；评论删除时级联删除相关通知）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS notifications (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type VARCHAR(20) NOT NULL DEFAULT 'reply',
+      comment_id INTEGER NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+      actor_id INTEGER,
+      target_type VARCHAR(30) NOT NULL DEFAULT '',
+      target_key VARCHAR(255) NOT NULL DEFAULT '',
+      excerpt VARCHAR(200) NOT NULL DEFAULT '',
+      is_read BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_notifications_user_time ON notifications (user_id, created_at DESC)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications (user_id) WHERE is_read = false`);
+
+  // 21. 敏感词表（评论内容过滤；词库来源 konsheng/Sensitive-lexicon + 管理员自定义）
   await pool.query(`
     CREATE TABLE IF NOT EXISTS sensitive_words (
       id SERIAL PRIMARY KEY,
