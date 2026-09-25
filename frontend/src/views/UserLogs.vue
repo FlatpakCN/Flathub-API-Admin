@@ -1,123 +1,138 @@
 <template>
   <div class="user-logs">
     <!-- 搜索/筛选栏 -->
-    <n-card class="mb-card">
-      <n-grid cols="1 s:2 m:4" responsive="screen" :x-gap="12" :y-gap="12">
-        <n-gi>
-          <n-form-item label="关键词" :show-feedback="false" class="filter-item">
-            <n-input
-              v-model:value="filters.keyword"
-              placeholder="搜索用户、操作、详情…"
-              clearable
-              @keyup.enter="loadLogs(1)"
-            />
-          </n-form-item>
-        </n-gi>
-        <n-gi>
-          <n-form-item label="操作类型" :show-feedback="false" class="filter-item">
-            <n-auto-complete
-              v-model:value="filters.action"
-              :options="actionOptions"
-              placeholder="全部操作"
-              clearable
-            />
-          </n-form-item>
-        </n-gi>
-        <n-gi>
-          <n-form-item label="时间范围" :show-feedback="false" class="filter-item">
-            <n-date-picker
-              v-model:formatted-value="dateRange"
-              type="daterange"
-              value-format="yyyy-MM-dd"
-              clearable
-              :start-placeholder="'开始日期'"
-              :end-placeholder="'结束日期'"
-              style="width: 100%"
-            />
-          </n-form-item>
-        </n-gi>
-        <n-gi>
-          <n-form-item label=" " :show-feedback="false" class="filter-item">
-            <n-flex>
-              <n-button type="primary" @click="loadLogs(1)">查询</n-button>
-              <n-button @click="handleReset">重置</n-button>
-              <n-button :loading="loading" @click="loadLogs(1)">
-                <template #icon>
-                  <n-icon><reload-outlined /></n-icon>
-                </template>
-              </n-button>
-            </n-flex>
-          </n-form-item>
-        </n-gi>
-      </n-grid>
-    </n-card>
+    <a-card :bordered="false" style="margin-bottom: 16px">
+      <a-form layout="inline" :model="filters" @finish="loadLogs(1)">
+        <a-row :gutter="[12, 12]" style="width: 100%">
+          <a-col :xs="24" :sm="12" :md="6">
+            <a-form-item label="关键词" style="width: 100%">
+              <a-input
+                v-model:value="filters.keyword"
+                placeholder="搜索用户、操作、详情…"
+                allow-clear
+                style="width: 100%"
+              />
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :sm="12" :md="5">
+            <a-form-item label="操作类型" style="width: 100%">
+              <a-auto-complete
+                v-model:value="filters.action"
+                :options="actionOptions"
+                placeholder="全部操作"
+                allow-clear
+                style="width: 100%"
+              />
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :sm="12" :md="7">
+            <a-form-item label="时间范围" style="width: 100%">
+              <a-range-picker
+                v-model:value="dateRange"
+                value-format="YYYY-MM-DD"
+                style="width: 100%"
+                :placeholder="['开始日期', '结束日期']"
+              />
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :sm="12" :md="6">
+            <a-space>
+              <a-button type="primary" html-type="submit">查询</a-button>
+              <a-button @click="handleReset">重置</a-button>
+              <a-button @click="loadLogs(1)" :loading="loading" :icon="h(ReloadOutlined)" />
+            </a-space>
+          </a-col>
+        </a-row>
+      </a-form>
+    </a-card>
 
     <!-- 数据表格 -->
-    <n-card>
-      <n-data-table
+    <a-card :bordered="false">
+      <a-table
         :columns="columns"
-        :data="logs"
+        :data-source="logs"
         :loading="loading"
         row-key="id"
-        size="small"
-        :pagination="paginationProps"
-        :scroll-x="900"
-        :max-height="'calc(100vh - 320px)'"
-        @update:page="handlePageChange"
-        @update:page-size="handlePageSizeChange"
-      />
-    </n-card>
+        size="middle"
+        :pagination="{
+          current: pagination.page,
+          pageSize: pagination.pageSize,
+          total: pagination.total,
+          showSizeChanger: true,
+          pageSizeOptions: ['20', '50', '100', '200'],
+          showTotal: (total, range) => `${range[0]}-${range[1]} / 共 ${total} 条`,
+        }"
+        :scroll="{ x: 900, y: 'calc(100vh - 320px)' }"
+        @change="handleTableChange"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'action'">
+            <a-tag>{{ record.action }}</a-tag>
+          </template>
+          <template v-if="column.key === 'target'">
+            <span v-if="record.target_type">
+              <span class="target-type">{{ record.target_type }}</span>
+              <span v-if="record.target_id" class="target-id">#{{ record.target_id }}</span>
+            </span>
+            <span v-else class="muted">-</span>
+          </template>
+          <template v-if="column.key === 'detail'">
+            <span
+              class="detail-text"
+              :title="record.detail"
+              @click="openDetail(record)"
+            >
+              {{ record.detail ? record.detail.substring(0, 60) + (record.detail.length > 60 ? '…' : '') : '-' }}
+            </span>
+          </template>
+          <template v-if="column.key === 'ip'">
+            <span
+              v-if="record.ip"
+              class="ip-addr"
+              :title="`User-Agent: ${record.user_agent || 'N/A'}`"
+            >{{ record.ip }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+          <template v-if="column.key === 'created_at'">
+            <span class="log-time">{{ record.created_at }}</span>
+          </template>
+        </template>
+      </a-table>
+    </a-card>
 
     <!-- 详情 Drawer -->
-    <n-drawer v-model:show="drawerVisible" :width="560" placement="right">
-      <n-drawer-content title="操作日志详情">
-        <n-descriptions v-if="detailRecord" :column="1" bordered size="small" label-placement="left">
-          <n-descriptions-item label="ID">{{ detailRecord.id }}</n-descriptions-item>
-          <n-descriptions-item label="用户">{{ detailRecord.username || '-' }}</n-descriptions-item>
-          <n-descriptions-item label="操作">
-            <n-tag size="small" :bordered="false">{{ detailRecord.action }}</n-tag>
-          </n-descriptions-item>
-          <n-descriptions-item label="目标类型">{{ detailRecord.target_type || '-' }}</n-descriptions-item>
-          <n-descriptions-item label="目标 ID">{{ detailRecord.target_id || '-' }}</n-descriptions-item>
-          <n-descriptions-item label="详情">
-            <pre class="detail-pre">{{ detailRecord.detail || '-' }}</pre>
-          </n-descriptions-item>
-          <n-descriptions-item label="IP 地址">{{ detailRecord.ip || '-' }}</n-descriptions-item>
-          <n-descriptions-item label="User-Agent">
-            <div class="ua-wrap">{{ detailRecord.user_agent || '-' }}</div>
-          </n-descriptions-item>
-          <n-descriptions-item label="操作时间">{{ detailRecord.created_at }}</n-descriptions-item>
-        </n-descriptions>
-      </n-drawer-content>
-    </n-drawer>
+    <a-drawer
+      v-model:open="drawerVisible"
+      title="操作日志详情"
+      :width="560"
+      placement="right"
+    >
+      <a-descriptions v-if="detailRecord" :column="1" bordered size="small">
+        <a-descriptions-item label="ID">{{ detailRecord.id }}</a-descriptions-item>
+        <a-descriptions-item label="用户">{{ detailRecord.username || '-' }}</a-descriptions-item>
+        <a-descriptions-item label="操作">
+          <a-tag>{{ detailRecord.action }}</a-tag>
+        </a-descriptions-item>
+        <a-descriptions-item label="目标类型">{{ detailRecord.target_type || '-' }}</a-descriptions-item>
+        <a-descriptions-item label="目标 ID">{{ detailRecord.target_id || '-' }}</a-descriptions-item>
+        <a-descriptions-item label="详情">
+          <pre class="detail-pre">{{ detailRecord.detail || '-' }}</pre>
+        </a-descriptions-item>
+        <a-descriptions-item label="IP 地址">{{ detailRecord.ip || '-' }}</a-descriptions-item>
+        <a-descriptions-item label="User-Agent">
+          <div class="ua-wrap">{{ detailRecord.user_agent || '-' }}</div>
+        </a-descriptions-item>
+        <a-descriptions-item label="操作时间">{{ detailRecord.created_at }}</a-descriptions-item>
+      </a-descriptions>
+    </a-drawer>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, h, onMounted } from 'vue';
-import {
-  NCard,
-  NGrid,
-  NGi,
-  NFormItem,
-  NInput,
-  NAutoComplete,
-  NDatePicker,
-  NFlex,
-  NButton,
-  NIcon,
-  NDataTable,
-  NDrawer,
-  NDrawerContent,
-  NDescriptions,
-  NDescriptionsItem,
-  NTag,
-  useMessage,
-} from 'naive-ui';
-import { ReloadOutlined } from '@ant-design/icons-vue';
+import { ref, reactive, computed, onMounted, h } from 'vue';
 import admin from '../api/admin';
-
-const message = useMessage();
+import { message } from 'ant-design-vue';
+import { ReloadOutlined } from '@ant-design/icons-vue';
 
 const logs = ref([]);
 const loading = ref(false);
@@ -129,22 +144,13 @@ const filters = reactive({
   endDate: '',
 });
 
-const dateRange = ref(null);
+const dateRange = ref([]);
 
 const pagination = reactive({
   page: 1,
   pageSize: 20,
   total: 0,
 });
-
-const paginationProps = computed(() => ({
-  page: pagination.page,
-  pageSize: pagination.pageSize,
-  itemCount: pagination.total,
-  showSizePicker: true,
-  pageSizes: [20, 50, 100, 200],
-  prefix: ({ itemCount }) => `共 ${itemCount} 条`,
-}));
 
 // 详情 Drawer
 const drawerVisible = ref(false);
@@ -154,75 +160,13 @@ const detailRecord = ref(null);
 const actionOptions = ref([]);
 
 const columns = [
-  { title: 'ID', key: 'id', width: 70, fixed: 'left' },
-  { title: '用户', key: 'username', width: 130, ellipsis: { tooltip: true } },
-  {
-    title: '操作',
-    key: 'action',
-    width: 120,
-    render(row) {
-      return h(NTag, { size: 'small', bordered: false }, { default: () => row.action });
-    },
-  },
-  {
-    title: '目标',
-    key: 'target',
-    width: 150,
-    ellipsis: { tooltip: true },
-    render(row) {
-      if (row.target_type) {
-        return h('span', null, [
-          h('span', { class: 'target-type' }, row.target_type),
-          row.target_id ? h('span', { class: 'target-id' }, `#${row.target_id}`) : null,
-        ]);
-      }
-      return h('span', { class: 'muted' }, '-');
-    },
-  },
-  {
-    title: '详情',
-    key: 'detail',
-    ellipsis: { tooltip: false },
-    minWidth: 180,
-    render(row) {
-      return h(
-        'span',
-        {
-          class: 'detail-text',
-          title: row.detail,
-          onClick: () => openDetail(row),
-        },
-        row.detail ? row.detail.substring(0, 60) + (row.detail.length > 60 ? '…' : '') : '-'
-      );
-    },
-  },
-  {
-    title: 'IP',
-    key: 'ip',
-    width: 140,
-    render(row) {
-      if (row.ip) {
-        return h(
-          'span',
-          {
-            class: 'ip-addr',
-            title: `User-Agent: ${row.user_agent || 'N/A'}`,
-          },
-          row.ip
-        );
-      }
-      return h('span', { class: 'muted' }, '-');
-    },
-  },
-  {
-    title: '时间',
-    key: 'created_at',
-    width: 175,
-    fixed: 'right',
-    render(row) {
-      return h('span', { class: 'log-time' }, row.created_at);
-    },
-  },
+  { title: 'ID', dataIndex: 'id', key: 'id', width: 70, fixed: 'left' },
+  { title: '用户', dataIndex: 'username', key: 'username', width: 130, ellipsis: true },
+  { title: '操作', dataIndex: 'action', key: 'action', width: 120 },
+  { title: '目标', key: 'target', width: 150, ellipsis: true },
+  { title: '详情', key: 'detail', ellipsis: true, minWidth: 180 },
+  { title: 'IP', key: 'ip', width: 140 },
+  { title: '时间', dataIndex: 'created_at', key: 'created_at', width: 175, fixed: 'right' },
 ];
 
 // 监听 dateRange 变化，同步到 filters
@@ -260,10 +204,10 @@ async function loadLogs(page) {
       if (log.action) actions.add(log.action);
     }
     // 保留已有选项并合并新出现的
-    const existing = new Set(actionOptions.value.map((o) => o.value));
+    const existing = new Set(actionOptions.value.map(o => o.value));
     for (const a of actions) {
       if (!existing.has(a)) {
-        actionOptions.value.push({ label: a, value: a });
+        actionOptions.value.push({ value: a });
         existing.add(a);
       }
     }
@@ -278,15 +222,10 @@ async function loadLogs(page) {
   }
 }
 
-function handlePageChange(page) {
-  pagination.page = page;
-  loadLogs(page);
-}
-
-function handlePageSizeChange(pageSize) {
-  pagination.pageSize = pageSize;
-  pagination.page = 1;
-  loadLogs(1);
+function handleTableChange(pag) {
+  pagination.page = pag.current;
+  pagination.pageSize = pag.pageSize;
+  loadLogs(pag.current);
 }
 
 function handleReset() {
@@ -294,7 +233,7 @@ function handleReset() {
   filters.action = '';
   filters.startDate = '';
   filters.endDate = '';
-  dateRange.value = null;
+  dateRange.value = [];
   loadLogs(1);
 }
 
@@ -310,35 +249,29 @@ onMounted(() => loadLogs(1));
 .user-logs {
   height: 100%;
 }
-.mb-card {
-  margin-bottom: 16px;
-}
-.filter-item {
-  width: 100%;
-}
 
 /* 目标类型标签 */
 .target-type {
-  background: rgba(47, 84, 235, 0.12);
-  color: var(--primary, #2f54eb);
+  background: #f0f5ff;
+  color: #2f54eb;
   padding: 1px 6px;
   border-radius: 3px;
   font-size: 12px;
 }
 .target-id {
   margin-left: 4px;
-  color: var(--text-2);
+  color: #666;
   font-size: 12px;
 }
 
 /* 详情文本可点击 */
 .detail-text {
-  color: var(--text-1);
+  color: #333;
   cursor: pointer;
   transition: color 0.2s;
 }
 .detail-text:hover {
-  color: var(--primary, #1677ff);
+  color: #1890ff;
 }
 
 /* IP 地址 */
@@ -346,19 +279,19 @@ onMounted(() => loadLogs(1));
   cursor: default;
   font-family: monospace;
   font-size: 12px;
-  color: var(--text-2);
+  color: #555;
 }
 
 /* 操作时间 */
 .log-time {
   font-family: monospace;
   font-size: 12px;
-  color: var(--text-3);
+  color: #888;
 }
 
 /* 详情 Drawer 内的 pre */
 .detail-pre {
-  background: var(--page-bg);
+  background: #f5f5f5;
   padding: 8px 12px;
   border-radius: 4px;
   font-size: 13px;
@@ -377,10 +310,15 @@ onMounted(() => loadLogs(1));
   word-break: break-all;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--text-2);
+  color: #666;
 }
 
 .muted {
-  color: var(--text-3);
+  color: #bfbfbf;
+}
+
+/* 表单内标签强制靠左 */
+:deep(.ant-form-item) {
+  margin-bottom: 0;
 }
 </style>

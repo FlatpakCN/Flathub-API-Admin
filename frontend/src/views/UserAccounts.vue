@@ -1,138 +1,183 @@
 <template>
   <div class="user-accounts">
     <!-- 筛选和操作栏 -->
-    <n-card class="mb-card">
+    <a-card :bordered="false" style="margin-bottom: 16px">
       <!-- 筛选栏：flex 自动换行，操作按钮靠右 -->
       <div class="filter-bar">
-        <n-select
+        <a-select
           v-model:value="filterStatus"
           placeholder="状态"
-          clearable
+          allow-clear
           class="filter-select"
-          :options="statusOptions"
-          @update:value="handleSearch"
-        />
-        <n-input
+          @change="handleSearch"
+        >
+          <a-select-option value="active">启用</a-select-option>
+          <a-select-option value="disabled">禁用</a-select-option>
+        </a-select>
+        <a-input-search
           v-model:value="searchKeyword"
           placeholder="搜索用户名 / 显示名 / 邮箱"
-          clearable
+          allow-clear
           class="filter-search"
-          @keyup.enter="handleSearch"
-          @clear="handleSearch"
+          @search="handleSearch"
+          @press-enter="handleSearch"
         />
-        <n-flex class="filter-actions">
-          <n-button type="primary" @click="handleSearch">查询</n-button>
-          <n-button @click="handleReset">重置</n-button>
-        </n-flex>
-        <n-button type="primary" @click="openCreateModal">
-          <template #icon>
-            <n-icon><plus-outlined /></n-icon>
-          </template>
+        <a-space class="filter-actions">
+          <a-button type="primary" @click="handleSearch">查询</a-button>
+          <a-button @click="handleReset">重置</a-button>
+        </a-space>
+        <a-button type="primary" @click="openCreateModal">
+          <template #icon><plus-outlined /></template>
           新建账号
-        </n-button>
+        </a-button>
       </div>
-    </n-card>
+    </a-card>
 
     <!-- 数据表格 -->
-    <n-card>
-      <n-data-table
+    <a-card :bordered="false">
+      <a-table
         :columns="columns"
-        :data="users"
+        :data-source="users"
         :loading="loading"
         :pagination="pagination"
         row-key="id"
-        @update:page="handlePageChange"
-        @update:page-size="handlePageSizeChange"
-        size="small"
-        :scroll-x="1200"
-      />
-    </n-card>
+        @change="handleTableChange"
+        size="middle"
+        :scroll="{ x: 1200 }"
+      >
+        <template #bodyCell="{ column, record }">
+          <!-- 状态 -->
+          <template v-if="column.key === 'status'">
+            <a-badge :status="record.status === 'active' ? 'success' : 'error'"
+                     :text="record.status === 'active' ? '启用' : '禁用'" />
+          </template>
+          <!-- 超管标识 -->
+          <template v-if="column.key === 'is_super_admin'">
+            <a-tag v-if="record.is_super_admin" color="gold">超管</a-tag>
+            <span v-else class="muted">-</span>
+          </template>
+          <!-- Jumbotron 账号绑定状态 -->
+          <template v-if="column.key === 'logto_binding'">
+            <a-tag v-if="record.logto_sub" color="green">已绑定</a-tag>
+            <span v-else class="muted">未绑定</span>
+          </template>
+          <!-- 角色 -->
+          <template v-if="column.key === 'role_name'">
+            <a-tag v-if="record.username === 'admin'" color="gold">超级管理员</a-tag>
+            <a-tag v-else-if="record.role_name" color="blue">{{ record.role_name }}</a-tag>
+            <span v-else class="muted">-</span>
+          </template>
+          <!-- 最后登录 -->
+          <template v-if="column.key === 'last_login_at'">
+            {{ record.last_login_at ? new Date(record.last_login_at).toLocaleString() : '从未登录' }}
+          </template>
+          <!-- 创建时间 -->
+          <template v-if="column.key === 'created_at'">
+            {{ record.created_at ? new Date(record.created_at).toLocaleString() : '-' }}
+          </template>
+          <!-- 操作 -->
+          <template v-if="column.key === 'action'">
+            <a-space>
+              <a-button type="link" size="small" @click="openEditModal(record)">编辑</a-button>
+              <template v-if="record.username !== 'admin'">
+                <a-button v-if="record.status === 'active'"
+                          type="link" size="small" danger @click="confirmToggleStatus(record, 'disabled')">
+                  禁用
+                </a-button>
+                <a-button v-else type="link" size="small" @click="confirmToggleStatus(record, 'active')">
+                  启用
+                </a-button>
+                <a-popconfirm
+                  v-if="record.logto_sub"
+                  title="解除绑定后，该用户将无法再用 Jumbotron 账号登录，确定吗？"
+                  ok-text="确认解绑"
+                  cancel-text="取消"
+                  @confirm="unbindJumbotron(record.id)"
+                >
+                  <a-button type="link" size="small">解绑</a-button>
+                </a-popconfirm>
+                <a-popconfirm
+                  title="确定要删除此账号吗？"
+                  ok-text="确认删除"
+                  cancel-text="取消"
+                  @confirm="deleteUser(record.id)"
+                >
+                  <a-button type="link" size="small" danger>删除</a-button>
+                </a-popconfirm>
+              </template>
+            </a-space>
+          </template>
+        </template>
+      </a-table>
+    </a-card>
 
     <!-- 新建 / 编辑 Modal -->
-    <n-modal
-      v-model:show="modalVisible"
-      preset="dialog"
+    <a-modal
+      v-model:open="modalVisible"
       :title="isEditing ? '编辑账号' : '新建账号'"
-      positive-text="保存"
-      negative-text="取消"
-      :loading="modalLoading"
-      style="width: 520px; max-width: 92vw"
-      @positive-click="handleModalOk"
+      :confirm-loading="modalLoading"
+      @ok="handleModalOk"
+      ok-text="保存"
+      cancel-text="取消"
+      destroy-on-close
+      :width="520"
     >
-      <n-form ref="formRef" :model="form" :rules="rules" label-placement="top">
-        <n-form-item label="用户名" path="username">
-          <n-input v-model:value="form.username" placeholder="登录用用户名" :disabled="isEditing" />
-        </n-form-item>
-        <n-form-item label="密码" :path="isEditing ? undefined : 'password'">
-          <n-input
+      <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
+        <a-form-item label="用户名" name="username">
+          <a-input v-model:value="form.username" placeholder="登录用用户名" :disabled="isEditing" />
+        </a-form-item>
+        <a-form-item label="密码" :name="isEditing ? undefined : 'password'">
+          <a-input-password
             v-model:value="form.password"
-            type="password"
-            show-password-on="click"
             :placeholder="isEditing ? '留空则不修改密码' : '请输入密码'"
           />
-        </n-form-item>
-        <n-grid cols="1 s:2" responsive="screen" :x-gap="16">
-          <n-gi>
-            <n-form-item label="显示名称" path="displayName">
-              <n-input v-model:value="form.displayName" placeholder="用户显示名称" />
-            </n-form-item>
-          </n-gi>
-          <n-gi>
-            <n-form-item label="邮箱" path="email">
-              <n-input v-model:value="form.email" placeholder="邮箱地址" />
-            </n-form-item>
-          </n-gi>
-        </n-grid>
-        <n-grid cols="1 s:2" responsive="screen" :x-gap="16">
-          <n-gi>
-            <n-form-item label="角色" path="roleId">
-              <n-select
+        </a-form-item>
+        <a-row :gutter="16">
+          <a-col :span="12">
+            <a-form-item label="显示名称" name="displayName">
+              <a-input v-model:value="form.displayName" placeholder="用户显示名称" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="邮箱" name="email">
+              <a-input v-model:value="form.email" placeholder="邮箱地址" />
+            </a-form-item>
+          </a-col>
+        </a-row>
+        <a-row :gutter="16">
+          <a-col :span="12">
+            <a-form-item label="角色" name="roleId">
+              <a-select
                 v-model:value="form.roleId"
                 placeholder="选择角色"
-                clearable
-                :options="roleOptions"
-              />
-            </n-form-item>
-          </n-gi>
-          <n-gi>
-            <n-form-item label="状态" path="status">
-              <n-radio-group v-model:value="form.status">
-                <n-radio value="active">启用</n-radio>
-                <n-radio value="disabled">禁用</n-radio>
-              </n-radio-group>
-            </n-form-item>
-          </n-gi>
-        </n-grid>
-      </n-form>
-    </n-modal>
+                allow-clear
+                style="width: 100%"
+              >
+                <a-select-option v-for="r in roles" :key="r.id" :value="r.id">
+                  {{ r.name }}
+                </a-select-option>
+              </a-select>
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="状态" name="status">
+              <a-radio-group v-model:value="form.status">
+                <a-radio value="active">启用</a-radio>
+                <a-radio value="disabled">禁用</a-radio>
+              </a-radio-group>
+            </a-form-item>
+          </a-col>
+        </a-row>
+      </a-form>
+    </a-modal>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, h, onMounted } from 'vue';
-import {
-  NCard,
-  NSelect,
-  NInput,
-  NButton,
-  NFlex,
-  NIcon,
-  NTag,
-  NDataTable,
-  NModal,
-  NForm,
-  NFormItem,
-  NGrid,
-  NGi,
-  NRadioGroup,
-  NRadio,
-  NPopconfirm,
-  useMessage,
-} from 'naive-ui';
-import { PlusOutlined } from '@ant-design/icons-vue';
+import { ref, computed, onMounted } from 'vue';
 import admin from '../api/admin';
-
-const message = useMessage();
+import { message } from 'ant-design-vue';
+import { PlusOutlined } from '@ant-design/icons-vue';
 
 // ====== 数据 ======
 const users = ref([]);
@@ -142,12 +187,7 @@ const currentPage = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
 const searchKeyword = ref('');
-const filterStatus = ref(null);
-
-const statusOptions = [
-  { label: '启用', value: 'active' },
-  { label: '禁用', value: 'disabled' },
-];
+const filterStatus = ref(undefined);
 
 // ====== Modal ======
 const modalVisible = ref(false);
@@ -161,170 +201,41 @@ const defaultForm = {
   password: '',
   displayName: '',
   email: '',
-  roleId: null,
+  roleId: undefined,
   status: 'active',
 };
 const form = ref({ ...defaultForm });
 
 const rules = {
-  username: { required: true, message: '请输入用户名', trigger: 'blur' },
+  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [
-    { required: true, message: '请输入密码', trigger: ['input', 'blur'] },
-    { min: 6, message: '密码至少6位', trigger: ['input', 'blur'] },
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    { min: 6, message: '密码至少6位', trigger: 'blur' },
   ],
 };
 
 // ====== 表格列定义 ======
 const columns = [
-  { title: '用户名', key: 'username', width: 140, ellipsis: { tooltip: true } },
-  { title: '显示名称', key: 'display_name', width: 120, ellipsis: { tooltip: true } },
-  { title: '邮箱', key: 'email', width: 180, ellipsis: { tooltip: true } },
-  {
-    title: '角色',
-    key: 'role_name',
-    width: 110,
-    render(row) {
-      if (row.username === 'admin') {
-        return h(NTag, { type: 'warning', size: 'small', bordered: false }, { default: () => '超级管理员' });
-      }
-      if (row.role_name) {
-        return h(NTag, { type: 'info', size: 'small', bordered: false }, { default: () => row.role_name });
-      }
-      return h('span', { class: 'muted' }, '-');
-    },
-  },
-  {
-    title: '超管',
-    key: 'is_super_admin',
-    width: 70,
-    align: 'center',
-    render(row) {
-      if (row.is_super_admin) {
-        return h(NTag, { type: 'warning', size: 'small', bordered: false }, { default: () => '超管' });
-      }
-      return h('span', { class: 'muted' }, '-');
-    },
-  },
-  {
-    title: 'Jumbotron 账号',
-    key: 'logto_binding',
-    width: 120,
-    align: 'center',
-    render(row) {
-      if (row.logto_sub) {
-        return h(NTag, { type: 'success', size: 'small', bordered: false }, { default: () => '已绑定' });
-      }
-      return h('span', { class: 'muted' }, '未绑定');
-    },
-  },
-  {
-    title: '状态',
-    key: 'status',
-    width: 80,
-    render(row) {
-      return h(
-        NTag,
-        { type: row.status === 'active' ? 'success' : 'error', size: 'small', bordered: false },
-        { default: () => (row.status === 'active' ? '启用' : '禁用') }
-      );
-    },
-  },
-  {
-    title: '最后登录',
-    key: 'last_login_at',
-    width: 180,
-    render(row) {
-      return row.last_login_at ? new Date(row.last_login_at).toLocaleString() : '从未登录';
-    },
-  },
-  {
-    title: '创建时间',
-    key: 'created_at',
-    width: 180,
-    render(row) {
-      return row.created_at ? new Date(row.created_at).toLocaleString() : '-';
-    },
-  },
-  {
-    title: '操作',
-    key: 'action',
-    fixed: 'right',
-    width: 250,
-    render(row) {
-      const btns = [
-        h(
-          NButton,
-          { quaternary: true, type: 'primary', size: 'small', onClick: () => openEditModal(row) },
-          { default: () => '编辑' }
-        ),
-      ];
-      if (row.username !== 'admin') {
-        if (row.status === 'active') {
-          btns.push(
-            h(
-              NButton,
-              { quaternary: true, type: 'error', size: 'small', onClick: () => confirmToggleStatus(row, 'disabled') },
-              { default: () => '禁用' }
-            )
-          );
-        } else {
-          btns.push(
-            h(
-              NButton,
-              { quaternary: true, type: 'primary', size: 'small', onClick: () => confirmToggleStatus(row, 'active') },
-              { default: () => '启用' }
-            )
-          );
-        }
-        if (row.logto_sub) {
-          btns.push(
-            h(
-              NPopconfirm,
-              { onPositiveClick: () => unbindJumbotron(row.id) },
-              {
-                trigger: () =>
-                  h(
-                    NButton,
-                    { quaternary: true, type: 'primary', size: 'small' },
-                    { default: () => '解绑' }
-                  ),
-                default: () => '解除绑定后，该用户将无法再用 Jumbotron 账号登录，确定吗？',
-              }
-            )
-          );
-        }
-        btns.push(
-          h(
-            NPopconfirm,
-            { onPositiveClick: () => deleteUser(row.id) },
-            {
-              trigger: () =>
-                h(
-                  NButton,
-                  { quaternary: true, type: 'error', size: 'small' },
-                  { default: () => '删除' }
-                ),
-              default: () => '确定要删除此账号吗？',
-            }
-          )
-        );
-      }
-      return h('div', { class: 'action-cell' }, btns);
-    },
-  },
+  { title: '用户名', dataIndex: 'username', key: 'username', width: 140 },
+  { title: '显示名称', dataIndex: 'display_name', key: 'display_name', width: 120, ellipsis: true },
+  { title: '邮箱', dataIndex: 'email', key: 'email', width: 180, ellipsis: true },
+  { title: '角色', key: 'role_name', width: 100 },
+  { title: '超管', key: 'is_super_admin', width: 70, align: 'center' },
+  { title: 'Jumbotron 账号', key: 'logto_binding', width: 110, align: 'center' },
+  { title: '状态', key: 'status', width: 80 },
+  { title: '最后登录', key: 'last_login_at', width: 180 },
+  { title: '创建时间', key: 'created_at', width: 180 },
+  { title: '操作', key: 'action', fixed: 'right', width: 240 },
 ];
 
 // ====== 分页 ======
 const pagination = computed(() => ({
-  page: currentPage.value,
+  current: currentPage.value,
   pageSize: pageSize.value,
-  itemCount: total.value,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50, 100],
-  prefix: ({ itemCount }) => `共 ${itemCount} 条`,
+  total: total.value,
+  showSizeChanger: true,
+  showTotal: (total) => `共 ${total} 条`,
 }));
-
-const roleOptions = computed(() => roles.value.map((r) => ({ label: r.name, value: r.id })));
 
 // ====== 加载数据 ======
 async function loadUsers() {
@@ -360,19 +271,14 @@ function handleSearch() {
 
 function handleReset() {
   searchKeyword.value = '';
-  filterStatus.value = null;
+  filterStatus.value = undefined;
   currentPage.value = 1;
   loadUsers();
 }
 
-function handlePageChange(page) {
-  currentPage.value = page;
-  loadUsers();
-}
-
-function handlePageSizeChange(pageSizeVal) {
-  pageSize.value = pageSizeVal;
-  currentPage.value = 1;
+function handleTableChange(pagination) {
+  currentPage.value = pagination.current;
+  pageSize.value = pagination.pageSize;
   loadUsers();
 }
 
@@ -383,14 +289,13 @@ function openCreateModal() {
   form.value = { ...defaultForm };
   // 创建时密码必填
   rules.password = [
-    { required: true, message: '请输入密码', trigger: ['input', 'blur'] },
-    { min: 6, message: '密码至少6位', trigger: ['input', 'blur'] },
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    { min: 6, message: '密码至少6位', trigger: 'blur' },
   ];
-  formRef.value?.restoreValidation();
   modalVisible.value = true;
 }
 
-function openEditModal(record) {
+async function openEditModal(record) {
   isEditing.value = true;
   editingId.value = record.id;
   form.value = {
@@ -398,22 +303,21 @@ function openEditModal(record) {
     password: '',
     displayName: record.display_name || '',
     email: record.email || '',
-    roleId: record.role_id ?? null,
+    roleId: record.role_id,
     status: record.status,
   };
   // 编辑时密码选填
   rules.password = [
-    { min: 6, message: '密码至少6位', trigger: ['input', 'blur'] },
+    { min: 6, message: '密码至少6位', trigger: 'blur' },
   ];
-  formRef.value?.restoreValidation();
   modalVisible.value = true;
 }
 
 async function handleModalOk() {
   try {
-    await formRef.value?.validate();
+    await formRef.value.validate();
   } catch {
-    return false;
+    return;
   }
 
   modalLoading.value = true;
@@ -447,7 +351,6 @@ async function handleModalOk() {
   } finally {
     modalLoading.value = false;
   }
-  return true;
 }
 
 // ====== 删除 / 切换状态 ======
@@ -473,18 +376,14 @@ async function unbindJumbotron(id) {
 
 function confirmToggleStatus(record, newStatus) {
   const label = newStatus === 'active' ? '启用' : '禁用';
-  const msgRef = message.loading(`${label}中...`, { duration: 0 });
+  message.loading({ content: `${label}中...`, key: 'status' });
   admin.updateUser(record.id, { status: newStatus })
     .then(() => {
-      msgRef.type = 'success';
-      msgRef.content = `账号已${label}`;
-      setTimeout(() => msgRef.destroy(), 2000);
+      message.success({ content: `账号已${label}`, key: 'status' });
       loadUsers();
     })
     .catch((err) => {
-      msgRef.type = 'error';
-      msgRef.content = `${label}失败: ${err.message}`;
-      setTimeout(() => msgRef.destroy(), 3000);
+      message.error({ content: `${label}失败: ${err.message}`, key: 'status' });
     });
 }
 
@@ -499,15 +398,7 @@ onMounted(() => {
   height: 100%;
 }
 .muted {
-  color: var(--text-3);
-}
-.mb-card {
-  margin-bottom: 16px;
-}
-.action-cell {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+  color: #bfbfbf;
 }
 .filter-bar {
   display: flex;

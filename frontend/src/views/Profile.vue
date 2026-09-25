@@ -1,93 +1,58 @@
 <template>
   <div class="profile-page">
-    <n-grid x-gap="16" y-gap="16" cols="1 l:2" responsive="screen">
+    <a-row :gutter="16">
       <!-- 个人信息 -->
-      <n-gi>
-        <n-card title="个人信息">
-          <n-form :model="infoForm" label-placement="top" @submit.prevent="saveProfile">
-            <n-form-item label="用户名">
-              <n-input :value="infoForm.username" disabled />
-            </n-form-item>
-            <n-form-item label="昵称">
-              <n-input
+      <a-col :xs="24" :lg="12">
+        <a-card title="个人信息" :bordered="false">
+          <a-form layout="vertical" :model="infoForm" @finish="saveProfile">
+            <a-form-item label="用户名">
+              <a-input :value="infoForm.username" disabled />
+            </a-form-item>
+            <a-form-item label="昵称" extra="显示名称，留空则显示用户名">
+              <a-input
                 v-model:value="infoForm.displayName"
                 placeholder="填写昵称"
                 :maxlength="50"
-                clearable
+                allow-clear
               />
-              <div class="field-tip">显示名称，留空则显示用户名</div>
-            </n-form-item>
-            <n-form-item label="邮箱">
-              <n-input v-model:value="infoForm.email" placeholder="example@mail.com" clearable />
-              <div class="field-tip">用于 Jumbotron 账号绑定匹配</div>
-            </n-form-item>
-            <n-form-item>
-              <n-button type="primary" :loading="savingInfo" attr-type="submit">保存修改</n-button>
-            </n-form-item>
-          </n-form>
-        </n-card>
-      </n-gi>
+            </a-form-item>
+            <a-form-item label="邮箱" extra="用于 Jumbotron 账号绑定匹配">
+              <a-input v-model:value="infoForm.email" placeholder="example@mail.com" allow-clear />
+            </a-form-item>
+            <a-form-item>
+              <a-button type="primary" :loading="savingInfo" html-type="submit">保存修改</a-button>
+            </a-form-item>
+          </a-form>
+        </a-card>
+      </a-col>
 
       <!-- 修改密码 -->
-      <n-gi>
-        <n-card title="修改密码">
-          <n-form
-            ref="pwdFormRef"
-            :model="pwdForm"
-            :rules="pwdRules"
-            label-placement="top"
-            @submit.prevent="savePassword"
-          >
-            <n-form-item label="旧密码" path="oldPassword">
-              <n-input
-                v-model:value="pwdForm.oldPassword"
-                type="password"
-                show-password-on="click"
-                placeholder="输入当前密码"
-              />
-            </n-form-item>
-            <n-form-item label="新密码" path="newPassword">
-              <n-input
-                v-model:value="pwdForm.newPassword"
-                type="password"
-                show-password-on="click"
-                placeholder="输入新密码"
-              />
-              <div class="field-tip">至少 6 位</div>
-            </n-form-item>
-            <n-form-item label="确认新密码" path="confirmPassword">
-              <n-input
-                v-model:value="pwdForm.confirmPassword"
-                type="password"
-                show-password-on="click"
-                placeholder="再次输入新密码"
-              />
-            </n-form-item>
-            <n-form-item>
-              <n-button type="primary" :loading="savingPwd" attr-type="submit">修改密码</n-button>
-            </n-form-item>
-          </n-form>
-        </n-card>
-      </n-gi>
-    </n-grid>
+      <a-col :xs="24" :lg="12">
+        <a-card title="修改密码" :bordered="false">
+          <a-form ref="pwdFormRef" layout="vertical" :model="pwdForm" :rules="pwdRules" @finish="savePassword">
+            <a-form-item label="旧密码" name="oldPassword">
+              <a-input-password v-model:value="pwdForm.oldPassword" placeholder="输入当前密码" />
+            </a-form-item>
+            <a-form-item label="新密码" name="newPassword" extra="至少 6 位">
+              <a-input-password v-model:value="pwdForm.newPassword" placeholder="输入新密码" />
+            </a-form-item>
+            <a-form-item label="确认新密码" name="confirmPassword">
+              <a-input-password v-model:value="pwdForm.confirmPassword" placeholder="再次输入新密码" />
+            </a-form-item>
+            <a-form-item>
+              <a-button type="primary" :loading="savingPwd" html-type="submit">修改密码</a-button>
+            </a-form-item>
+          </a-form>
+        </a-card>
+      </a-col>
+    </a-row>
   </div>
 </template>
 
 <script setup>
 import { reactive, ref, onMounted } from 'vue';
-import {
-  NGrid,
-  NGi,
-  NCard,
-  NForm,
-  NFormItem,
-  NInput,
-  NButton,
-  useMessage,
-} from 'naive-ui';
+import { message } from 'ant-design-vue';
 import admin from '../api/admin';
-
-const message = useMessage();
 
 const infoForm = reactive({ username: '', displayName: '', email: '' });
 const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' });
@@ -96,20 +61,18 @@ const savingInfo = ref(false);
 const savingPwd = ref(false);
 
 const pwdRules = {
-  oldPassword: [
-    { required: true, message: '请输入旧密码', trigger: ['input', 'blur'] },
-  ],
+  oldPassword: [{ required: true, message: '请输入旧密码' }],
   newPassword: [
-    { required: true, message: '请输入新密码', trigger: ['input', 'blur'] },
-    { min: 6, message: '新密码长度不能少于 6 位', trigger: ['input', 'blur'] },
+    { required: true, message: '请输入新密码' },
+    { min: 6, message: '新密码长度不能少于 6 位' },
   ],
   confirmPassword: [
-    { required: true, message: '请再次输入新密码', trigger: ['input', 'blur'] },
+    { required: true, message: '请再次输入新密码' },
     {
-      trigger: ['input', 'blur'],
-      validator: (_rule, value) => {
-        if (!value) return true;
-        return value === pwdForm.newPassword ? true : new Error('两次输入的密码不一致');
+      validator: async (_rule, value) => {
+        if (value && value !== pwdForm.newPassword) {
+          throw new Error('两次输入的密码不一致');
+        }
       },
     },
   ],
@@ -157,11 +120,6 @@ async function saveProfile() {
 }
 
 async function savePassword() {
-  try {
-    await pwdFormRef.value?.validate();
-  } catch {
-    return;
-  }
   savingPwd.value = true;
   try {
     await admin.changePassword({
@@ -172,7 +130,7 @@ async function savePassword() {
     pwdForm.oldPassword = '';
     pwdForm.newPassword = '';
     pwdForm.confirmPassword = '';
-    pwdFormRef.value?.restoreValidation();
+    pwdFormRef.value?.clearValidate();
   } catch (err) {
     message.error(err.message || '密码修改失败');
   } finally {
@@ -184,11 +142,5 @@ async function savePassword() {
 <style scoped>
 .profile-page {
   max-width: 1100px;
-}
-.field-tip {
-  font-size: 12px;
-  color: var(--text-3);
-  margin-top: 4px;
-  width: 100%;
 }
 </style>

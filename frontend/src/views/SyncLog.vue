@@ -1,41 +1,59 @@
 <template>
   <div class="sync-log">
-    <n-card>
-      <template #header>
-        <n-flex align="center">
-          <n-icon :component="FileTextOutlined" />
+    <a-card :bordered="false">
+      <template #title>
+        <a-space>
+          <file-text-outlined />
           <span>同步日志</span>
-        </n-flex>
+        </a-space>
       </template>
-      <template #header-extra>
-        <n-button @click="loadLogs" :loading="loading">
-          <template #icon>
-            <n-icon :component="ReloadOutlined" />
-          </template>
-          刷新
-        </n-button>
+      <template #extra>
+        <a-button @click="loadLogs" :loading="loading">
+          <reload-outlined /> 刷新
+        </a-button>
       </template>
 
-      <n-data-table
+      <a-table
         :columns="columns"
-        :data="logs"
+        :data-source="logs"
         :loading="loading"
-        :row-key="(row) => row.id"
-        :pagination="pagination"
-        @update:page="handlePageChange"
-        @update:page-size="handlePageSizeChange"
-        size="small"
-        :scroll-x="760"
-      />
-    </n-card>
+        row-key="id"
+        :pagination="{
+          current: page,
+          pageSize: pageSize,
+          total,
+          showTotal: (total) => `共 ${total} 条`,
+        }"
+        @change="handleTableChange"
+        size="middle"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'status'">
+            <a-tag :color="record.status === 'success' ? 'green' : 'red'">
+              {{ record.status === 'success' ? '成功' : '失败' }}
+            </a-tag>
+          </template>
+          <template v-if="column.key === 'duration'">
+            {{ record.duration ? `${record.duration}s` : '-' }}
+          </template>
+          <template v-if="column.key === 'created_at'">
+            {{ record.created_at ? new Date(record.created_at).toLocaleString() : '-' }}
+          </template>
+          <template v-if="column.key === 'message'">
+            <span :style="{ color: record.status === 'failed' ? '#ff4d4f' : undefined }">
+              {{ record.message }}
+            </span>
+          </template>
+        </template>
+      </a-table>
+    </a-card>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, h, onMounted } from 'vue';
-import { NCard, NFlex, NButton, NIcon, NTag, NDataTable } from 'naive-ui';
-import { FileTextOutlined, ReloadOutlined } from '@ant-design/icons-vue';
+import { ref, onMounted } from 'vue';
 import admin from '../api/admin';
+import { FileTextOutlined, ReloadOutlined } from '@ant-design/icons-vue';
 
 const loading = ref(false);
 const logs = ref([]);
@@ -44,45 +62,13 @@ const page = ref(1);
 const pageSize = ref(20);
 
 const columns = [
-  { title: 'ID', key: 'id', width: 60, render: (row) => row.id },
-  { title: '任务', key: 'task_name', width: 120, render: (row) => row.task_name },
-  {
-    title: '状态',
-    key: 'status',
-    width: 80,
-    render: (row) =>
-      h(
-        NTag,
-        { type: row.status === 'success' ? 'success' : 'error', size: 'small' },
-        () => (row.status === 'success' ? '成功' : '失败')
-      ),
-  },
-  {
-    title: '信息',
-    key: 'message',
-    ellipsis: { tooltip: true },
-    render: (row) =>
-      h(
-        'span',
-        { style: row.status === 'failed' ? 'color: var(--danger)' : '' },
-        row.message
-      ),
-  },
-  { title: '耗时', key: 'duration', width: 80, render: (row) => (row.duration ? `${row.duration}s` : '-') },
-  {
-    title: '执行时间',
-    key: 'created_at',
-    width: 180,
-    render: (row) => (row.created_at ? new Date(row.created_at).toLocaleString() : '-'),
-  },
+  { title: 'ID', dataIndex: 'id', key: 'id', width: 60 },
+  { title: '任务', dataIndex: 'task_name', key: 'task_name', width: 120 },
+  { title: '状态', key: 'status', width: 80 },
+  { title: '信息', key: 'message', ellipsis: true },
+  { title: '耗时', key: 'duration', width: 80 },
+  { title: '执行时间', key: 'created_at', width: 180 },
 ];
-
-const pagination = computed(() => ({
-  page: page.value,
-  pageSize: pageSize.value,
-  itemCount: total.value,
-  prefix: ({ itemCount }) => `共 ${itemCount} 条`,
-}));
 
 async function loadLogs() {
   loading.value = true;
@@ -97,14 +83,9 @@ async function loadLogs() {
   }
 }
 
-function handlePageChange(p) {
-  page.value = p;
-  loadLogs();
-}
-
-function handlePageSizeChange(ps) {
-  pageSize.value = ps;
-  page.value = 1;
+function handleTableChange(pagination) {
+  page.value = pagination.current;
+  pageSize.value = pagination.pageSize;
   loadLogs();
 }
 

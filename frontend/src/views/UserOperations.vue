@@ -1,102 +1,112 @@
 <template>
   <div class="user-operations">
     <!-- 操作栏 -->
-    <n-card class="mb-card">
-      <n-flex justify="space-between" align="center" wrap>
-        <n-flex align="center">
-          <span class="section-label">操作项列表</span>
-          <n-tag v-if="operations.length" size="small" :bordered="false">
-            {{ operations.length }} 项
-          </n-tag>
-        </n-flex>
-        <n-flex align="center" wrap>
-          <n-input
-            v-model:value="searchKeyword"
-            placeholder="搜索名称或编码"
-            clearable
-            class="search-input"
-          />
-          <n-button type="primary" @click="openCreateModal">
-            <template #icon>
-              <n-icon><plus-outlined /></n-icon>
-            </template>
-            新建操作
-          </n-button>
-        </n-flex>
-      </n-flex>
-    </n-card>
+    <a-card :bordered="false" style="margin-bottom: 16px">
+      <a-row justify="space-between" align="middle">
+        <a-col>
+          <a-space>
+            <span style="font-size: 15px; font-weight: 500;">操作项列表</span>
+            <a-tag v-if="operations.length">{{ operations.length }} 项</a-tag>
+          </a-space>
+        </a-col>
+        <a-col>
+          <a-space>
+            <a-input-search
+              v-model:value="searchKeyword"
+              placeholder="搜索名称或编码"
+              allow-clear
+              style="width: 240px"
+              @search="searchKeyword = $event"
+            />
+            <a-button type="primary" @click="openCreateModal">
+              <template #icon><plus-outlined /></template>
+              新建操作
+            </a-button>
+          </a-space>
+        </a-col>
+      </a-row>
+    </a-card>
 
     <!-- 数据表格 -->
-    <n-card>
-      <n-data-table
+    <a-card :bordered="false">
+      <a-table
         :columns="columns"
-        :data="filteredOperations"
+        :data-source="filteredOperations"
         :loading="loading"
         row-key="id"
-        size="small"
-        :pagination="tablePagination"
-        :max-height="'calc(100vh - 280px)'"
-        :scroll-x="700"
-      />
-    </n-card>
+        size="middle"
+        :pagination="{ pageSize: 50, hideOnSinglePage: true }"
+        :scroll="{ x: 700, y: 'calc(100vh - 280px)' }"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'code'">
+            <code class="op-code">{{ record.code }}</code>
+          </template>
+          <template v-if="column.key === 'is_system'">
+            <a-tag v-if="record.is_system" color="orange">系统</a-tag>
+            <span v-else class="muted">自定义</span>
+          </template>
+          <template v-if="column.key === 'description'">
+            {{ record.description || '-' }}
+          </template>
+          <template v-if="column.key === 'action'">
+            <a-space>
+              <a-button type="link" size="small" @click="openEditModal(record)">编辑</a-button>
+              <a-popconfirm
+                title="确定要删除此操作项吗？"
+                ok-text="确认删除"
+                cancel-text="取消"
+                @confirm="handleDelete(record)"
+              >
+                <a-button type="link" size="small" danger :disabled="record.is_system">删除</a-button>
+              </a-popconfirm>
+            </a-space>
+          </template>
+        </template>
+      </a-table>
+    </a-card>
 
     <!-- 新建 / 编辑 Modal -->
-    <n-modal
-      v-model:show="modalVisible"
-      preset="dialog"
+    <a-modal
+      v-model:open="modalVisible"
       :title="isEditing ? '编辑操作' : '新建操作'"
-      positive-text="保存"
-      negative-text="取消"
-      :loading="modalLoading"
-      style="width: 480px; max-width: 92vw"
-      @positive-click="handleModalOk"
+      :confirm-loading="modalLoading"
+      @ok="handleModalOk"
+      ok-text="保存"
+      cancel-text="取消"
+      destroy-on-close
+      :width="480"
     >
-      <n-form ref="formRef" :model="form" :rules="rules" label-placement="top">
-        <n-form-item label="操作编码" path="code">
-          <n-input
+      <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
+        <a-form-item label="操作编码" name="code">
+          <a-input
             v-model:value="form.code"
             placeholder="如：app:publish"
             :disabled="isEditing"
-            :maxlength="100"
+            maxlength="100"
           />
-        </n-form-item>
-        <n-form-item label="操作名称" path="name">
-          <n-input v-model:value="form.name" placeholder="如：发布应用" :maxlength="100" />
-        </n-form-item>
-        <n-form-item label="描述" path="description">
-          <n-input
+        </a-form-item>
+        <a-form-item label="操作名称" name="name">
+          <a-input v-model:value="form.name" placeholder="如：发布应用" maxlength="100" />
+        </a-form-item>
+        <a-form-item label="描述" name="description">
+          <a-textarea
             v-model:value="form.description"
-            type="textarea"
             placeholder="操作描述（选填）"
             :rows="3"
-            :maxlength="200"
+            maxlength="200"
           />
-        </n-form-item>
-      </n-form>
-    </n-modal>
+        </a-form-item>
+      </a-form>
+    </a-modal>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, h, onMounted } from 'vue';
-import {
-  NCard,
-  NFlex,
-  NTag,
-  NInput,
-  NButton,
-  NIcon,
-  NDataTable,
-  NModal,
-  NForm,
-  NFormItem,
-  NPopconfirm,
-  useMessage,
-} from 'naive-ui';
-import { PlusOutlined } from '@ant-design/icons-vue';
+import { ref, computed, onMounted } from 'vue';
 import admin from '../api/admin';
-
-const message = useMessage();
+import { message } from 'ant-design-vue';
+import { PlusOutlined } from '@ant-design/icons-vue';
 
 const operations = ref([]);
 const loading = ref(false);
@@ -114,74 +124,22 @@ const form = ref({ ...defaultForm });
 
 const rules = {
   code: [
-    { required: true, message: '请输入操作编码', trigger: ['input', 'blur'] },
-    { max: 100, message: '编码不超过100个字符', trigger: ['input', 'blur'] },
+    { required: true, message: '请输入操作编码', trigger: 'blur' },
+    { max: 100, message: '编码不超过100个字符', trigger: 'blur' },
   ],
   name: [
-    { required: true, message: '请输入操作名称', trigger: ['input', 'blur'] },
-    { max: 100, message: '名称不超过100个字符', trigger: ['input', 'blur'] },
+    { required: true, message: '请输入操作名称', trigger: 'blur' },
+    { max: 100, message: '名称不超过100个字符', trigger: 'blur' },
   ],
-  description: [{ max: 200, message: '描述不超过200个字符', trigger: ['input', 'blur'] }],
+  description: [{ max: 200, message: '描述不超过200个字符', trigger: 'blur' }],
 };
 
 const columns = [
-  {
-    title: '编码',
-    key: 'code',
-    width: 200,
-    render(row) {
-      return h('code', { class: 'op-code' }, row.code);
-    },
-  },
-  { title: '名称', key: 'name', width: 180, ellipsis: { tooltip: true } },
-  {
-    title: '描述',
-    key: 'description',
-    ellipsis: { tooltip: true },
-    render(row) {
-      return row.description || '-';
-    },
-  },
-  {
-    title: '类型',
-    key: 'is_system',
-    width: 80,
-    align: 'center',
-    render(row) {
-      if (row.is_system) {
-        return h(NTag, { type: 'warning', size: 'small', bordered: false }, { default: () => '系统' });
-      }
-      return h('span', { class: 'muted' }, '自定义');
-    },
-  },
-  {
-    title: '操作',
-    key: 'action',
-    width: 140,
-    fixed: 'right',
-    render(row) {
-      return h('div', { class: 'action-cell' }, [
-        h(
-          NButton,
-          { quaternary: true, type: 'primary', size: 'small', onClick: () => openEditModal(row) },
-          { default: () => '编辑' }
-        ),
-        h(
-          NPopconfirm,
-          { onPositiveClick: () => handleDelete(row) },
-          {
-            trigger: () =>
-              h(
-                NButton,
-                { quaternary: true, type: 'error', size: 'small', disabled: row.is_system },
-                { default: () => '删除' }
-              ),
-            default: () => '确定要删除此操作项吗？',
-          }
-        ),
-      ]);
-    },
-  },
+  { title: '编码', dataIndex: 'code', key: 'code', width: 200 },
+  { title: '名称', dataIndex: 'name', key: 'name', width: 180 },
+  { title: '描述', key: 'description', ellipsis: true },
+  { title: '类型', key: 'is_system', width: 80, align: 'center' },
+  { title: '操作', key: 'action', width: 140, fixed: 'right' },
 ];
 
 const filteredOperations = computed(() => {
@@ -191,10 +149,6 @@ const filteredOperations = computed(() => {
     (op) => op.name.toLowerCase().includes(kw) || op.code.toLowerCase().includes(kw)
   );
 });
-
-const tablePagination = computed(() =>
-  filteredOperations.value.length > 50 ? { pageSize: 50 } : false
-);
 
 async function loadOperations() {
   loading.value = true;
@@ -212,7 +166,6 @@ function openCreateModal() {
   isEditing.value = false;
   editingId.value = null;
   form.value = { ...defaultForm };
-  formRef.value?.restoreValidation();
   modalVisible.value = true;
 }
 
@@ -224,15 +177,14 @@ function openEditModal(record) {
     name: record.name,
     description: record.description || '',
   };
-  formRef.value?.restoreValidation();
   modalVisible.value = true;
 }
 
 async function handleModalOk() {
   try {
-    await formRef.value?.validate();
+    await formRef.value.validate();
   } catch {
-    return false;
+    return;
   }
 
   modalLoading.value = true;
@@ -256,7 +208,6 @@ async function handleModalOk() {
   } finally {
     modalLoading.value = false;
   }
-  return true;
 }
 
 async function handleDelete(record) {
@@ -276,31 +227,15 @@ onMounted(loadOperations);
 .user-operations {
   height: 100%;
 }
-.mb-card {
-  margin-bottom: 16px;
-}
-.section-label {
-  font-size: 15px;
-  font-weight: 500;
-}
-.search-input {
-  width: 240px;
-  max-width: 100%;
-}
 .op-code {
-  background: var(--page-bg);
+  background: #f5f5f5;
   padding: 1px 6px;
   border-radius: 3px;
   font-size: 12px;
-  color: var(--text-2);
+  color: #666;
 }
 .muted {
-  color: var(--text-3);
+  color: #bfbfbf;
   font-size: 12px;
-}
-.action-cell {
-  display: flex;
-  align-items: center;
-  gap: 2px;
 }
 </style>

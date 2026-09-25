@@ -1,35 +1,28 @@
 <template>
   <div class="config-ai">
-    <n-card title="DeepSeek AI 配置">
-      <n-form :model="form" label-placement="top" class="form-block">
-        <n-form-item label="API Key">
-          <n-input
-            v-model:value="form.deepseekApiKey"
-            type="password"
-            show-password-on="click"
-            placeholder="sk-..."
-          />
-        </n-form-item>
-        <n-form-item label="API Base URL">
-          <n-input v-model:value="form.deepseekApiBase" placeholder="https://api.deepseek.com" />
-        </n-form-item>
-        <n-form-item label="Model">
-          <n-input v-model:value="form.deepseekModel" placeholder="deepseek-chat" />
-        </n-form-item>
-        <n-form-item>
-          <n-button type="primary" :loading="saving" @click="handleSave">保存 DeepSeek 配置</n-button>
-        </n-form-item>
-      </n-form>
-    </n-card>
+    <a-card title="DeepSeek AI 配置" :bordered="false">
+      <a-form :model="form" layout="vertical" style="max-width: 600px">
+        <a-form-item label="API Key">
+          <a-input-password v-model:value="form.deepseekApiKey" placeholder="sk-..." />
+        </a-form-item>
+        <a-form-item label="API Base URL">
+          <a-input v-model:value="form.deepseekApiBase" placeholder="https://api.deepseek.com" />
+        </a-form-item>
+        <a-form-item label="Model">
+          <a-input v-model:value="form.deepseekModel" placeholder="deepseek-chat" />
+        </a-form-item>
+        <a-form-item>
+          <a-button type="primary" :loading="saving" @click="handleSave">保存 DeepSeek 配置</a-button>
+        </a-form-item>
+      </a-form>
+    </a-card>
   </div>
 </template>
 
 <script setup>
 import { reactive, ref, onMounted } from 'vue';
-import { NCard, NForm, NFormItem, NInput, NButton, useMessage } from 'naive-ui';
 import admin from '../api/admin';
-
-const message = useMessage();
+import { message } from 'ant-design-vue';
 
 const form = reactive({
   deepseekApiKey: '',
@@ -75,9 +68,3 @@ onMounted(async () => {
   }
 });
 </script>
-
-<style scoped>
-.form-block {
-  max-width: 600px;
-}
-</style>

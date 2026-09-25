@@ -1,212 +1,156 @@
 <template>
   <div class="sensitive-word-manage">
     <!-- 统计卡片 -->
-    <n-grid cols="2 s:3 l:24" responsive="screen" :x-gap="12" :y-gap="12" class="mb-card">
-      <n-gi span="1 s:1 l:3">
-        <n-card size="small">
-          <n-statistic label="词库总数">{{ stats.total }}</n-statistic>
-        </n-card>
-      </n-gi>
-      <n-gi span="1 s:1 l:3">
-        <n-card size="small">
-          <n-statistic label="已启用">
-            <span style="color: var(--success)">{{ stats.enabled }}</span>
-          </n-statistic>
-        </n-card>
-      </n-gi>
-      <n-gi span="1 s:1 l:3">
-        <n-card size="small">
-          <n-statistic label="已停用">{{ stats.total - stats.enabled }}</n-statistic>
-        </n-card>
-      </n-gi>
-      <n-gi span="2 s:1 l:7">
-        <n-card size="small">
-          <n-statistic label="匹配引擎">
-            <span
-              :style="{ color: stats.engine?.loaded ? 'var(--success)' : 'var(--danger)', fontSize: '16px' }"
-            >
-              {{ stats.engine?.loaded ? '运行中' : '未加载' }}
-            </span>
-          </n-statistic>
+    <a-row :gutter="[12, 12]" style="margin-bottom: 16px">
+      <a-col :xs="8" :md="3">
+        <a-card size="small"><a-statistic title="词库总数" :value="stats.total" /></a-card>
+      </a-col>
+      <a-col :xs="8" :md="3">
+        <a-card size="small"><a-statistic title="已启用" :value="stats.enabled" :value-style="{ color: '#52c41a' }" /></a-card>
+      </a-col>
+      <a-col :xs="8" :md="3">
+        <a-card size="small"><a-statistic title="已停用" :value="stats.total - stats.enabled" /></a-card>
+      </a-col>
+      <a-col :xs="16" :md="7">
+        <a-card size="small">
+          <a-statistic title="匹配引擎" :value="stats.engine?.loaded ? '运行中' : '未加载'"
+                       :value-style="{ color: stats.engine?.loaded ? '#52c41a' : '#cf1322', fontSize: '16px' }" />
           <div class="muted small mt-1">已加载 {{ stats.engine?.wordCount ?? 0 }} 词</div>
-        </n-card>
-      </n-gi>
-      <n-gi span="2 s:3 l:8">
-        <n-card size="small">
+        </a-card>
+      </a-col>
+      <a-col :xs="24" :md="8">
+        <a-card size="small">
           <div class="muted small">预设词库 {{ stats.preset }} · 自定义 {{ stats.custom }}</div>
-          <n-flex class="mt-1" wrap :size="[8, 8]">
-            <n-button type="primary" size="small" @click="showAdd = true">添加敏感词</n-button>
-            <n-popconfirm @positive-click="doImport">
-              <template #trigger>
-                <n-button size="small" :loading="importing">重新导入词库</n-button>
-              </template>
-              重新导入预设词库？只补齐缺失词，不影响已有词的启停状态。
-            </n-popconfirm>
-            <n-popconfirm @positive-click="doClear">
-              <template #trigger>
-                <n-button type="error" secondary size="small" :loading="clearing">清空词库</n-button>
-              </template>
-              确认清空词库？将删除全部预设与自定义敏感词，清空后可重新导入。
-            </n-popconfirm>
-            <n-button size="small" @click="showTest = true">匹配测试</n-button>
-          </n-flex>
-        </n-card>
-      </n-gi>
-    </n-grid>
+          <div class="mt-1">
+            <a-space wrap :size="[8, 8]">
+              <a-button type="primary" size="small" @click="showAdd = true">添加敏感词</a-button>
+              <a-popconfirm title="重新导入预设词库？只补齐缺失词，不影响已有词的启停状态。" @confirm="doImport">
+                <a-button size="small" :loading="importing">重新导入词库</a-button>
+              </a-popconfirm>
+              <a-popconfirm
+                title="确定清空词库？将删除全部预设与自定义敏感词，清空后可重新导入。"
+                ok-text="确认清空"
+                cancel-text="取消"
+                @confirm="doClear"
+              >
+                <a-button danger size="small" :loading="clearing">清空词库</a-button>
+              </a-popconfirm>
+              <a-button size="small" @click="showTest = true">匹配测试</a-button>
+            </a-space>
+          </div>
+        </a-card>
+      </a-col>
+    </a-row>
 
     <!-- 筛选栏 -->
-    <n-card class="mb-card">
+    <a-card :bordered="false" style="margin-bottom: 16px">
       <!-- 筛选栏：flex 自动换行，避免下拉框被挤压截断 -->
       <div class="filter-bar">
-        <n-select
-          v-model:value="filterCategory"
-          placeholder="分类"
-          clearable
-          filterable
-          :options="categoryOptions"
-          class="filter-select filter-select-wide"
-          @update:value="handleSearch"
-        />
-        <n-select
-          v-model:value="filterSource"
-          placeholder="来源"
-          clearable
-          class="filter-select"
-          :options="sourceOptions"
-          @update:value="handleSearch"
-        />
-        <n-select
-          v-model:value="filterEnabled"
-          placeholder="状态"
-          clearable
-          class="filter-select"
-          :options="enabledOptions"
-          @update:value="handleSearch"
-        />
-        <n-input
-          v-model:value="searchKeyword"
-          placeholder="搜索敏感词"
-          clearable
-          class="filter-search"
-          @keyup.enter="handleSearch"
-          @clear="handleSearch"
-        />
-        <n-flex class="filter-actions">
-          <n-button type="primary" @click="handleSearch">查询</n-button>
-          <n-button @click="handleReset">重置</n-button>
-        </n-flex>
+        <a-select v-model:value="filterCategory" placeholder="分类" allow-clear show-search
+                  :options="categoryOptions" class="filter-select filter-select-wide" @change="handleSearch" />
+        <a-select v-model:value="filterSource" placeholder="来源" allow-clear class="filter-select" @change="handleSearch">
+          <a-select-option value="preset">预设词库</a-select-option>
+          <a-select-option value="custom">自定义</a-select-option>
+        </a-select>
+        <a-select v-model:value="filterEnabled" placeholder="状态" allow-clear class="filter-select" @change="handleSearch">
+          <a-select-option value="true">已启用</a-select-option>
+          <a-select-option value="false">已停用</a-select-option>
+        </a-select>
+        <a-input-search v-model:value="searchKeyword" placeholder="搜索敏感词" allow-clear
+                        class="filter-search" @search="handleSearch" @press-enter="handleSearch" />
+        <a-space class="filter-actions">
+          <a-button type="primary" @click="handleSearch">查询</a-button>
+          <a-button @click="handleReset">重置</a-button>
+        </a-space>
       </div>
-    </n-card>
+    </a-card>
 
     <!-- 数据表格 -->
-    <n-card>
-      <n-data-table
+    <a-card :bordered="false">
+      <a-table
         :columns="columns"
-        :data="words"
+        :data-source="words"
         :loading="loading"
         :pagination="pagination"
         row-key="id"
-        size="small"
-        @update:page="handlePageChange"
-        @update:page-size="handlePageSizeChange"
-      />
-    </n-card>
+        size="middle"
+        @change="handleTableChange"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'word'">
+            <span class="word-text">{{ record.word }}</span>
+          </template>
+          <template v-if="column.key === 'category'">
+            <a-tag color="blue">{{ record.category }}</a-tag>
+          </template>
+          <template v-if="column.key === 'source'">
+            <a-tag :color="record.source === 'preset' ? 'purple' : 'green'">
+              {{ record.source === 'preset' ? '预设词库' : '自定义' }}
+            </a-tag>
+          </template>
+          <template v-if="column.key === 'enabled'">
+            <a-switch :checked="record.enabled" size="small"
+                      :loading="togglingId === record.id"
+                      @change="(checked) => toggleEnabled(record, checked)" />
+          </template>
+          <template v-if="column.key === 'created_at'">
+            {{ record.createdAt ? new Date(record.createdAt).toLocaleString() : '-' }}
+          </template>
+          <template v-if="column.key === 'action'">
+            <a-space>
+              <a-button type="link" size="small" @click="openEdit(record)">编辑</a-button>
+              <a-popconfirm title="确定删除该敏感词吗？" ok-text="删除" cancel-text="取消" @confirm="removeWord(record.id)">
+                <a-button type="link" size="small" danger>删除</a-button>
+              </a-popconfirm>
+            </a-space>
+          </template>
+        </template>
+      </a-table>
+    </a-card>
 
     <!-- 添加敏感词弹窗 -->
-    <n-modal
-      v-model:show="showAdd"
-      preset="dialog"
-      title="添加敏感词"
-      positive-text="确定"
-      negative-text="取消"
-      :loading="saving"
-      @positive-click="doAdd"
-    >
-      <n-form label-placement="top">
-        <n-form-item label="敏感词（每行一个，支持中英文逗号分隔批量添加）">
-          <n-input
-            v-model:value="addWords"
-            type="textarea"
-            :rows="6"
-            placeholder="敏感词1&#10;敏感词2"
-          />
-        </n-form-item>
-        <n-form-item label="分类">
-          <n-input v-model:value="addCategory" placeholder="默认：自定义" clearable />
-        </n-form-item>
-      </n-form>
-    </n-modal>
+    <a-modal v-model:open="showAdd" title="添加敏感词" @ok="doAdd" :confirm-loading="saving">
+      <a-form layout="vertical">
+        <a-form-item label="敏感词（每行一个，支持中英文逗号分隔批量添加）">
+          <a-textarea v-model:value="addWords" :rows="6" placeholder="敏感词1&#10;敏感词2" />
+        </a-form-item>
+        <a-form-item label="分类">
+          <a-input v-model:value="addCategory" placeholder="默认：自定义" allow-clear />
+        </a-form-item>
+      </a-form>
+    </a-modal>
 
     <!-- 编辑弹窗 -->
-    <n-modal
-      v-model:show="showEdit"
-      preset="dialog"
-      title="编辑敏感词"
-      positive-text="确定"
-      negative-text="取消"
-      :loading="saving"
-      @positive-click="doEdit"
-    >
-      <n-form label-placement="top">
-        <n-form-item label="敏感词">
-          <n-input v-model:value="editWord" />
-        </n-form-item>
-        <n-form-item label="分类">
-          <n-input v-model:value="editCategory" />
-        </n-form-item>
-        <n-form-item label="启用">
-          <n-switch v-model:value="editEnabled" />
-        </n-form-item>
-      </n-form>
-    </n-modal>
+    <a-modal v-model:open="showEdit" title="编辑敏感词" @ok="doEdit" :confirm-loading="saving">
+      <a-form layout="vertical">
+        <a-form-item label="敏感词">
+          <a-input v-model:value="editWord" />
+        </a-form-item>
+        <a-form-item label="分类">
+          <a-input v-model:value="editCategory" />
+        </a-form-item>
+        <a-form-item label="启用">
+          <a-switch v-model:checked="editEnabled" />
+        </a-form-item>
+      </a-form>
+    </a-modal>
 
     <!-- 匹配测试弹窗 -->
-    <n-modal v-model:show="showTest" preset="card" title="匹配测试" style="width: 520px; max-width: 92vw">
-      <n-input
-        v-model:value="testText"
-        type="textarea"
-        :rows="4"
-        placeholder="输入一段文本测试是否命中敏感词"
-      />
+    <a-modal v-model:open="showTest" title="匹配测试" :footer="null">
+      <a-textarea v-model:value="testText" :rows="4" placeholder="输入一段文本测试是否命中敏感词" />
       <div class="mt-2">
-        <n-button type="primary" size="small" :loading="testing" @click="doTest">检测</n-button>
+        <a-button type="primary" size="small" :loading="testing" @click="doTest">检测</a-button>
       </div>
-      <n-alert
-        v-if="testResult !== null"
-        class="mt-2"
-        :type="testResult.hit ? 'error' : 'success'"
-        :show-icon="true"
-      >
-        {{ testResult.hit ? `命中敏感词（分类：${testResult.category || '未知'}）` : '未命中敏感词' }}
-      </n-alert>
-    </n-modal>
+      <a-alert v-if="testResult !== null" class="mt-2" :type="testResult.hit ? 'error' : 'success'"
+               :message="testResult.hit ? `命中敏感词（分类：${testResult.category || '未知'}）` : '未命中敏感词'" show-icon />
+    </a-modal>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, h, onMounted } from 'vue';
-import {
-  NGrid,
-  NGi,
-  NCard,
-  NStatistic,
-  NFlex,
-  NButton,
-  NPopconfirm,
-  NSelect,
-  NInput,
-  NDataTable,
-  NModal,
-  NForm,
-  NFormItem,
-  NSwitch,
-  NTag,
-  NAlert,
-  useMessage,
-} from 'naive-ui';
+import { ref, computed, onMounted } from 'vue';
 import admin from '../api/admin';
-
-const message = useMessage();
+import { message } from 'ant-design-vue';
 
 // ====== 数据 ======
 const words = ref([]);
@@ -215,18 +159,9 @@ const currentPage = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
 const searchKeyword = ref('');
-const filterCategory = ref(null);
-const filterSource = ref(null);
-const filterEnabled = ref(null);
-
-const sourceOptions = [
-  { label: '预设词库', value: 'preset' },
-  { label: '自定义', value: 'custom' },
-];
-const enabledOptions = [
-  { label: '已启用', value: 'true' },
-  { label: '已停用', value: 'false' },
-];
+const filterCategory = ref(undefined);
+const filterSource = ref(undefined);
+const filterEnabled = ref(undefined);
 
 const stats = ref({ total: 0, enabled: 0, preset: 0, custom: 0, engine: null, categories: [] });
 
@@ -252,94 +187,22 @@ const togglingId = ref(null);
 
 // ====== 表格列定义 ======
 const columns = [
-  { title: 'ID', key: 'id', width: 70 },
-  {
-    title: '敏感词',
-    key: 'word',
-    ellipsis: { tooltip: true },
-    render(row) {
-      return h('span', { class: 'word-text' }, row.word);
-    },
-  },
-  {
-    title: '分类',
-    key: 'category',
-    width: 160,
-    render(row) {
-      return h(NTag, { type: 'info', size: 'small', bordered: false }, { default: () => row.category });
-    },
-  },
-  {
-    title: '来源',
-    key: 'source',
-    width: 100,
-    render(row) {
-      return h(
-        NTag,
-        { type: row.source === 'preset' ? 'warning' : 'success', size: 'small', bordered: false },
-        { default: () => (row.source === 'preset' ? '预设词库' : '自定义') }
-      );
-    },
-  },
-  {
-    title: '启用',
-    key: 'enabled',
-    width: 80,
-    align: 'center',
-    render(row) {
-      return h(NSwitch, {
-        value: row.enabled,
-        size: 'small',
-        loading: togglingId.value === row.id,
-        'onUpdate:value': (checked) => toggleEnabled(row, checked),
-      });
-    },
-  },
-  {
-    title: '添加时间',
-    key: 'created_at',
-    width: 170,
-    render(row) {
-      return row.createdAt ? new Date(row.createdAt).toLocaleString() : '-';
-    },
-  },
-  {
-    title: '操作',
-    key: 'action',
-    width: 140,
-    render(row) {
-      return h('div', { class: 'action-cell' }, [
-        h(
-          NButton,
-          { quaternary: true, type: 'primary', size: 'small', onClick: () => openEdit(row) },
-          { default: () => '编辑' }
-        ),
-        h(
-          NPopconfirm,
-          { onPositiveClick: () => removeWord(row.id) },
-          {
-            trigger: () =>
-              h(
-                NButton,
-                { quaternary: true, type: 'error', size: 'small' },
-                { default: () => '删除' }
-              ),
-            default: () => '确定删除该敏感词吗？',
-          }
-        ),
-      ]);
-    },
-  },
+  { title: 'ID', dataIndex: 'id', key: 'id', width: 70 },
+  { title: '敏感词', dataIndex: 'word', key: 'word', ellipsis: true },
+  { title: '分类', key: 'category', width: 160 },
+  { title: '来源', key: 'source', width: 100 },
+  { title: '启用', key: 'enabled', width: 80, align: 'center' },
+  { title: '添加时间', key: 'created_at', width: 170 },
+  { title: '操作', key: 'action', width: 130 },
 ];
 
 // ====== 分页 ======
 const pagination = computed(() => ({
-  page: currentPage.value,
+  current: currentPage.value,
   pageSize: pageSize.value,
-  itemCount: total.value,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50, 100],
-  prefix: ({ itemCount }) => `共 ${itemCount} 条`,
+  total: total.value,
+  showSizeChanger: true,
+  showTotal: (t) => `共 ${t} 条`,
 }));
 
 const categoryOptions = computed(() =>
@@ -384,21 +247,16 @@ function handleSearch() {
 
 function handleReset() {
   searchKeyword.value = '';
-  filterCategory.value = null;
-  filterSource.value = null;
-  filterEnabled.value = null;
+  filterCategory.value = undefined;
+  filterSource.value = undefined;
+  filterEnabled.value = undefined;
   currentPage.value = 1;
   loadWords();
 }
 
-function handlePageChange(page) {
-  currentPage.value = page;
-  loadWords();
-}
-
-function handlePageSizeChange(pageSizeVal) {
-  pageSize.value = pageSizeVal;
-  currentPage.value = 1;
+function handleTableChange(p) {
+  currentPage.value = p.current;
+  pageSize.value = p.pageSize;
   loadWords();
 }
 
@@ -406,7 +264,7 @@ function handlePageSizeChange(pageSizeVal) {
 async function doAdd() {
   if (!addWords.value.trim()) {
     message.warning('请输入敏感词');
-    return false;
+    return;
   }
   saving.value = true;
   try {
@@ -421,7 +279,6 @@ async function doAdd() {
   } finally {
     saving.value = false;
   }
-  return true;
 }
 
 function openEdit(record) {
@@ -449,7 +306,6 @@ async function doEdit() {
   } finally {
     saving.value = false;
   }
-  return true;
 }
 
 async function toggleEnabled(record, checked) {
@@ -531,27 +387,13 @@ onMounted(() => {
   height: 100%;
 }
 .muted {
-  color: var(--text-3);
+  color: #bfbfbf;
 }
 .small {
   font-size: 12px;
 }
-.mt-1 {
-  margin-top: 4px;
-}
-.mt-2 {
-  margin-top: 8px;
-}
-.mb-card {
-  margin-bottom: 16px;
-}
 .word-text {
   font-family: monospace;
-}
-.action-cell {
-  display: flex;
-  align-items: center;
-  gap: 2px;
 }
 .filter-bar {
   display: flex;

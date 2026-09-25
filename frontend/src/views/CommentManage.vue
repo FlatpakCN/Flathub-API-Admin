@@ -1,74 +1,133 @@
 <template>
   <div class="comment-manage">
     <!-- 筛选栏 -->
-    <n-card class="mb-card">
+    <a-card :bordered="false" style="margin-bottom: 16px">
       <!-- 筛选栏：flex 自动换行，避免下拉框被挤压截断 -->
       <div class="filter-bar">
-        <n-select
+        <a-select
           v-model:value="filterTargetType"
           placeholder="评论对象"
-          clearable
+          allow-clear
           class="filter-select"
-          :options="targetTypeOptions"
-          @update:value="handleSearch"
-        />
-        <n-select
+          @change="handleSearch"
+        >
+          <a-select-option value="distro">发行版配置</a-select-option>
+          <a-select-option value="docs">文档</a-select-option>
+          <a-select-option value="app">应用详情</a-select-option>
+        </a-select>
+        <a-select
           v-model:value="filterStatus"
           placeholder="状态"
-          clearable
+          allow-clear
           class="filter-select"
-          :options="statusOptions"
-          @update:value="handleSearch"
-        />
-        <n-input
+          @change="handleSearch"
+        >
+          <a-select-option value="visible">显示中</a-select-option>
+          <a-select-option value="hidden">已隐藏</a-select-option>
+        </a-select>
+        <a-input-search
           v-model:value="searchKeyword"
           placeholder="搜索内容 / 评论者"
-          clearable
+          allow-clear
           class="filter-search"
-          @keyup.enter="handleSearch"
-          @clear="handleSearch"
+          @search="handleSearch"
+          @press-enter="handleSearch"
         />
-        <n-flex class="filter-actions">
-          <n-button type="primary" @click="handleSearch">查询</n-button>
-          <n-button @click="handleReset">重置</n-button>
-        </n-flex>
+        <a-space class="filter-actions">
+          <a-button type="primary" @click="handleSearch">查询</a-button>
+          <a-button @click="handleReset">重置</a-button>
+        </a-space>
       </div>
-    </n-card>
+    </a-card>
 
     <!-- 数据表格 -->
-    <n-card>
-      <n-data-table
+    <a-card :bordered="false">
+      <a-table
         :columns="columns"
-        :data="comments"
+        :data-source="comments"
         :loading="loading"
         :pagination="pagination"
         row-key="id"
-        @update:page="handlePageChange"
-        @update:page-size="handlePageSizeChange"
-        size="small"
-        :scroll-x="1100"
-      />
-    </n-card>
+        @change="handleTableChange"
+        size="middle"
+        :scroll="{ x: 1100 }"
+      >
+        <template #bodyCell="{ column, record }">
+          <!-- 评论对象 -->
+          <template v-if="column.key === 'target'">
+            <a-tag :color="targetTypeColor(record.targetType)">{{ targetTypeLabel(record.targetType) }}</a-tag>
+            <span class="target-key" :title="record.targetKey">{{ record.targetKey }}</span>
+          </template>
+          <!-- 作者 -->
+          <template v-if="column.key === 'author'">
+            <span>{{ record.author?.displayName || record.author?.username || '-' }}</span>
+            <div v-if="record.author?.email" class="muted small">{{ record.author.email }}</div>
+          </template>
+          <!-- 内容 -->
+          <template v-if="column.key === 'content'">
+            <a-tooltip :title="record.content" placement="topLeft">
+              <div class="comment-content">
+                <a-tag v-if="record.parentId" class="mr-1">回复</a-tag>{{ record.content }}
+              </div>
+            </a-tooltip>
+          </template>
+          <!-- 状态 -->
+          <template v-if="column.key === 'status'">
+            <a-badge :status="record.status === 'visible' ? 'success' : 'default'"
+                     :text="record.status === 'visible' ? '显示中' : '已隐藏'" />
+          </template>
+          <!-- 置顶 -->
+          <template v-if="column.key === 'is_pinned'">
+            <a-tag v-if="record.isPinned" color="gold">置顶</a-tag>
+            <span v-else class="muted">-</span>
+          </template>
+          <!-- 时间 -->
+          <template v-if="column.key === 'created_at'">
+            {{ record.createdAt ? new Date(record.createdAt).toLocaleString() : '-' }}
+          </template>
+          <!-- 操作 -->
+          <template v-if="column.key === 'action'">
+            <a-space>
+              <a-button
+                type="link" size="small" danger
+                v-if="record.status === 'visible'"
+                @click="setStatus(record, 'hidden')"
+              >隐藏</a-button>
+              <a-button
+                type="link" size="small"
+                v-else
+                @click="setStatus(record, 'visible')"
+              >恢复</a-button>
+              <a-button
+                v-if="!record.parentId && !record.isPinned"
+                type="link" size="small"
+                @click="setPin(record, true)"
+              >置顶</a-button>
+              <a-button
+                v-else-if="!record.parentId && record.isPinned"
+                type="link" size="small"
+                @click="setPin(record, false)"
+              >取消置顶</a-button>
+              <a-popconfirm
+                title="确定删除该评论吗？其下的回复也会一并删除。"
+                ok-text="确认删除"
+                cancel-text="取消"
+                @confirm="removeComment(record.id)"
+              >
+                <a-button type="link" size="small" danger>删除</a-button>
+              </a-popconfirm>
+            </a-space>
+          </template>
+        </template>
+      </a-table>
+    </a-card>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, h, onMounted } from 'vue';
-import {
-  NCard,
-  NSelect,
-  NInput,
-  NButton,
-  NFlex,
-  NTag,
-  NDataTable,
-  NPopconfirm,
-  NTooltip,
-  useMessage,
-} from 'naive-ui';
+import { ref, computed, onMounted } from 'vue';
 import admin from '../api/admin';
-
-const message = useMessage();
+import { message } from 'ant-design-vue';
 
 // ====== 数据 ======
 const comments = ref([]);
@@ -77,185 +136,36 @@ const currentPage = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
 const searchKeyword = ref('');
-const filterStatus = ref(null);
-const filterTargetType = ref(null);
-
-const targetTypeOptions = [
-  { label: '发行版配置', value: 'distro' },
-  { label: '文档', value: 'docs' },
-  { label: '应用详情', value: 'app' },
-];
-const statusOptions = [
-  { label: '显示中', value: 'visible' },
-  { label: '已隐藏', value: 'hidden' },
-];
+const filterStatus = ref(undefined);
+const filterTargetType = ref(undefined);
 
 // ====== 表格列定义 ======
 const columns = [
-  { title: 'ID', key: 'id', width: 70 },
-  {
-    title: '评论对象',
-    key: 'target',
-    width: 200,
-    ellipsis: { tooltip: true },
-    render(row) {
-      return h('span', { class: 'target-cell' }, [
-        h(
-          NTag,
-          { type: targetTypeTagType(row.targetType), size: 'small', bordered: false },
-          { default: () => targetTypeLabel(row.targetType) }
-        ),
-        h('span', { class: 'target-key', title: row.targetKey }, row.targetKey),
-      ]);
-    },
-  },
-  {
-    title: '评论者',
-    key: 'author',
-    width: 160,
-    render(row) {
-      const name = row.author?.displayName || row.author?.username || '-';
-      const children = [h('div', null, name)];
-      if (row.author?.email) {
-        children.push(h('div', { class: 'muted small' }, row.author.email));
-      }
-      return h('div', null, children);
-    },
-  },
-  {
-    title: '内容',
-    key: 'content',
-    ellipsis: { tooltip: false },
-    render(row) {
-      return h(
-        NTooltip,
-        { placement: 'top-left', trigger: 'hover', style: 'max-width: 480px' },
-        {
-          trigger: () =>
-            h('div', { class: 'comment-content' }, [
-              row.parentId
-                ? h(NTag, { size: 'small', bordered: false, class: 'mr-1' }, { default: () => '回复' })
-                : null,
-              row.content,
-            ]),
-          default: () => row.content,
-        }
-      );
-    },
-  },
-  {
-    title: '状态',
-    key: 'status',
-    width: 100,
-    render(row) {
-      return h(
-        NTag,
-        { type: row.status === 'visible' ? 'success' : 'default', size: 'small', bordered: false },
-        { default: () => (row.status === 'visible' ? '显示中' : '已隐藏') }
-      );
-    },
-  },
-  {
-    title: '置顶',
-    key: 'is_pinned',
-    width: 80,
-    align: 'center',
-    render(row) {
-      if (row.isPinned) {
-        return h(
-          NTag,
-          { type: 'warning', size: 'small', bordered: false },
-          { default: () => '置顶' }
-        );
-      }
-      return h('span', { class: 'muted' }, '-');
-    },
-  },
-  {
-    title: '发表时间',
-    key: 'created_at',
-    width: 170,
-    render(row) {
-      return row.createdAt ? new Date(row.createdAt).toLocaleString() : '-';
-    },
-  },
-  {
-    title: '操作',
-    key: 'action',
-    fixed: 'right',
-    width: 210,
-    render(row) {
-      const btns = [];
-      if (row.status === 'visible') {
-        btns.push(
-          h(
-            NButton,
-            { type: 'error', quaternary: true, size: 'small', onClick: () => setStatus(row, 'hidden') },
-            { default: () => '隐藏' }
-          )
-        );
-      } else {
-        btns.push(
-          h(
-            NButton,
-            { quaternary: true, size: 'small', type: 'primary', onClick: () => setStatus(row, 'visible') },
-            { default: () => '恢复' }
-          )
-        );
-      }
-      if (!row.parentId) {
-        btns.push(
-          row.isPinned
-            ? h(
-                NButton,
-                { quaternary: true, size: 'small', type: 'primary', onClick: () => setPin(row, false) },
-                { default: () => '取消置顶' }
-              )
-            : h(
-                NButton,
-                { quaternary: true, size: 'small', type: 'primary', onClick: () => setPin(row, true) },
-                { default: () => '置顶' }
-              )
-        );
-      }
-      btns.push(
-        h(
-          NPopconfirm,
-          {
-            onPositiveClick: () => removeComment(row.id),
-          },
-          {
-            trigger: () =>
-              h(
-                NButton,
-                { type: 'error', quaternary: true, size: 'small' },
-                { default: () => '删除' }
-              ),
-            default: () => '确定删除该评论吗？其下的回复也会一并删除。',
-          }
-        )
-      );
-      return h('div', { class: 'action-cell' }, btns);
-    },
-  },
+  { title: 'ID', dataIndex: 'id', key: 'id', width: 70 },
+  { title: '评论对象', key: 'target', width: 200, ellipsis: true },
+  { title: '评论者', key: 'author', width: 160 },
+  { title: '内容', dataIndex: 'content', key: 'content', ellipsis: true },
+  { title: '状态', key: 'status', width: 100 },
+  { title: '置顶', key: 'is_pinned', width: 80, align: 'center' },
+  { title: '发表时间', key: 'created_at', width: 170 },
+  { title: '操作', key: 'action', fixed: 'right', width: 200 },
 ];
 
 // ====== 分页 ======
 const pagination = computed(() => ({
-  page: currentPage.value,
+  current: currentPage.value,
   pageSize: pageSize.value,
-  itemCount: total.value,
-  showSizePicker: true,
-  pageSizes: [10, 20, 50, 100],
-  prefix: ({ itemCount }) => `共 ${itemCount} 条`,
+  total: total.value,
+  showSizeChanger: true,
+  showTotal: (t) => `共 ${t} 条`,
 }));
 
 // ====== 对象类型展示 ======
 function targetTypeLabel(type) {
   return { distro: '发行版', docs: '文档', app: '应用' }[type] || type;
 }
-function targetTypeTagType(type) {
-  return { distro: 'info', docs: 'success', app: 'warning' }[type] || 'default';
+function targetTypeColor(type) {
+  return { distro: 'blue', docs: 'green', app: 'purple' }[type] || 'default';
 }
 
 // ====== 加载数据 ======
@@ -286,20 +196,15 @@ function handleSearch() {
 
 function handleReset() {
   searchKeyword.value = '';
-  filterStatus.value = null;
-  filterTargetType.value = null;
+  filterStatus.value = undefined;
+  filterTargetType.value = undefined;
   currentPage.value = 1;
   loadComments();
 }
 
-function handlePageChange(page) {
-  currentPage.value = page;
-  loadComments();
-}
-
-function handlePageSizeChange(pageSizeVal) {
-  pageSize.value = pageSizeVal;
-  currentPage.value = 1;
+function handleTableChange(pagination) {
+  currentPage.value = pagination.current;
+  pageSize.value = pagination.pageSize;
   loadComments();
 }
 
@@ -342,31 +247,21 @@ onMounted(loadComments);
   height: 100%;
 }
 .muted {
-  color: var(--text-3);
+  color: #bfbfbf;
 }
 .small {
   font-size: 12px;
 }
-.target-cell {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
 .target-key {
+  margin-left: 6px;
   font-size: 12px;
-  color: var(--text-3);
+  color: #666;
 }
 .comment-content {
   max-width: 420px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.action-cell {
-  display: flex;
-  align-items: center;
-  gap: 2px;
 }
 .filter-bar {
   display: flex;

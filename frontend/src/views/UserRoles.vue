@@ -1,145 +1,162 @@
 <template>
   <div class="user-roles">
     <!-- 操作栏 -->
-    <n-card class="mb-card">
-      <n-flex justify="space-between" align="center">
-        <n-flex align="center">
-          <span class="section-label">角色列表</span>
-          <n-tag v-if="roles.length" size="small" :bordered="false">{{ roles.length }} 个角色</n-tag>
-        </n-flex>
-        <n-button type="primary" @click="openCreateModal">
-          <template #icon>
-            <n-icon><plus-outlined /></n-icon>
-          </template>
-          新建角色
-        </n-button>
-      </n-flex>
-    </n-card>
+    <a-card :bordered="false" style="margin-bottom: 16px">
+      <a-row justify="space-between" align="middle">
+        <a-col>
+          <a-space>
+            <span style="font-size: 15px; font-weight: 500;">角色列表</span>
+            <a-tag v-if="roles.length">{{ roles.length }} 个角色</a-tag>
+          </a-space>
+        </a-col>
+        <a-col>
+          <a-button type="primary" @click="openCreateModal">
+            <template #icon><plus-outlined /></template>
+            新建角色
+          </a-button>
+        </a-col>
+      </a-row>
+    </a-card>
 
     <!-- 角色表格（全宽） -->
-    <n-card class="table-card">
-      <n-data-table
+    <a-card :bordered="false" class="table-card">
+      <a-table
         :columns="columns"
-        :data="roles"
+        :data-source="roles"
         :loading="loading"
         row-key="id"
-        size="small"
-        :pagination="{ pageSize: 50 }"
-        :max-height="'calc(100vh - 280px)'"
-        :scroll-x="700"
-      />
-    </n-card>
+        size="middle"
+        :pagination="{ pageSize: 50, hideOnSinglePage: true }"
+        :scroll="{ y: 'calc(100vh - 280px)' }"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'is_system'">
+            <a-tag v-if="record.is_system" color="orange">系统</a-tag>
+            <span v-else class="muted">自定义</span>
+          </template>
+          <template v-if="column.key === 'user_count'">
+            <a-badge :count="record.user_count" :overflow-count="999" :show-zero="true" />
+          </template>
+          <template v-if="column.key === 'created_at'">
+            {{ record.created_at ? new Date(record.created_at).toLocaleDateString() : '-' }}
+          </template>
+          <template v-if="column.key === 'action'">
+            <a-space v-if="record.name !== '超级管理员'">
+              <a-button type="link" size="small" @click.stop="openPermissionModal(record)">权限</a-button>
+              <a-button type="link" size="small" @click.stop="openEditModal(record)">编辑</a-button>
+              <a-popconfirm
+                title="确定要删除此角色吗？"
+                ok-text="确认删除"
+                cancel-text="取消"
+                @confirm.stop="handleDelete(record)"
+              >
+                <a-button
+                  type="link"
+                  size="small"
+                  danger
+                  @click.stop
+                >
+                  删除
+                </a-button>
+              </a-popconfirm>
+            </a-space>
+          </template>
+        </template>
+      </a-table>
+    </a-card>
 
     <!-- 权限分配 Modal -->
-    <n-modal
-      v-model:show="permModalVisible"
-      preset="dialog"
+    <a-modal
+      v-model:open="permModalVisible"
       :title="permEditingRole ? `权限分配 — ${permEditingRole.name}` : '权限分配'"
-      positive-text="保存权限"
-      negative-text="关闭"
-      :loading="savingPermissions"
-      style="width: 680px; max-width: 92vw"
-      @positive-click="savePermissions"
+      :confirm-loading="savingPermissions"
+      :width="680"
+      @ok="savePermissions"
+      ok-text="保存权限"
+      cancel-text="关闭"
+      destroy-on-close
     >
       <!-- 系统角色 -->
       <div v-if="permEditingRole?.is_system">
-        <n-alert type="info" :show-icon="true">
-          <template #header>系统内置角色</template>
-          超级管理员拥有全部权限，无需手动分配。此角色不可删除。
-        </n-alert>
+        <a-alert
+          type="info"
+          show-icon
+          message="系统内置角色"
+          description="超级管理员拥有全部权限，无需手动分配。此角色不可删除。"
+          :closable="false"
+        />
       </div>
       <!-- 自定义角色 -->
       <template v-else>
         <div v-if="loadingPermissions" style="text-align: center; padding: 40px">
-          <n-spin size="medium" />
+          <a-spin />
         </div>
         <template v-else>
-          <n-flex class="mb-2">
-            <n-button size="small" @click="toggleSelectAll">
+          <a-space style="margin-bottom: 12px">
+            <a-button size="small" @click="toggleSelectAll">
               {{ allSelected ? '取消全选' : '全选' }}
-            </n-button>
-          </n-flex>
+            </a-button>
+          </a-space>
           <div v-for="group in permissionGroups" :key="group.group_name" class="perm-group">
             <div class="perm-group-title">{{ group.group_name || '其他' }}</div>
-            <n-checkbox-group v-model:value="selectedPermissionIds">
-              <n-grid cols="1 s:2 m:3" responsive="screen" :x-gap="8" :y-gap="8">
-                <n-gi v-for="perm in group.permissions" :key="perm.id">
-                  <n-checkbox :value="perm.id">
-                    <n-tooltip v-if="perm.description" trigger="hover">
-                      <template #trigger>
-                        {{ perm.display_name || perm.name }}
-                      </template>
-                      {{ perm.description }}
-                    </n-tooltip>
-                    <template v-else>{{ perm.display_name || perm.name }}</template>
-                  </n-checkbox>
-                </n-gi>
-              </n-grid>
-            </n-checkbox-group>
+            <a-checkbox-group v-model:value="selectedPermissionIds">
+              <a-row :gutter="[8, 8]">
+                <a-col
+                  v-for="perm in group.permissions"
+                  :key="perm.id"
+                  :xs="24"
+                  :sm="12"
+                  :md="8"
+                >
+                  <a-checkbox :value="perm.id">
+                    <a-tooltip :title="perm.description || ''">
+                      {{ perm.display_name || perm.name }}
+                    </a-tooltip>
+                  </a-checkbox>
+                </a-col>
+              </a-row>
+            </a-checkbox-group>
           </div>
           <div v-if="permissionGroups.length === 0" class="perm-empty">
             暂无可用权限
           </div>
         </template>
       </template>
-    </n-modal>
+    </a-modal>
 
     <!-- 新建 / 编辑 Modal -->
-    <n-modal
-      v-model:show="modalVisible"
-      preset="dialog"
+    <a-modal
+      v-model:open="modalVisible"
       :title="isEditing ? '编辑角色' : '新建角色'"
-      positive-text="保存"
-      negative-text="取消"
-      :loading="modalLoading"
-      style="width: 420px; max-width: 92vw"
-      @positive-click="handleModalOk"
+      :confirm-loading="modalLoading"
+      @ok="handleModalOk"
+      ok-text="保存"
+      cancel-text="取消"
+      destroy-on-close
+      :width="420"
     >
-      <n-form ref="formRef" :model="form" :rules="rules" label-placement="top">
-        <n-form-item label="角色名称" path="name">
-          <n-input v-model:value="form.name" placeholder="如：编辑、审核员" :maxlength="50" />
-        </n-form-item>
-        <n-form-item label="描述" path="description">
-          <n-input
+      <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
+        <a-form-item label="角色名称" name="name">
+          <a-input v-model:value="form.name" placeholder="如：编辑、审核员" :maxlength="50" />
+        </a-form-item>
+        <a-form-item label="描述" name="description">
+          <a-textarea
             v-model:value="form.description"
-            type="textarea"
             placeholder="角色描述（选填）"
             :rows="3"
             :maxlength="200"
           />
-        </n-form-item>
-      </n-form>
-    </n-modal>
+        </a-form-item>
+      </a-form>
+    </a-modal>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, h, onMounted } from 'vue';
-import {
-  NCard,
-  NFlex,
-  NTag,
-  NButton,
-  NIcon,
-  NDataTable,
-  NModal,
-  NAlert,
-  NSpin,
-  NGrid,
-  NGi,
-  NCheckboxGroup,
-  NCheckbox,
-  NTooltip,
-  NForm,
-  NFormItem,
-  NInput,
-  NPopconfirm,
-  useMessage,
-} from 'naive-ui';
-import { PlusOutlined } from '@ant-design/icons-vue';
+import { ref, computed, onMounted } from 'vue';
 import admin from '../api/admin';
-
-const message = useMessage();
+import { message } from 'ant-design-vue';
+import { PlusOutlined } from '@ant-design/icons-vue';
 
 // ====== 角色列表 ======
 const roles = ref([]);
@@ -165,79 +182,20 @@ const form = ref({ ...defaultForm });
 
 const rules = {
   name: [
-    { required: true, message: '请输入角色名称', trigger: ['input', 'blur'] },
-    { max: 50, message: '名称不超过50个字符', trigger: ['input', 'blur'] },
+    { required: true, message: '请输入角色名称', trigger: 'blur' },
+    { max: 50, message: '名称不超过50个字符', trigger: 'blur' },
   ],
-  description: [{ max: 200, message: '描述不超过200个字符', trigger: ['input', 'blur'] }],
+  description: [{ max: 200, message: '描述不超过200个字符', trigger: 'blur' }],
 };
 
 // ====== 表格列 ======
 const columns = [
-  { title: '名称', key: 'name', width: 160, ellipsis: { tooltip: true } },
-  { title: '描述', key: 'description', ellipsis: { tooltip: true } },
-  {
-    title: '用户数',
-    key: 'user_count',
-    width: 80,
-    align: 'center',
-    render(row) {
-      return h('span', { class: 'user-count' }, row.user_count ?? 0);
-    },
-  },
-  {
-    title: '类型',
-    key: 'is_system',
-    width: 80,
-    align: 'center',
-    render(row) {
-      if (row.is_system) {
-        return h(NTag, { type: 'warning', size: 'small', bordered: false }, { default: () => '系统' });
-      }
-      return h('span', { class: 'muted' }, '自定义');
-    },
-  },
-  {
-    title: '创建时间',
-    key: 'created_at',
-    width: 110,
-    render(row) {
-      return row.created_at ? new Date(row.created_at).toLocaleDateString() : '-';
-    },
-  },
-  {
-    title: '操作',
-    key: 'action',
-    width: 150,
-    fixed: 'right',
-    render(row) {
-      if (row.name === '超级管理员') return null;
-      return h('div', { class: 'action-cell' }, [
-        h(
-          NButton,
-          { quaternary: true, type: 'primary', size: 'small', onClick: () => openPermissionModal(row) },
-          { default: () => '权限' }
-        ),
-        h(
-          NButton,
-          { quaternary: true, type: 'primary', size: 'small', onClick: () => openEditModal(row) },
-          { default: () => '编辑' }
-        ),
-        h(
-          NPopconfirm,
-          { onPositiveClick: () => handleDelete(row) },
-          {
-            trigger: () =>
-              h(
-                NButton,
-                { quaternary: true, type: 'error', size: 'small' },
-                { default: () => '删除' }
-              ),
-            default: () => '确定要删除此角色吗？',
-          }
-        ),
-      ]);
-    },
-  },
+  { title: '名称', dataIndex: 'name', key: 'name', width: 160 },
+  { title: '描述', dataIndex: 'description', key: 'description', ellipsis: true },
+  { title: '用户数', key: 'user_count', width: 80, align: 'center' },
+  { title: '类型', key: 'is_system', width: 80, align: 'center' },
+  { title: '创建时间', key: 'created_at', width: 110 },
+  { title: '操作', key: 'action', width: 140, fixed: 'right' },
 ];
 
 // ====== 权限按分组归类 ======
@@ -304,7 +262,7 @@ function toggleSelectAll() {
 }
 
 async function savePermissions() {
-  if (!permEditingRole.value || permEditingRole.value.is_system) return true;
+  if (!permEditingRole.value || permEditingRole.value.is_system) return;
   savingPermissions.value = true;
   try {
     await admin.updateRolePermissions({
@@ -317,7 +275,6 @@ async function savePermissions() {
   } finally {
     savingPermissions.value = false;
   }
-  return true;
 }
 
 // ====== 新建 / 编辑 ======
@@ -325,7 +282,6 @@ function openCreateModal() {
   isEditing.value = false;
   editingId.value = null;
   form.value = { ...defaultForm };
-  formRef.value?.restoreValidation();
   modalVisible.value = true;
 }
 
@@ -336,15 +292,14 @@ function openEditModal(record) {
     name: record.name,
     description: record.description || '',
   };
-  formRef.value?.restoreValidation();
   modalVisible.value = true;
 }
 
 async function handleModalOk() {
   try {
-    await formRef.value?.validate();
+    await formRef.value.validate();
   } catch {
-    return false;
+    return;
   }
 
   modalLoading.value = true;
@@ -369,7 +324,6 @@ async function handleModalOk() {
   } finally {
     modalLoading.value = false;
   }
-  return true;
 }
 
 // ====== 删除 ======
@@ -395,18 +349,20 @@ onMounted(() => {
   flex-direction: column;
 }
 .table-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.table-card :deep(.ant-card-body) {
   flex: 1;
-  min-height: 0;
+  padding: 0;
+  overflow: hidden;
 }
-.mb-card {
-  margin-bottom: 16px;
+.table-card :deep(.ant-table-wrapper) {
+  height: 100%;
 }
-.section-label {
-  font-size: 15px;
-  font-weight: 500;
-}
-.mb-2 {
-  margin-bottom: 12px;
+.table-card :deep(.ant-table) {
+  height: 100%;
 }
 .perm-group {
   margin-bottom: 20px;
@@ -414,26 +370,18 @@ onMounted(() => {
 .perm-group-title {
   font-weight: 600;
   font-size: 14px;
-  color: var(--text-1);
+  color: #333;
   padding: 4px 0 8px;
-  border-bottom: 1px solid var(--card-border);
+  border-bottom: 1px solid #f0f0f0;
   margin-bottom: 10px;
 }
 .perm-empty {
   text-align: center;
   padding: 40px;
-  color: var(--text-3);
-}
-.user-count {
-  font-weight: 500;
+  color: #999;
 }
 .muted {
-  color: var(--text-3);
+  color: #bfbfbf;
   font-size: 12px;
-}
-.action-cell {
-  display: flex;
-  align-items: center;
-  gap: 2px;
 }
 </style>
