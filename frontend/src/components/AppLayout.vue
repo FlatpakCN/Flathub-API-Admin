@@ -1,7 +1,13 @@
 <template>
   <a-layout style="min-height: 100vh">
-    <!-- 侧边栏 -->
-    <a-layout-sider v-model:collapsed="collapsed" collapsible theme="dark" class="sidebar">
+    <!-- 侧边栏（lg 以下自动收起为图标栏） -->
+    <a-layout-sider
+      v-model:collapsed="collapsed"
+      collapsible
+      breakpoint="lg"
+      theme="dark"
+      class="sidebar"
+    >
       <div class="logo">
         <span v-if="!collapsed" class="logo-text">Flathub 后台</span>
         <span v-else class="logo-text logo-small">后</span>
@@ -368,5 +374,32 @@ watch(() => route.name, () => {
   color: #999;
   font-size: 12px;
   padding: 12px 50px;
+}
+/* 平板适配 */
+@media (max-width: 992px) {
+  .header {
+    padding: 0 16px;
+  }
+  .content {
+    margin: 16px;
+  }
+  .footer {
+    padding: 12px 16px;
+  }
+}
+/* 手机适配 */
+@media (max-width: 576px) {
+  .header {
+    padding: 0 12px;
+  }
+  .header-title {
+    font-size: 15px;
+  }
+  .header-user {
+    padding: 0 4px;
+  }
+  .content {
+    margin: 12px 12px 16px;
+  }
 }
 </style>
