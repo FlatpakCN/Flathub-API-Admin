@@ -1,28 +1,28 @@
 <template>
   <div class="sensitive-word-manage">
     <!-- 统计卡片 -->
-    <a-row :gutter="16" style="margin-bottom: 16px">
-      <a-col :xs="8" :md="4">
+    <a-row :gutter="[12, 12]" style="margin-bottom: 16px">
+      <a-col :xs="8" :md="3">
         <a-card size="small"><a-statistic title="词库总数" :value="stats.total" /></a-card>
       </a-col>
-      <a-col :xs="8" :md="4">
-        <a-card size="small"><a-statistic title="已启用" :value="stats.enabled" value-style="{ color: '#52c41a' }" /></a-card>
+      <a-col :xs="8" :md="3">
+        <a-card size="small"><a-statistic title="已启用" :value="stats.enabled" :value-style="{ color: '#52c41a' }" /></a-card>
       </a-col>
-      <a-col :xs="8" :md="4">
+      <a-col :xs="8" :md="3">
         <a-card size="small"><a-statistic title="已停用" :value="stats.total - stats.enabled" /></a-card>
       </a-col>
-      <a-col :xs="12" :md="6">
+      <a-col :xs="16" :md="7">
         <a-card size="small">
           <a-statistic title="匹配引擎" :value="stats.engine?.loaded ? '运行中' : '未加载'"
                        :value-style="{ color: stats.engine?.loaded ? '#52c41a' : '#cf1322', fontSize: '16px' }" />
           <div class="muted small mt-1">已加载 {{ stats.engine?.wordCount ?? 0 }} 词</div>
         </a-card>
       </a-col>
-      <a-col :xs="12" :md="6">
+      <a-col :xs="24" :md="8">
         <a-card size="small">
           <div class="muted small">预设词库 {{ stats.preset }} · 自定义 {{ stats.custom }}</div>
           <div class="mt-1">
-            <a-space>
+            <a-space wrap :size="[8, 8]">
               <a-button type="primary" size="small" @click="showAdd = true">添加敏感词</a-button>
               <a-popconfirm title="重新导入预设词库？只补齐缺失词，不影响已有词的启停状态。" @confirm="doImport">
                 <a-button size="small" :loading="importing">重新导入词库</a-button>

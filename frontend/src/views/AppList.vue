@@ -2,96 +2,81 @@
   <div class="app-list">
     <!-- 筛选和操作栏 -->
     <a-card :bordered="false" style="margin-bottom: 16px">
-      <!-- 第一行：筛选下拉框、搜索框和操作按钮 -->
-      <a-row :gutter="[12, 12]" align="middle">
-        <a-col :xs="12" :sm="6" :md="2">
-          <a-select
-            v-model:value="filterLocalized"
-            placeholder="汉化状态"
-            allow-clear
-            style="width: 100%"
-            @change="handleSearch"
-          >
-            <a-select-option value="yes">已汉化</a-select-option>
-            <a-select-option value="no">未汉化</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="2">
-          <a-select
-            v-model:value="filterRecommended"
-            placeholder="推荐筛选"
-            allow-clear
-            style="width: 100%"
-            @change="handleSearch"
-          >
-            <a-select-option value="true">已推荐</a-select-option>
-            <a-select-option value="false">未推荐</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="2">
-          <a-select
-            v-model:value="filterHidden"
-            placeholder="隐藏筛选"
-            allow-clear
-            style="width: 100%"
-            @change="handleSearch"
-          >
-            <a-select-option value="yes">已隐藏</a-select-option>
-            <a-select-option value="no">未隐藏</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="2">
-          <a-select
-            v-model:value="filterNameLocalized"
-            placeholder="名称汉化"
-            allow-clear
-            style="width: 100%"
-            @change="handleSearch"
-          >
-            <a-select-option value="yes">名称已汉化</a-select-option>
-            <a-select-option value="no">名称未汉化</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="2">
-          <a-select
-            v-model:value="filterLogo"
-            placeholder="Logo筛选"
-            allow-clear
-            style="width: 100%"
-            @change="handleSearch"
-          >
-            <a-select-option value="yes">已有Logo</a-select-option>
-            <a-select-option value="no">无Logo</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="2">
-          <a-select
-            v-model:value="filterScreenshot"
-            placeholder="截图筛选"
-            allow-clear
-            style="width: 100%"
-            @change="handleSearch"
-          >
-            <a-select-option value="has">已有截图</a-select-option>
-            <a-select-option value="incomplete">截图不全</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="24" :sm="12" :md="6">
-          <a-input-search
-            v-model:value="searchKeyword"
-            placeholder="搜索 app_id / 英文名 / 中文名"
-            allow-clear
-            @search="handleSearch"
-            @press-enter="handleSearch"
-          />
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="4">
-          <a-space>
-            <a-button type="primary" @click="handleSearch">查询</a-button>
-            <a-button @click="handleReset">重置</a-button>
-          </a-space>
-        </a-col>
-      </a-row>
+      <!-- 筛选栏：flex 自动换行，避免下拉框被挤压截断 -->
+      <div class="filter-bar">
+        <a-select
+          v-model:value="filterLocalized"
+          placeholder="汉化状态"
+          allow-clear
+          class="filter-select"
+          @change="handleSearch"
+        >
+          <a-select-option value="yes">已汉化</a-select-option>
+          <a-select-option value="no">未汉化</a-select-option>
+        </a-select>
+        <a-select
+          v-model:value="filterRecommended"
+          placeholder="推荐筛选"
+          allow-clear
+          class="filter-select"
+          @change="handleSearch"
+        >
+          <a-select-option value="true">已推荐</a-select-option>
+          <a-select-option value="false">未推荐</a-select-option>
+        </a-select>
+        <a-select
+          v-model:value="filterHidden"
+          placeholder="隐藏筛选"
+          allow-clear
+          class="filter-select"
+          @change="handleSearch"
+        >
+          <a-select-option value="yes">已隐藏</a-select-option>
+          <a-select-option value="no">未隐藏</a-select-option>
+        </a-select>
+        <a-select
+          v-model:value="filterNameLocalized"
+          placeholder="名称汉化"
+          allow-clear
+          class="filter-select"
+          @change="handleSearch"
+        >
+          <a-select-option value="yes">名称已汉化</a-select-option>
+          <a-select-option value="no">名称未汉化</a-select-option>
+        </a-select>
+        <a-select
+          v-model:value="filterLogo"
+          placeholder="Logo筛选"
+          allow-clear
+          class="filter-select"
+          @change="handleSearch"
+        >
+          <a-select-option value="yes">已有Logo</a-select-option>
+          <a-select-option value="no">无Logo</a-select-option>
+        </a-select>
+        <a-select
+          v-model:value="filterScreenshot"
+          placeholder="截图筛选"
+          allow-clear
+          class="filter-select"
+          @change="handleSearch"
+        >
+          <a-select-option value="has">已有截图</a-select-option>
+          <a-select-option value="incomplete">截图不全</a-select-option>
+        </a-select>
+        <a-input-search
+          v-model:value="searchKeyword"
+          placeholder="搜索 app_id / 英文名 / 中文名"
+          allow-clear
+          class="filter-search"
+          @search="handleSearch"
+          @press-enter="handleSearch"
+        />
+        <a-space class="filter-actions">
+          <a-button type="primary" @click="handleSearch">查询</a-button>
+          <a-button @click="handleReset">重置</a-button>
+        </a-space>
+      </div>
 
       <!-- 第二行：批量操作按钮 -->
       <a-row :gutter="[12, 12]" align="middle" style="margin-top: 12px">
@@ -602,6 +587,24 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.filter-select {
+  width: 148px;
+  flex: 0 0 auto;
+}
+.filter-search {
+  flex: 1 1 240px;
+  min-width: 220px;
+  max-width: 420px;
+}
+.filter-actions {
+  margin-left: auto;
+}
 .btn-green {
  background-color: #52c41a;
  border-color: #52c41a;
