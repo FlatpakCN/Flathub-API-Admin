@@ -246,8 +246,11 @@
                     </span>
                   </a-menu-item>
                   <a-menu-divider />
-                  <a-menu-item @click="viewDetail(record.app_id)">
-                    详情
+                  <a-menu-item @click="openApiDetail(record.app_id)">
+                    API
+                  </a-menu-item>
+                  <a-menu-item @click="openAppPage(record.app_id)">
+                    查看
                   </a-menu-item>
                 </a-menu>
               </template>
@@ -561,8 +564,14 @@ async function handleBatchReset() {
     }
   }
 
-function viewDetail(appId) {
-  window.open(`/api/v2/appstream/${encodeURIComponent(appId)}`, '_blank');
+/** 公开 API：新窗口查看应用原始 JSON 详情（api.flatpak.cn 前缀） */
+function openApiDetail(appId) {
+  window.open(`https://api.flatpak.cn/api/v2/appstream/${encodeURIComponent(appId)}`, '_blank');
+}
+
+/** Apps 站：新窗口打开应用详情页 */
+function openAppPage(appId) {
+  window.open(`https://apps.flatpak.cn/app/${encodeURIComponent(appId)}`, '_blank');
 }
 
 async function toggleHidden(record) {
