@@ -96,9 +96,6 @@
           <span class="header-title">{{ currentTitle }}</span>
         </div>
         <div class="header-right">
-          <a-badge :count="stats?.localizedApps || 0" :overflow-count="99999">
-            <span class="header-info">已汉化: {{ stats?.localizedApps || 0 }} / {{ stats?.totalApps || 0 }}</span>
-          </a-badge>
           <a-dropdown>
             <span class="header-user">
               <user-outlined /> {{ currentUser?.displayName || currentUser?.username || '管理员' }}
@@ -176,8 +173,6 @@ const currentTitle = computed(() => {
   const matched = route.matched[route.matched.length - 1];
   return matched?.meta?.title || 'Flathub 后台';
 });
-
-const stats = computed(() => appStore.stats);
 
 const menuRouteMap = {
   dashboard: 'Dashboard',
@@ -323,10 +318,6 @@ watch(() => route.name, () => {
   display: flex;
   align-items: center;
   gap: 16px;
-}
-.header-info {
-  font-size: 13px;
-  color: #666;
 }
 .header-user {
   font-size: 13px;

@@ -1,23 +1,14 @@
 <template>
   <div class="dashboard">
     <div class="stats-grid">
-      <!-- 总应用数 -->
+      <!-- 应用（已汉化/总数） -->
       <a-card :bordered="false" class="stat-card">
         <template #title>
-          <appstore-outlined /> 总应用数
+          <appstore-outlined /> 应用
         </template>
-        <div class="stat-value">{{ stats.totalApps }}</div>
-        <div class="stat-desc">Flathub 镜像应用总量</div>
-      </a-card>
-
-      <!-- 已汉化 -->
-      <a-card :bordered="false" class="stat-card localized">
-        <template #title>
-          <translation-outlined /> 已汉化
-        </template>
-        <div class="stat-value">{{ stats.localizedApps }}</div>
+        <div class="stat-value">{{ stats.localizedApps }}/{{ stats.totalApps }}</div>
         <div class="stat-desc">
-          占比 {{ stats.totalApps ? ((stats.localizedApps / stats.totalApps) * 100).toFixed(1) : 0 }}%
+          已汉化 {{ stats.totalApps ? ((stats.localizedApps / stats.totalApps) * 100).toFixed(1) : 0 }}%
         </div>
       </a-card>
 
@@ -82,65 +73,19 @@
         </a-card>
       </a-col>
     </a-row>
-
-    <!-- 快捷操作 -->
-    <a-card title="快捷操作" :bordered="false" style="margin-top: 16px">
-      <div class="quick-actions">
-        <div class="quick-group">
-          <div class="quick-group-title">应用管理</div>
-          <a-space wrap>
-            <a-button type="primary" @click="goToAppList">
-              <template #icon><appstore-outlined /></template>
-              应用列表
-            </a-button>
-            <a-button @click="goToPicks">
-              <template #icon><star-outlined /></template>
-              精选应用
-            </a-button>
-            <a-button @click="goToCollection">
-              <template #icon><tags-outlined /></template>
-              收藏集汉化
-            </a-button>
-          </a-space>
-        </div>
-        <div class="quick-group">
-          <div class="quick-group-title">同步记录</div>
-          <a-space wrap>
-            <a-button @click="goToSyncLog">
-              <template #icon><file-text-outlined /></template>
-              同步日志
-            </a-button>
-          </a-space>
-        </div>
-        <div class="quick-group">
-          <div class="quick-group-title">系统管理</div>
-          <a-space wrap>
-            <a-button @click="goToConfig">
-              <template #icon><setting-outlined /></template>
-              系统配置
-            </a-button>
-          </a-space>
-        </div>
-      </div>
-    </a-card>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
 import { useAppStore } from '../store/app';
 import {
   AppstoreOutlined,
   SyncOutlined,
   StarOutlined,
   TagsOutlined,
-  TranslationOutlined,
-  FileTextOutlined,
-  SettingOutlined,
 } from '@ant-design/icons-vue';
 
-const router = useRouter();
 const appStore = useAppStore();
 
 const stats = computed(() => appStore.stats);
@@ -177,22 +122,6 @@ function formatTime(time) {
   return new Date(time).toLocaleString();
 }
 
-function goToAppList() {
-  router.push({ name: 'AppList' });
-}
-function goToPicks() {
-  router.push({ name: 'AppPicksLocalize' });
-}
-function goToCollection() {
-  router.push({ name: 'CollectionLocalize' });
-}
-function goToSyncLog() {
-  router.push({ name: 'SyncLog' });
-}
-function goToConfig() {
-  router.push({ name: 'SystemConfig' });
-}
-
 onMounted(() => {
   appStore.fetchStats();
 });
@@ -223,15 +152,5 @@ onMounted(() => {
   font-size: 13px;
   color: #999;
   margin-top: 4px;
-}
-.quick-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px;
-}
-.quick-group-title {
-  font-size: 13px;
-  color: #999;
-  margin-bottom: 8px;
 }
 </style>
