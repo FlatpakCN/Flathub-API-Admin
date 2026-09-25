@@ -44,34 +44,25 @@
 
     <!-- 筛选栏 -->
     <a-card :bordered="false" style="margin-bottom: 16px">
-      <a-row :gutter="[12, 12]" align="middle">
-        <a-col :xs="12" :sm="6" :md="5">
-          <a-select v-model:value="filterCategory" placeholder="分类" allow-clear show-search
-                    :options="categoryOptions" style="width: 100%" @change="handleSearch" />
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="4">
-          <a-select v-model:value="filterSource" placeholder="来源" allow-clear style="width: 100%" @change="handleSearch">
-            <a-select-option value="preset">预设词库</a-select-option>
-            <a-select-option value="custom">自定义</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="4">
-          <a-select v-model:value="filterEnabled" placeholder="状态" allow-clear style="width: 100%" @change="handleSearch">
-            <a-select-option value="true">已启用</a-select-option>
-            <a-select-option value="false">已停用</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="5">
-          <a-input-search v-model:value="searchKeyword" placeholder="搜索敏感词" allow-clear
-                          @search="handleSearch" @press-enter="handleSearch" />
-        </a-col>
-        <a-col :xs="24" :sm="12" :md="6">
-          <a-space>
-            <a-button type="primary" @click="handleSearch">查询</a-button>
-            <a-button @click="handleReset">重置</a-button>
-          </a-space>
-        </a-col>
-      </a-row>
+      <!-- 筛选栏：flex 自动换行，避免下拉框被挤压截断 -->
+      <div class="filter-bar">
+        <a-select v-model:value="filterCategory" placeholder="分类" allow-clear show-search
+                  :options="categoryOptions" class="filter-select filter-select-wide" @change="handleSearch" />
+        <a-select v-model:value="filterSource" placeholder="来源" allow-clear class="filter-select" @change="handleSearch">
+          <a-select-option value="preset">预设词库</a-select-option>
+          <a-select-option value="custom">自定义</a-select-option>
+        </a-select>
+        <a-select v-model:value="filterEnabled" placeholder="状态" allow-clear class="filter-select" @change="handleSearch">
+          <a-select-option value="true">已启用</a-select-option>
+          <a-select-option value="false">已停用</a-select-option>
+        </a-select>
+        <a-input-search v-model:value="searchKeyword" placeholder="搜索敏感词" allow-clear
+                        class="filter-search" @search="handleSearch" @press-enter="handleSearch" />
+        <a-space class="filter-actions">
+          <a-button type="primary" @click="handleSearch">查询</a-button>
+          <a-button @click="handleReset">重置</a-button>
+        </a-space>
+      </div>
     </a-card>
 
     <!-- 数据表格 -->
@@ -403,5 +394,26 @@ onMounted(() => {
 }
 .word-text {
   font-family: monospace;
+}
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.filter-select {
+  width: 128px;
+  flex: 0 0 auto;
+}
+.filter-select-wide {
+  width: 168px;
+}
+.filter-search {
+  flex: 1 1 240px;
+  min-width: 200px;
+  max-width: 420px;
+}
+.filter-actions {
+  margin-left: auto;
 }
 </style>

@@ -2,41 +2,35 @@
   <div class="user-accounts">
     <!-- 筛选和操作栏 -->
     <a-card :bordered="false" style="margin-bottom: 16px">
-      <a-row :gutter="[12, 12]" align="middle">
-        <a-col :xs="12" :sm="6" :md="4">
-          <a-select
-            v-model:value="filterStatus"
-            placeholder="状态"
-            allow-clear
-            style="width: 100%"
-            @change="handleSearch"
-          >
-            <a-select-option value="active">启用</a-select-option>
-            <a-select-option value="disabled">禁用</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="8" :md="6">
-          <a-input-search
-            v-model:value="searchKeyword"
-            placeholder="搜索用户名 / 显示名 / 邮箱"
-            allow-clear
-            @search="handleSearch"
-            @press-enter="handleSearch"
-          />
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="4">
-          <a-space>
-            <a-button type="primary" @click="handleSearch">查询</a-button>
-            <a-button @click="handleReset">重置</a-button>
-          </a-space>
-        </a-col>
-        <a-col :xs="12" :sm="4" :md="2" style="margin-left: auto; text-align: right">
-          <a-button type="primary" @click="openCreateModal">
-            <template #icon><plus-outlined /></template>
-            新建账号
-          </a-button>
-        </a-col>
-      </a-row>
+      <!-- 筛选栏：flex 自动换行，操作按钮靠右 -->
+      <div class="filter-bar">
+        <a-select
+          v-model:value="filterStatus"
+          placeholder="状态"
+          allow-clear
+          class="filter-select"
+          @change="handleSearch"
+        >
+          <a-select-option value="active">启用</a-select-option>
+          <a-select-option value="disabled">禁用</a-select-option>
+        </a-select>
+        <a-input-search
+          v-model:value="searchKeyword"
+          placeholder="搜索用户名 / 显示名 / 邮箱"
+          allow-clear
+          class="filter-search"
+          @search="handleSearch"
+          @press-enter="handleSearch"
+        />
+        <a-space class="filter-actions">
+          <a-button type="primary" @click="handleSearch">查询</a-button>
+          <a-button @click="handleReset">重置</a-button>
+        </a-space>
+        <a-button type="primary" @click="openCreateModal">
+          <template #icon><plus-outlined /></template>
+          新建账号
+        </a-button>
+      </div>
     </a-card>
 
     <!-- 数据表格 -->
@@ -405,5 +399,23 @@ onMounted(() => {
 }
 .muted {
   color: #bfbfbf;
+}
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.filter-select {
+  width: 148px;
+  flex: 0 0 auto;
+}
+.filter-search {
+  flex: 1 1 240px;
+  min-width: 220px;
+  max-width: 420px;
+}
+.filter-actions {
+  margin-left: auto;
 }
 </style>

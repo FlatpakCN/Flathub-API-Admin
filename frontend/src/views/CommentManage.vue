@@ -2,48 +2,42 @@
   <div class="comment-manage">
     <!-- 筛选栏 -->
     <a-card :bordered="false" style="margin-bottom: 16px">
-      <a-row :gutter="[12, 12]" align="middle">
-        <a-col :xs="12" :sm="6" :md="4">
-          <a-select
-            v-model:value="filterTargetType"
-            placeholder="评论对象"
-            allow-clear
-            style="width: 100%"
-            @change="handleSearch"
-          >
-            <a-select-option value="distro">发行版配置</a-select-option>
-            <a-select-option value="docs">文档</a-select-option>
-            <a-select-option value="app">应用详情</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="4">
-          <a-select
-            v-model:value="filterStatus"
-            placeholder="状态"
-            allow-clear
-            style="width: 100%"
-            @change="handleSearch"
-          >
-            <a-select-option value="visible">显示中</a-select-option>
-            <a-select-option value="hidden">已隐藏</a-select-option>
-          </a-select>
-        </a-col>
-        <a-col :xs="12" :sm="8" :md="6">
-          <a-input-search
-            v-model:value="searchKeyword"
-            placeholder="搜索内容 / 评论者"
-            allow-clear
-            @search="handleSearch"
-            @press-enter="handleSearch"
-          />
-        </a-col>
-        <a-col :xs="12" :sm="6" :md="4">
-          <a-space>
-            <a-button type="primary" @click="handleSearch">查询</a-button>
-            <a-button @click="handleReset">重置</a-button>
-          </a-space>
-        </a-col>
-      </a-row>
+      <!-- 筛选栏：flex 自动换行，避免下拉框被挤压截断 -->
+      <div class="filter-bar">
+        <a-select
+          v-model:value="filterTargetType"
+          placeholder="评论对象"
+          allow-clear
+          class="filter-select"
+          @change="handleSearch"
+        >
+          <a-select-option value="distro">发行版配置</a-select-option>
+          <a-select-option value="docs">文档</a-select-option>
+          <a-select-option value="app">应用详情</a-select-option>
+        </a-select>
+        <a-select
+          v-model:value="filterStatus"
+          placeholder="状态"
+          allow-clear
+          class="filter-select"
+          @change="handleSearch"
+        >
+          <a-select-option value="visible">显示中</a-select-option>
+          <a-select-option value="hidden">已隐藏</a-select-option>
+        </a-select>
+        <a-input-search
+          v-model:value="searchKeyword"
+          placeholder="搜索内容 / 评论者"
+          allow-clear
+          class="filter-search"
+          @search="handleSearch"
+          @press-enter="handleSearch"
+        />
+        <a-space class="filter-actions">
+          <a-button type="primary" @click="handleSearch">查询</a-button>
+          <a-button @click="handleReset">重置</a-button>
+        </a-space>
+      </div>
     </a-card>
 
     <!-- 数据表格 -->
@@ -268,5 +262,23 @@ onMounted(loadComments);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.filter-select {
+  width: 148px;
+  flex: 0 0 auto;
+}
+.filter-search {
+  flex: 1 1 240px;
+  min-width: 220px;
+  max-width: 420px;
+}
+.filter-actions {
+  margin-left: auto;
 }
 </style>
