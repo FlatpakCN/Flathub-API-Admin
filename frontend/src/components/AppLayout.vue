@@ -78,10 +78,26 @@
             操作管理
           </a-menu-item>
         </a-sub-menu>
-        <a-menu-item key="config">
+        <a-sub-menu key="config">
           <template #icon><setting-outlined /></template>
-          系统配置
-        </a-menu-item>
+          <template #title>系统配置</template>
+          <a-menu-item key="config-basic">
+            <template #icon><setting-outlined /></template>
+            基本设置
+          </a-menu-item>
+          <a-menu-item key="config-ai">
+            <template #icon><robot-outlined /></template>
+            AI 配置
+          </a-menu-item>
+          <a-menu-item key="config-storage">
+            <template #icon><cloud-outlined /></template>
+            存储配置
+          </a-menu-item>
+          <a-menu-item key="config-backup">
+            <template #icon><cloud-upload-outlined /></template>
+            数据备份
+          </a-menu-item>
+        </a-sub-menu>
       </a-menu>
       </div>
     </a-layout-sider>
@@ -153,6 +169,9 @@ import {
   CommentOutlined,
   StopOutlined,
   DownOutlined,
+  RobotOutlined,
+  CloudOutlined,
+  CloudUploadOutlined,
 } from '@ant-design/icons-vue';
 
 const router = useRouter();
@@ -180,7 +199,10 @@ const menuRouteMap = {
   'sync-logs': 'SyncLog',
   comments: 'CommentManage',
   'sensitive-words': 'SensitiveWordManage',
-  config: 'SystemConfig',
+  'config-basic': 'ConfigBasic',
+  'config-ai': 'ConfigAi',
+  'config-storage': 'ConfigStorage',
+  'config-backup': 'ConfigBackup',
   collection: 'CollectionLocalize',
   'data-view': 'DataView',
   'app-picks': 'AppPicksLocalize',
@@ -214,6 +236,8 @@ function syncMenuWithRoute() {
     openKeys.value = ['comment-management'];
   } else if (['users', 'roles', 'user-logs', 'permissions', 'operations'].includes(key)) {
     openKeys.value = ['user-management'];
+  } else if (['config-basic', 'config-ai', 'config-storage', 'config-backup'].includes(key)) {
+    openKeys.value = ['config'];
   }
 }
 

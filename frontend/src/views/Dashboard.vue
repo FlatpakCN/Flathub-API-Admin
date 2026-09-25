@@ -6,7 +6,11 @@
         <template #title>
           <appstore-outlined /> 应用
         </template>
-        <div class="stat-value">{{ stats.localizedApps }}/{{ stats.totalApps }}</div>
+        <div class="stat-value">
+          <span class="num-localized">{{ stats.localizedApps }}</span>
+          <span class="num-sep">/</span>
+          <span class="num-total">{{ stats.totalApps }}</span>
+        </div>
         <div class="stat-desc">
           已汉化 {{ stats.totalApps ? ((stats.localizedApps / stats.totalApps) * 100).toFixed(1) : 0 }}%
         </div>
@@ -39,22 +43,24 @@
     </div>
 
     <!-- 收藏集数量 -->
-    <a-row :gutter="[16, 16]" style="margin-top: 16px">
-      <a-col :xs="24" :sm="12" :lg="6" v-for="(info, type) in stats.collections" :key="type">
-        <a-card :bordered="false" class="stat-card collection">
-          <template #title>
-            <tags-outlined /> {{ collectionLabel(type) }}
-          </template>
-          <div class="stat-value">{{ info.count }}</div>
-          <div class="stat-desc">同步于 {{ formatTime(info.synced_at) }}</div>
-        </a-card>
-      </a-col>
-    </a-row>
+    <div class="collections-grid">
+      <a-card
+        v-for="(info, type) in stats.collections"
+        :key="type"
+        :bordered="false"
+        class="stat-card collection"
+      >
+        <template #title>
+          <tags-outlined /> {{ collectionLabel(type) }}
+        </template>
+        <div class="stat-value">{{ info.count }}</div>
+        <div class="stat-desc">同步于 {{ formatTime(info.synced_at) }}</div>
+      </a-card>
+    </div>
 
     <!-- 精选应用卡片 -->
-    <a-row :gutter="[16, 16]" style="margin-top: 16px">
-      <a-col :span="12" v-for="card in pickCards" :key="card.title">
-        <a-card :bordered="false" class="stat-card pick">
+    <div class="picks-grid">
+      <a-card v-for="card in pickCards" :key="card.title" :bordered="false" class="stat-card pick">
           <template #title>
             <star-outlined /> {{ card.title }}
           </template>
@@ -70,9 +76,8 @@
           </div>
           <div v-else class="pick-empty">暂无</div>
           <div class="stat-desc">{{ card.desc }}</div>
-        </a-card>
-      </a-col>
-    </a-row>
+      </a-card>
+    </div>
   </div>
 </template>
 
@@ -130,14 +135,54 @@ onMounted(() => {
 <style scoped>
 .stat-card {
   border-radius: 8px;
+  margin-bottom: 0;
 }
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
 }
-.stats-grid .stat-card {
-  margin-bottom: 0;
+.collections-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+.picks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+.num-localized {
+  color: #52c41a;
+}
+.num-sep {
+  color: #bbb;
+  font-weight: 400;
+  margin: 0 2px;
+}
+.num-total {
+  color: #1a1a1a;
+}
+@media (max-width: 1200px) {
+  .collections-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 768px) {
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+  .collections-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .collections-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .picks-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .stat-card :deep(.ant-card-head) {
   border-bottom: none;

@@ -61,9 +61,33 @@ const routes = [
       },
       {
         path: 'config',
-        name: 'SystemConfig',
-        component: () => import('../views/SystemConfig.vue'),
-        meta: { title: '系统配置', icon: 'SettingOutlined' },
+        redirect: '/config/basic',
+        children: [
+          {
+            path: 'basic',
+            name: 'ConfigBasic',
+            component: () => import('../views/ConfigBasic.vue'),
+            meta: { title: '基本设置', icon: 'SettingOutlined' },
+          },
+          {
+            path: 'ai',
+            name: 'ConfigAi',
+            component: () => import('../views/ConfigAi.vue'),
+            meta: { title: 'AI 配置', icon: 'RobotOutlined' },
+          },
+          {
+            path: 'storage',
+            name: 'ConfigStorage',
+            component: () => import('../views/ConfigStorage.vue'),
+            meta: { title: '存储配置', icon: 'CloudOutlined' },
+          },
+          {
+            path: 'backup',
+            name: 'ConfigBackup',
+            component: () => import('../views/ConfigBackup.vue'),
+            meta: { title: '数据备份', icon: 'CloudUploadOutlined' },
+          },
+        ],
       },
       {
         path: 'collection',
