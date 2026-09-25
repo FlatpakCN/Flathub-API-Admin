@@ -37,27 +37,23 @@
             <template #icon><star-outlined /></template>
             精选应用
           </a-menu-item>
-        </a-sub-menu>
-        <a-sub-menu key="data-sync">
-          <template #icon><sync-outlined /></template>
-          <template #title>数据同步</template>
           <a-menu-item key="sync-logs">
             <template #icon><file-text-outlined /></template>
             同步日志
           </a-menu-item>
         </a-sub-menu>
-        <a-menu-item key="comments">
+        <a-sub-menu key="comment-management">
           <template #icon><comment-outlined /></template>
-          评论管理
-        </a-menu-item>
-        <a-menu-item key="sensitive-words">
-          <template #icon><stop-outlined /></template>
-          敏感词
-        </a-menu-item>
-        <a-menu-item key="config">
-          <template #icon><setting-outlined /></template>
-          系统配置
-        </a-menu-item>
+          <template #title>评论管理</template>
+          <a-menu-item key="comments">
+            <template #icon><comment-outlined /></template>
+            评论
+          </a-menu-item>
+          <a-menu-item key="sensitive-words">
+            <template #icon><stop-outlined /></template>
+            敏感词
+          </a-menu-item>
+        </a-sub-menu>
         <a-sub-menu key="user-management">
           <template #icon><user-outlined /></template>
           <template #title>用户管理</template>
@@ -82,6 +78,10 @@
             操作管理
           </a-menu-item>
         </a-sub-menu>
+        <a-menu-item key="config">
+          <template #icon><setting-outlined /></template>
+          系统配置
+        </a-menu-item>
       </a-menu>
       </div>
     </a-layout-sider>
@@ -142,7 +142,6 @@ import {
   DashboardOutlined,
   DatabaseOutlined,
   AppstoreOutlined,
-  SyncOutlined,
   FileTextOutlined,
   SettingOutlined,
   TagsOutlined,
@@ -214,10 +213,10 @@ function syncMenuWithRoute() {
     selectedKeys.value = [];
   }
   const key = selectedKeys.value[0];
-  if (['apps', 'collection', 'data-view', 'app-picks'].includes(key)) {
+  if (['apps', 'collection', 'data-view', 'app-picks', 'sync-logs'].includes(key)) {
     openKeys.value = ['data-management'];
-  } else if (['sync', 'sync-logs'].includes(key)) {
-    openKeys.value = ['data-sync'];
+  } else if (['comments', 'sensitive-words'].includes(key)) {
+    openKeys.value = ['comment-management'];
   } else if (['users', 'roles', 'user-logs', 'permissions', 'operations'].includes(key)) {
     openKeys.value = ['user-management'];
   }
