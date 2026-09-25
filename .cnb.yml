@@ -7,9 +7,12 @@
 #   - main."crontab: ..."    定时任务：自动同步 Flathub 元数据（默认每 6 小时增量同步）
 #   - main.web_trigger_*     分支详情页手动同步按钮（按钮定义见 .cnb/web_trigger.yml）
 #
-# 敏感配置: DB_HOST/DB_PASSWORD 等通过 imports 从私有密钥仓库注入
-# （沿用 EO_SECRET 的既有方式），切勿在本仓库明文提交。
-# 密钥文件内容示例见 PIPELINE_SYNC.md。
+# 敏感配置: DB/COS 等环境变量仍通过 imports 从私有密钥仓库 Flathub-Sync.yml 注入。
+# ⚠️ 密钥文件不要声明 allow_* 字段（allow_slugs/allow_events/allow_branches 全部删除）：
+#   声明后 CNB 完全按 allow_* 校验，crontab 事件键 "crontab: 0 */6 * * *" 含 / 需 "crontab**"
+#   才能匹配，历次定时任务失败均源于此。删除后权限回退为「触发者是密钥仓库开发者及以上角色」，
+#   定时 / 手动按钮 / push 全部可信事件通用，修改 cron 表达式无需再动密钥文件。
+#   参考: https://docs.cnb.cool/zh/build/file-reference.html
 # ============================================================
 
 # ---------- 同步流水线公共配置（YAML 锚点，仅供下方复用） ----------
@@ -24,17 +27,7 @@
   git:
     enable: true
     submodules: false
-  # 数据库连接等敏感变量：请在私有密钥仓库（如 FlatpakCN/EO-Token）创建 Flathub-Sync.yml
-  # 并把下方地址换成你的密钥文件地址（支持分支或固定 commit，如 .../-/blob/<commit>/Flathub-Sync.yml）
-  #
-  # ⚠️ 密钥文件必须放行本仓库用到的全部事件，否则 Pipeline init 直接失败（容器都不会启动）：
-  #     event: crontab: 0 */6 * * * does not conform to allow_events of .../Flathub-Sync.yml
-  #   allow_events 至少包含 crontab（建议同时写 "crontab**" 以兼容按完整事件键匹配）、
-  #   web_trigger（web_trigger_sync_incr/meta/full/media 属该事件族）和 push。
-  #   ⚠️ 常见坑：写 "crontab*" 无效——单个 * 不匹配 /，而事件键 crontab: 0 */6 * * * 里的 */6 含 /，
-  #   必须用 "crontab**"（** 可匹配 /）。web_trigger* 无 / 所以一直正常，表现为"手动按钮能用、定时任务必挂"。
-  #   注意：密钥文件一旦声明任何 allow_* 字段，CNB 会忽略触发者角色，完全按 allow_* 规则校验。
-  #   密钥仓库禁止本地克隆/推送，只能在 CNB Web 界面编辑；详见 PIPELINE_SYNC.md「四、启用步骤」。
+  # 数据库连接 / COS / 同步参数：从密钥仓库文件注入（该文件只保留环境变量，无 allow_*）
   imports:
     - >-
       https://cnb.cool/FlatpakCN/EO-Token/-/blob/main/Flathub-Sync.yml
