@@ -1,161 +1,86 @@
 <template>
-  <a-layout style="min-height: 100vh">
+  <n-layout has-sider position="absolute" class="app-layout">
     <!-- 侧边栏（lg 以下自动收起为图标栏） -->
-    <a-layout-sider
+    <n-layout-sider
       v-model:collapsed="collapsed"
-      collapsible
+      collapse-mode="width"
+      :collapsed-width="64"
+      :width="220"
+      show-trigger
       breakpoint="lg"
-      theme="dark"
+      bordered
+      inverted
       class="sidebar"
     >
-      <div class="logo">
-        <span v-if="!collapsed" class="logo-text">Flathub 后台</span>
-        <span v-else class="logo-text logo-small">后</span>
+      <div class="sidebar-inner">
+        <div class="logo">
+          <span v-if="!collapsed" class="logo-text">Flathub 后台</span>
+          <span v-else class="logo-text logo-small">F</span>
+        </div>
+        <div class="menu-wrap">
+          <n-menu
+            :value="selectedKey"
+            :options="menuOptions"
+            :expanded-keys="expandedKeys"
+            @update:value="handleMenuSelect"
+            @update:expanded-keys="(keys) => (expandedKeys = keys)"
+          />
+        </div>
       </div>
-      <div class="sidebar-menu-wrap">
-        <a-menu
-          v-model:selectedKeys="selectedKeys"
-          v-model:openKeys="openKeys"
-          theme="dark"
-          mode="inline"
-          @click="handleMenuClick"
-        >
-        <a-menu-item key="dashboard">
-          <template #icon><dashboard-outlined /></template>
-          仪表盘
-        </a-menu-item>
-        <a-sub-menu key="data-management">
-          <template #icon><database-outlined /></template>
-          <template #title>数据管理</template>
-          <a-menu-item key="apps">
-            <template #icon><appstore-outlined /></template>
-            应用管理
-          </a-menu-item>
-          <a-menu-item key="collection">
-            <template #icon><tags-outlined /></template>
-            收藏集
-          </a-menu-item>
-          <a-menu-item key="data-view">
-            <template #icon><database-outlined /></template>
-            数据浏览
-          </a-menu-item>
-          <a-menu-item key="app-picks">
-            <template #icon><star-outlined /></template>
-            精选应用
-          </a-menu-item>
-          <a-menu-item key="sync-logs">
-            <template #icon><file-text-outlined /></template>
-            同步日志
-          </a-menu-item>
-        </a-sub-menu>
-        <a-sub-menu key="comment-management">
-          <template #icon><comment-outlined /></template>
-          <template #title>评论管理</template>
-          <a-menu-item key="comments">
-            <template #icon><comment-outlined /></template>
-            评论
-          </a-menu-item>
-          <a-menu-item key="sensitive-words">
-            <template #icon><stop-outlined /></template>
-            敏感词
-          </a-menu-item>
-        </a-sub-menu>
-        <a-sub-menu key="user-management">
-          <template #icon><user-outlined /></template>
-          <template #title>用户管理</template>
-          <a-menu-item key="users">
-            <template #icon><user-outlined /></template>
-            账号管理
-          </a-menu-item>
-          <a-menu-item key="roles">
-            <template #icon><team-outlined /></template>
-            角色管理
-          </a-menu-item>
-          <a-menu-item key="user-logs">
-            <template #icon><file-text-outlined /></template>
-            操作日志
-          </a-menu-item>
-          <a-menu-item key="permissions">
-            <template #icon><safety-outlined /></template>
-            权限管理
-          </a-menu-item>
-          <a-menu-item key="operations">
-            <template #icon><tool-outlined /></template>
-            操作管理
-          </a-menu-item>
-        </a-sub-menu>
-        <a-sub-menu key="config">
-          <template #icon><setting-outlined /></template>
-          <template #title>系统配置</template>
-          <a-menu-item key="config-basic">
-            <template #icon><setting-outlined /></template>
-            基本设置
-          </a-menu-item>
-          <a-menu-item key="config-ai">
-            <template #icon><robot-outlined /></template>
-            AI 配置
-          </a-menu-item>
-          <a-menu-item key="config-storage">
-            <template #icon><cloud-outlined /></template>
-            存储配置
-          </a-menu-item>
-          <a-menu-item key="config-backup">
-            <template #icon><cloud-upload-outlined /></template>
-            数据备份
-          </a-menu-item>
-        </a-sub-menu>
-      </a-menu>
-      </div>
-    </a-layout-sider>
+    </n-layout-sider>
 
     <!-- 主区域 -->
-    <a-layout class="main-area">
-      <!-- 头部 -->
-      <a-layout-header class="header">
-        <div class="header-left">
-          <menu-unfold-outlined v-if="collapsed" @click="collapsed = !collapsed" class="trigger" />
-          <menu-fold-outlined v-else @click="collapsed = !collapsed" class="trigger" />
-          <span class="header-title">{{ currentTitle }}</span>
-        </div>
+    <n-layout
+      class="main-layout"
+      :content-style="{ display: 'flex', flexDirection: 'column', minHeight: '100%' }"
+    >
+      <n-layout-header bordered class="header">
+        <span class="header-title">{{ currentTitle }}</span>
         <div class="header-right">
-          <a-dropdown>
+          <!-- 主题切换：浅色 / 深色 / 跟随系统 -->
+          <n-dropdown :options="themeOptions" trigger="click" @select="handleThemeSelect">
+            <n-button quaternary circle size="small" class="theme-btn" :title="'主题：' + currentModeLabel">
+              <template #icon>
+                <n-icon :component="BulbOutlined" />
+              </template>
+            </n-button>
+          </n-dropdown>
+
+          <n-dropdown :options="userOptions" trigger="click" @select="handleUserMenu">
             <span class="header-user">
-              <user-outlined /> {{ currentUser?.displayName || currentUser?.username || '管理员' }}
-              <down-outlined class="header-user-arrow" />
+              <n-icon :component="UserOutlined" :size="15" />
+              {{ currentUser?.displayName || currentUser?.username || '管理员' }}
+              <n-icon :component="DownOutlined" :size="11" class="header-user-arrow" />
             </span>
-            <template #overlay>
-              <a-menu @click="handleUserMenu">
-                <a-menu-item key="profile">
-                  <template #icon><user-outlined /></template>
-                  个人中心
-                </a-menu-item>
-                <a-menu-divider />
-                <a-menu-item key="logout">
-                  <template #icon><logout-outlined /></template>
-                  退出登录
-                </a-menu-item>
-              </a-menu>
-            </template>
-          </a-dropdown>
+          </n-dropdown>
         </div>
-      </a-layout-header>
+      </n-layout-header>
 
-      <!-- 内容 -->
-      <a-layout-content class="content">
+      <div class="content">
         <router-view />
-      </a-layout-content>
+      </div>
 
-      <!-- 底部 -->
-      <a-layout-footer class="footer">
+      <n-layout-footer bordered class="footer">
         Flathub 镜像加速后台管理系统 v1.0.0
-      </a-layout-footer>
-    </a-layout>
-  </a-layout>
+      </n-layout-footer>
+    </n-layout>
+  </n-layout>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, computed, h, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
+import {
+  NLayout,
+  NLayoutSider,
+  NLayoutHeader,
+  NLayoutFooter,
+  NMenu,
+  NDropdown,
+  NButton,
+  NIcon,
+} from 'naive-ui';
+import { useTheme } from '../composables/useTheme';
 import { useAppStore } from '../store/app';
 import {
   DashboardOutlined,
@@ -165,8 +90,6 @@ import {
   SettingOutlined,
   TagsOutlined,
   StarOutlined,
-  MenuUnfoldOutlined,
-  MenuFoldOutlined,
   UserOutlined,
   TeamOutlined,
   SafetyOutlined,
@@ -178,14 +101,69 @@ import {
   RobotOutlined,
   CloudOutlined,
   CloudUploadOutlined,
+  BulbOutlined,
 } from '@ant-design/icons-vue';
 
 const router = useRouter();
 const route = useRoute();
 const appStore = useAppStore();
+const { mode: themeMode, setMode } = useTheme();
+
 const collapsed = ref(false);
-const selectedKeys = ref(['dashboard']);
-const openKeys = ref([]);
+const selectedKey = ref('dashboard');
+const expandedKeys = ref([]);
+
+function renderIcon(icon) {
+  return () => h(NIcon, null, { default: () => h(icon) });
+}
+
+const menuOptions = [
+  { label: '仪表盘', key: 'dashboard', icon: renderIcon(DashboardOutlined) },
+  {
+    label: '数据管理',
+    key: 'data-management',
+    icon: renderIcon(DatabaseOutlined),
+    children: [
+      { label: '应用管理', key: 'apps', icon: renderIcon(AppstoreOutlined) },
+      { label: '收藏集', key: 'collection', icon: renderIcon(TagsOutlined) },
+      { label: '数据浏览', key: 'data-view', icon: renderIcon(DatabaseOutlined) },
+      { label: '精选应用', key: 'app-picks', icon: renderIcon(StarOutlined) },
+      { label: '同步日志', key: 'sync-logs', icon: renderIcon(FileTextOutlined) },
+    ],
+  },
+  {
+    label: '评论管理',
+    key: 'comment-management',
+    icon: renderIcon(CommentOutlined),
+    children: [
+      { label: '评论', key: 'comments', icon: renderIcon(CommentOutlined) },
+      { label: '敏感词', key: 'sensitive-words', icon: renderIcon(StopOutlined) },
+    ],
+  },
+  {
+    label: '用户管理',
+    key: 'user-management',
+    icon: renderIcon(UserOutlined),
+    children: [
+      { label: '账号管理', key: 'users', icon: renderIcon(UserOutlined) },
+      { label: '角色管理', key: 'roles', icon: renderIcon(TeamOutlined) },
+      { label: '操作日志', key: 'user-logs', icon: renderIcon(FileTextOutlined) },
+      { label: '权限管理', key: 'permissions', icon: renderIcon(SafetyOutlined) },
+      { label: '操作管理', key: 'operations', icon: renderIcon(ToolOutlined) },
+    ],
+  },
+  {
+    label: '系统配置',
+    key: 'config',
+    icon: renderIcon(SettingOutlined),
+    children: [
+      { label: '基本设置', key: 'config-basic', icon: renderIcon(SettingOutlined) },
+      { label: 'AI 配置', key: 'config-ai', icon: renderIcon(RobotOutlined) },
+      { label: '存储配置', key: 'config-storage', icon: renderIcon(CloudOutlined) },
+      { label: '数据备份', key: 'config-backup', icon: renderIcon(CloudUploadOutlined) },
+    ],
+  },
+];
 
 // 当前登录用户
 const currentUser = ref(null);
@@ -219,8 +197,8 @@ const menuRouteMap = {
   operations: 'UserOperations',
 };
 
-function handleMenuClick({ key }) {
-  selectedKeys.value = [key];
+function handleMenuSelect(key) {
+  selectedKey.value = key;
   const name = menuRouteMap[key];
   if (name) router.push({ name });
 }
@@ -231,21 +209,41 @@ function syncMenuWithRoute() {
   if (!name) return;
   const entry = Object.entries(menuRouteMap).find(([, v]) => v === name);
   if (entry) {
-    selectedKeys.value = [entry[0]];
+    selectedKey.value = entry[0];
   } else if (name === 'Profile') {
-    selectedKeys.value = [];
+    selectedKey.value = null;
   }
-  const key = selectedKeys.value[0];
+  const key = selectedKey.value;
   if (['apps', 'collection', 'data-view', 'app-picks', 'sync-logs'].includes(key)) {
-    openKeys.value = ['data-management'];
+    expandedKeys.value = ['data-management'];
   } else if (['comments', 'sensitive-words'].includes(key)) {
-    openKeys.value = ['comment-management'];
+    expandedKeys.value = ['comment-management'];
   } else if (['users', 'roles', 'user-logs', 'permissions', 'operations'].includes(key)) {
-    openKeys.value = ['user-management'];
+    expandedKeys.value = ['user-management'];
   } else if (['config-basic', 'config-ai', 'config-storage', 'config-backup'].includes(key)) {
-    openKeys.value = ['config'];
+    expandedKeys.value = ['config'];
   }
 }
+
+// ===== 主题切换 =====
+const themeOptions = [
+  { label: '浅色模式', key: 'light' },
+  { label: '深色模式', key: 'dark' },
+  { label: '跟随系统', key: 'auto' },
+];
+const currentModeLabel = computed(
+  () => themeOptions.find((o) => o.key === themeMode.value)?.label || '跟随系统'
+);
+function handleThemeSelect(key) {
+  setMode(key);
+}
+
+// ===== 用户菜单 =====
+const userOptions = [
+  { label: '个人中心', key: 'profile', icon: renderIcon(UserOutlined) },
+  { type: 'divider', key: 'user-divider' },
+  { label: '退出登录', key: 'logout', icon: renderIcon(LogoutOutlined) },
+];
 
 function handleLogout() {
   localStorage.removeItem('admin_token');
@@ -253,7 +251,7 @@ function handleLogout() {
   router.push({ name: 'Login' });
 }
 
-function handleUserMenu({ key }) {
+function handleUserMenu(key) {
   if (key === 'profile') router.push({ name: 'Profile' });
   else if (key === 'logout') handleLogout();
 }
@@ -280,33 +278,17 @@ watch(() => route.name, () => {
 </script>
 
 <style scoped>
-.sidebar {
-  position: sticky;
-  top: 0;
-  left: 0;
-  height: 100vh;
-  overflow: hidden;
+.app-layout {
+  min-height: 100vh;
 }
-.sidebar-menu-wrap {
-  height: calc(100vh - 64px);
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-.sidebar-menu-wrap::-webkit-scrollbar {
-  width: 4px;
-}
-.sidebar-menu-wrap::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 2px;
-}
-.main-area {
-  overflow: visible;
-}
-.main-area :deep(.ant-layout-content) {
-  overflow: visible;
+.sidebar-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 .logo {
   height: 64px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -319,26 +301,21 @@ watch(() => route.name, () => {
   font-weight: 600;
   white-space: nowrap;
 }
+.menu-wrap {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 16px;
+}
 .header {
   position: sticky;
   top: 0;
-  z-index: 10;
-  background: #fff;
+  z-index: 20;
+  height: 56px;
   padding: 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-}
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-.trigger {
-  font-size: 18px;
-  cursor: pointer;
-  color: #333;
 }
 .header-title {
   font-size: 16px;
@@ -347,33 +324,36 @@ watch(() => route.name, () => {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+}
+.theme-btn {
+  font-size: 16px;
 }
 .header-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 13px;
-  color: #333;
-  padding: 0 8px;
-  border-left: 1px solid #d9d9d9;
+  padding: 4px 10px;
+  border-left: 1px solid var(--card-border);
   cursor: pointer;
   user-select: none;
-}
-.header-user .anticon {
-  margin-right: 4px;
+  color: var(--text-1);
 }
 .header-user-arrow {
-  margin-left: 4px;
-  font-size: 11px;
-  color: #999;
+  opacity: 0.55;
 }
 .content {
-  margin: 24px;
-  min-height: calc(100vh - 134px);
+  flex: 1;
+  padding: 20px 24px;
+  min-width: 0;
 }
 .footer {
+  margin-top: auto;
   text-align: center;
-  color: #999;
+  color: var(--text-3);
   font-size: 12px;
-  padding: 12px 50px;
+  padding: 12px 24px;
 }
 /* 平板适配 */
 @media (max-width: 992px) {
@@ -381,10 +361,7 @@ watch(() => route.name, () => {
     padding: 0 16px;
   }
   .content {
-    margin: 16px;
-  }
-  .footer {
-    padding: 12px 16px;
+    padding: 16px;
   }
 }
 /* 手机适配 */
@@ -396,10 +373,10 @@ watch(() => route.name, () => {
     font-size: 15px;
   }
   .header-user {
-    padding: 0 4px;
+    padding: 4px 4px;
   }
   .content {
-    margin: 12px 12px 16px;
+    padding: 12px 12px 16px;
   }
 }
 </style>

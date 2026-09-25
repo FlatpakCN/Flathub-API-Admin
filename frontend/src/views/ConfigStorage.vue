@@ -1,46 +1,56 @@
 <template>
   <div class="config-storage">
-    <a-card title="腾讯云 COS 对象存储配置" :bordered="false">
-      <a-form :model="form" layout="vertical" style="max-width: 600px">
-        <a-form-item label="SecretId">
-          <a-input-password v-model:value="form.cosSecretId" placeholder="AKID..." />
-        </a-form-item>
-        <a-form-item label="SecretKey">
-          <a-input-password v-model:value="form.cosSecretKey" placeholder="..." />
-        </a-form-item>
-        <a-form-item label="存储桶 (Bucket)">
-          <a-input v-model:value="form.cosBucket" placeholder="examplebucket-1250000000" />
-        </a-form-item>
-        <a-form-item label="地域 (Region)">
-          <a-input v-model:value="form.cosRegion" placeholder="ap-guangzhou" />
-          <div style="font-size: 12px; color: #999; margin-top: 4px">
+    <n-card title="腾讯云 COS 对象存储配置">
+      <n-form :model="form" label-placement="top" class="form-block">
+        <n-form-item label="SecretId">
+          <n-input
+            v-model:value="form.cosSecretId"
+            type="password"
+            show-password-on="click"
+            placeholder="AKID..."
+          />
+        </n-form-item>
+        <n-form-item label="SecretKey">
+          <n-input
+            v-model:value="form.cosSecretKey"
+            type="password"
+            show-password-on="click"
+            placeholder="..."
+          />
+        </n-form-item>
+        <n-form-item label="存储桶 (Bucket)">
+          <n-input v-model:value="form.cosBucket" placeholder="examplebucket-1250000000" />
+        </n-form-item>
+        <n-form-item label="地域 (Region)">
+          <n-input v-model:value="form.cosRegion" placeholder="ap-guangzhou" />
+          <div class="field-tip">
             常见取值：ap-guangzhou（广州）、ap-shanghai（上海）、ap-beijing（北京）、ap-singapore（新加坡）
           </div>
-        </a-form-item>
-        <a-form-item label="访问域名 (URL)">
-          <a-input v-model:value="form.cosUrl" placeholder="https://cdn.example.com" />
-          <div style="font-size: 12px; color: #999; margin-top: 4px">
-            留空则使用默认 COS 域名
-          </div>
-        </a-form-item>
-        <a-form-item>
-          <a-space>
-            <a-button type="primary" :loading="saving" @click="handleSave">保存 COS 配置</a-button>
-            <a-button :loading="testing" @click="handleTest">测试连接</a-button>
-          </a-space>
-          <div v-if="testResult" :style="{ marginTop: '8px', color: testResult.success ? '#52c41a' : '#ff4d4f' }">
+        </n-form-item>
+        <n-form-item label="访问域名 (URL)">
+          <n-input v-model:value="form.cosUrl" placeholder="https://cdn.example.com" />
+          <div class="field-tip">留空则使用默认 COS 域名</div>
+        </n-form-item>
+        <n-form-item>
+          <n-flex>
+            <n-button type="primary" :loading="saving" @click="handleSave">保存 COS 配置</n-button>
+            <n-button :loading="testing" @click="handleTest">测试连接</n-button>
+          </n-flex>
+          <div v-if="testResult" class="test-result" :class="testResult.success ? 'is-ok' : 'is-fail'">
             {{ testResult.message }}
           </div>
-        </a-form-item>
-      </a-form>
-    </a-card>
+        </n-form-item>
+      </n-form>
+    </n-card>
   </div>
 </template>
 
 <script setup>
 import { reactive, ref, onMounted } from 'vue';
+import { NCard, NForm, NFormItem, NInput, NButton, NFlex, useMessage } from 'naive-ui';
 import admin from '../api/admin';
-import { message } from 'ant-design-vue';
+
+const message = useMessage();
 
 const form = reactive({
   cosSecretId: '',
@@ -101,12 +111,12 @@ async function handleTest() {
       cos_url: form.cosUrl,
     });
     if (res?.code === 0) {
-      testResult.value = { success: true, message: `✅ 连接成功！存储桶 ${form.cosBucket} 可正常访问` };
+      testResult.value = { success: true, message: `连接成功！存储桶 ${form.cosBucket} 可正常访问` };
     } else {
-      testResult.value = { success: false, message: `❌ ${res?.message || '连接失败'}` };
+      testResult.value = { success: false, message: `${res?.message || '连接失败'}` };
     }
   } catch (err) {
-    testResult.value = { success: false, message: '❌ 连接测试异常: ' + (err.message || '未知错误') };
+    testResult.value = { success: false, message: '连接测试异常: ' + (err.message || '未知错误') };
   } finally {
     testing.value = false;
   }
@@ -121,3 +131,26 @@ onMounted(async () => {
   }
 });
 </script>
+
+<style scoped>
+.form-block {
+  max-width: 600px;
+}
+.field-tip {
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 4px;
+  width: 100%;
+}
+.test-result {
+  margin-top: 8px;
+  width: 100%;
+  font-size: 13px;
+}
+.test-result.is-ok {
+  color: var(--success);
+}
+.test-result.is-fail {
+  color: var(--danger);
+}
+</style>

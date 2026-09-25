@@ -1,159 +1,101 @@
 <template>
   <div class="data-view">
-    <a-card :bordered="false">
-      <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
-        <a-tab-pane key="categories" tab="分类列表" />
-        <a-tab-pane key="keywords" tab="关键词列表" />
-        <a-tab-pane key="developers" tab="开发者列表" />
-      </a-tabs>
+    <n-card>
+      <n-tabs v-model:value="activeTab" type="line" @update:value="onTabChange">
+        <n-tab-pane name="categories" tab="分类列表" />
+        <n-tab-pane name="keywords" tab="关键词列表" />
+        <n-tab-pane name="developers" tab="开发者列表" />
+      </n-tabs>
 
-      <a-spin :spinning="loading">
+      <n-spin :show="loading">
         <!-- 同步时间 -->
-        <a-space style="margin-bottom: 12px">
-          <a-tag v-if="data.syncedAt" color="blue">
+        <n-flex align="center" class="mb-2">
+          <n-tag v-if="data.syncedAt" type="info" size="small" :bordered="false">
             同步于 {{ new Date(data.syncedAt).toLocaleString() }}
-          </a-tag>
-          <a-tag v-else color="default">尚未同步</a-tag>
-          <span style="color: #999; font-size: 13px">
-            共 {{ data.total }} 条
-          </span>
-        </a-space>
+          </n-tag>
+          <n-tag v-else size="small" :bordered="false">尚未同步</n-tag>
+          <span class="muted small">共 {{ data.total }} 条</span>
+        </n-flex>
 
         <!-- 搜索 -->
-        <a-input
+        <n-input
           v-model:value="filterText"
           placeholder="搜索..."
-          allow-clear
-          style="margin-bottom: 12px; width: 300px"
+          clearable
+          class="search-input"
         />
 
-        <!-- 分类 -->
-        <template v-if="activeTab === 'categories'">
-          <a-table
-            :data-source="filteredItems"
-            :columns="categoryColumns"
-            row-key="name"
-            size="small"
-            :pagination="{ pageSize: 50, showTotal: (t) => `共 ${t} 条` }"
-          >
-            <template #bodyCell="{ column, record, index }">
-              <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-              <template v-if="column.key === 'name_zh'">
-                <span v-if="record.name_zh" style="color: #1890ff">{{ record.name_zh }}</span>
-                <span v-else style="color: #999">-</span>
-              </template>
-              <template v-if="column.key === 'actions'">
-                <a-space>
-                  <a-button size="small" type="link" @click="openLocalizeModal(record)">设置本地化</a-button>
-                  <a-button size="small" type="link" @click="openAssociatedApps(record)">查看关联APP</a-button>
-                </a-space>
-              </template>
-            </template>
-          </a-table>
-        </template>
-
-        <!-- 关键词 -->
-        <template v-if="activeTab === 'keywords'">
-          <a-table
-            :data-source="filteredItems"
-            :columns="keywordColumns"
-            row-key="keyword"
-            size="small"
-            :pagination="{ pageSize: 50, showTotal: (t) => `共 ${t} 条` }"
-          >
-            <template #bodyCell="{ column, record, index }">
-              <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-              <template v-if="column.key === 'name_zh'">
-                <span v-if="record.name_zh" style="color: #1890ff">{{ record.name_zh }}</span>
-                <span v-else style="color: #999">-</span>
-              </template>
-              <template v-if="column.key === 'actions'">
-                <a-space>
-                  <a-button size="small" type="link" @click="openLocalizeModal(record)">设置本地化</a-button>
-                  <a-button size="small" type="link" @click="openAssociatedApps(record)">查看关联APP</a-button>
-                </a-space>
-              </template>
-            </template>
-          </a-table>
-        </template>
-
-        <!-- 开发者 -->
-        <template v-if="activeTab === 'developers'">
-          <a-table
-            :data-source="filteredItems"
-            :columns="developerColumns"
-            row-key="name"
-            size="small"
-            :pagination="{ pageSize: 50, showTotal: (t) => `共 ${t} 条` }"
-          >
-            <template #bodyCell="{ column, record, index }">
-              <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-              <template v-if="column.key === 'name_zh'">
-                <span v-if="record.name_zh" style="color: #1890ff">{{ record.name_zh }}</span>
-                <span v-else style="color: #999">-</span>
-              </template>
-              <template v-if="column.key === 'actions'">
-                <a-space>
-                  <a-button size="small" type="link" @click="openLocalizeModal(record)">设置本地化</a-button>
-                  <a-button size="small" type="link" @click="openAssociatedApps(record)">查看关联APP</a-button>
-                </a-space>
-              </template>
-            </template>
-          </a-table>
-        </template>
-      </a-spin>
-    </a-card>
+        <n-data-table
+          :data="filteredItems"
+          :columns="currentColumns"
+          :row-key="(row) => row.name || row.keyword"
+          size="small"
+          :pagination="{ pageSize: 50, prefix: ({ itemCount }) => `共 ${itemCount} 条` }"
+          :scroll-x="600"
+        />
+      </n-spin>
+    </n-card>
 
     <!-- 本地化弹窗 -->
-    <a-modal
-      v-model:open="localizeModalVisible"
+    <n-modal
+      v-model:show="localizeModalVisible"
+      preset="dialog"
       title="设置本地化"
-      @ok="handleLocalizeSave"
-      :confirm-loading="localizeSaving"
+      positive-text="保存"
+      negative-text="取消"
+      :loading="localizeSaving"
+      @positive-click="handleLocalizeSave"
     >
-      <a-form :label-col="{ span: 6 }">
-        <a-form-item label="原始名称">
+      <n-form label-placement="left" :label-width="80">
+        <n-form-item label="原始名称">
           <span>{{ localizeTarget?.name || localizeTarget?.keyword }}</span>
-        </a-form-item>
-        <a-form-item label="中文名称">
-          <a-input v-model:value="localizeNameZh" placeholder="请输入中文名称" allow-clear />
-        </a-form-item>
-      </a-form>
-    </a-modal>
+        </n-form-item>
+        <n-form-item label="中文名称">
+          <n-input v-model:value="localizeNameZh" placeholder="请输入中文名称" clearable />
+        </n-form-item>
+      </n-form>
+    </n-modal>
 
     <!-- 关联应用抽屉 -->
-    <a-drawer
-      v-model:open="associatedAppsVisible"
-      :title="`关联应用 - ${associatedAppsKey}`"
-      width="720"
-      :destroyOnClose="true"
-    >
-      <a-table
-        :data-source="associatedAppsList"
-        :columns="associatedAppsColumns"
-        row-key="app_id"
-        size="small"
-        :pagination="associatedAppsPagination"
-        :loading="associatedAppsLoading"
-        @change="onAssociatedAppsPageChange"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'name'">
-            {{ record.name_zh || record.name_en }}
-          </template>
-          <template v-if="column.key === 'summary'">
-            {{ record.summary_zh || record.summary_en }}
-          </template>
-        </template>
-      </a-table>
-    </a-drawer>
+    <n-drawer v-model:show="associatedAppsVisible" :width="720">
+      <n-drawer-content :title="`关联应用 - ${associatedAppsKey}`">
+        <n-data-table
+          :data="associatedAppsList"
+          :columns="associatedAppsColumns"
+          row-key="app_id"
+          size="small"
+          :pagination="associatedAppsPagination"
+          :loading="associatedAppsLoading"
+          @update:page="onAssociatedAppsPageChange"
+          :scroll-x="700"
+        />
+      </n-drawer-content>
+    </n-drawer>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, h, onMounted } from 'vue';
+import {
+  NCard,
+  NTabs,
+  NTabPane,
+  NSpin,
+  NFlex,
+  NTag,
+  NInput,
+  NDataTable,
+  NModal,
+  NForm,
+  NFormItem,
+  NButton,
+  NDrawer,
+  NDrawerContent,
+  useMessage,
+} from 'naive-ui';
 import admin from '../api/admin';
-import { message } from 'ant-design-vue';
+
+const message = useMessage();
 
 const activeTab = ref('categories');
 const loading = ref(false);
@@ -164,36 +106,70 @@ const data = reactive({
   syncedAt: null,
 });
 
-const categoryColumns = [
-  { title: '#', key: 'index', width: 60, customRender: ({ index }) => index + 1 },
-  { title: '分类名称', dataIndex: 'name', key: 'name' },
-  { title: '中文名称', key: 'name_zh', width: 150 },
-  { title: '操作', key: 'actions', width: 240 },
-];
+function makeColumns(extra = []) {
+  return [
+    {
+      title: '#',
+      key: 'index',
+      width: 60,
+      render(_row, rowIndex) {
+        return rowIndex + 1;
+      },
+    },
+    ...extra,
+    {
+      title: '中文名称',
+      key: 'name_zh',
+      width: 150,
+      render(row) {
+        if (row.name_zh) {
+          return h('span', { style: 'color: var(--primary, #1677ff)' }, row.name_zh);
+        }
+        return h('span', { style: 'color: var(--text-3)' }, '-');
+      },
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 240,
+      render(row) {
+        return h('div', { class: 'action-cell' }, [
+          h(
+            NButton,
+            { quaternary: true, type: 'primary', size: 'small', onClick: () => openLocalizeModal(row) },
+            { default: () => '设置本地化' }
+          ),
+          h(
+            NButton,
+            { quaternary: true, type: 'primary', size: 'small', onClick: () => openAssociatedApps(row) },
+            { default: () => '查看关联APP' }
+          ),
+        ]);
+      },
+    },
+  ];
+}
 
-const keywordColumns = [
-  { title: '#', key: 'index', width: 60, customRender: ({ index }) => index + 1 },
-  { title: '关键词', dataIndex: 'keyword', key: 'keyword' },
-  { title: '应用数', dataIndex: 'count', key: 'count', width: 100 },
-  { title: '中文名称', key: 'name_zh', width: 150 },
-  { title: '操作', key: 'actions', width: 240 },
-];
+const categoryColumns = makeColumns([{ title: '分类名称', key: 'name' }]);
+const keywordColumns = makeColumns([
+  { title: '关键词', key: 'keyword' },
+  { title: '应用数', key: 'count', width: 100 },
+]);
+const developerColumns = makeColumns([{ title: '开发者', key: 'name' }]);
 
-const developerColumns = [
-  { title: '#', key: 'index', width: 60, customRender: ({ index }) => index + 1 },
-  { title: '开发者', dataIndex: 'name', key: 'name' },
-  { title: '中文名称', key: 'name_zh', width: 150 },
-  { title: '操作', key: 'actions', width: 240 },
-];
+const currentColumns = computed(() => {
+  if (activeTab.value === 'keywords') return keywordColumns;
+  if (activeTab.value === 'developers') return developerColumns;
+  return categoryColumns;
+});
 
 const filteredItems = computed(() => {
   const keyword = filterText.value.toLowerCase().trim();
   if (!keyword) return data.items;
-  return data.items.filter(item => {
+  return data.items.filter((item) => {
     const name = item.name || item.keyword || '';
     const nameZh = item.name_zh || '';
-    return name.toLowerCase().includes(keyword)
-      || nameZh.toLowerCase().includes(keyword);
+    return name.toLowerCase().includes(keyword) || nameZh.toLowerCase().includes(keyword);
   });
 });
 
@@ -255,6 +231,7 @@ async function handleLocalizeSave() {
   } finally {
     localizeSaving.value = false;
   }
+  return true;
 }
 
 // ===== 关联应用抽屉 =====
@@ -267,17 +244,31 @@ const associatedAppsPageSize = ref(20);
 const associatedAppsLoading = ref(false);
 
 const associatedAppsColumns = [
-  { title: 'App ID', dataIndex: 'app_id', key: 'app_id', width: 200 },
-  { title: '名称', key: 'name', ellipsis: true },
-  { title: '简介', key: 'summary', ellipsis: true },
-  { title: '开发者', dataIndex: 'developer_name', key: 'developer_name', width: 150 },
+  { title: 'App ID', key: 'app_id', width: 200, ellipsis: { tooltip: true } },
+  {
+    title: '名称',
+    key: 'name',
+    ellipsis: { tooltip: true },
+    render(row) {
+      return row.name_zh || row.name_en;
+    },
+  },
+  {
+    title: '简介',
+    key: 'summary',
+    ellipsis: { tooltip: true },
+    render(row) {
+      return row.summary_zh || row.summary_en;
+    },
+  },
+  { title: '开发者', key: 'developer_name', width: 150, ellipsis: { tooltip: true } },
 ];
 
 const associatedAppsPagination = computed(() => ({
-  current: associatedAppsPage.value,
+  page: associatedAppsPage.value,
   pageSize: associatedAppsPageSize.value,
-  total: associatedAppsTotal.value,
-  showTotal: (total) => `共 ${total} 条`,
+  itemCount: associatedAppsTotal.value,
+  prefix: ({ itemCount }) => `共 ${itemCount} 条`,
 }));
 
 async function openAssociatedApps(record) {
@@ -305,8 +296,8 @@ async function loadAssociatedApps() {
   }
 }
 
-function onAssociatedAppsPageChange(pagination) {
-  associatedAppsPage.value = pagination.current;
+function onAssociatedAppsPageChange(page) {
+  associatedAppsPage.value = page;
   loadAssociatedApps();
 }
 
@@ -314,3 +305,25 @@ onMounted(() => {
   loadData(activeTab.value);
 });
 </script>
+
+<style scoped>
+.mb-2 {
+  margin-bottom: 12px;
+}
+.muted {
+  color: var(--text-3);
+}
+.small {
+  font-size: 13px;
+}
+.search-input {
+  margin-bottom: 12px;
+  width: 300px;
+  max-width: 100%;
+}
+.action-cell {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+</style>
