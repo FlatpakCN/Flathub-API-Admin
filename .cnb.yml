@@ -8,10 +8,12 @@
 #   - main.web_trigger_*     分支详情页手动同步按钮（按钮定义见 .cnb/web_trigger.yml）
 #
 # 敏感配置: DB/COS 等环境变量仍通过 imports 从私有密钥仓库 Flathub-Sync.yml 注入。
-# ⚠️ 密钥文件不要声明 allow_* 字段（allow_slugs/allow_events/allow_branches 全部删除）：
-#   声明后 CNB 完全按 allow_* 校验，crontab 事件键 "crontab: 0 */6 * * *" 含 / 需 "crontab**"
-#   才能匹配，历次定时任务失败均源于此。删除后权限回退为「触发者是密钥仓库开发者及以上角色」，
-#   定时 / 手动按钮 / push 全部可信事件通用，修改 cron 表达式无需再动密钥文件。
+# ⚠️ 密钥文件 allow_events 的 glob 按「/ 分段」匹配，** 只有单独成段（形如 xxx/**）才跨 /：
+#   crontab 事件键是完整串 "crontab: 0 */6 * * *"（*/6 含 /，被分成两段），
+#   写 "crontab**"（单段）永远匹配不上——这就是定时任务 Pipeline init 必挂的根因
+#   （手动按钮事件名不含 / 单段即可匹配，故一直正常）。
+#   密钥文件请写：allow_events: ["crontab**", "crontab*/**", "web_trigger**", push]
+#   （crontab*/** 用末尾 globstar 段匹配含 / 的事件键；crontab** 兜底未来不含 / 的表达式）
 #   参考: https://docs.cnb.cool/zh/build/file-reference.html
 # ============================================================
 
