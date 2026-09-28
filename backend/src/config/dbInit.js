@@ -110,6 +110,68 @@ async function initDatabase() {
     if (!e.message.includes('already exists') && !e.message.includes('does not exist')) throw e;
   }
 
+  // 2e. 迁移：清洗关键词脏字符（幂等）
+  // 上游 Flathub 数据中部分关键词带首尾引号/空白/制表符（如 '"game'、'"USB'、'adventure"'），
+  // 与 syncService.sanitizeKeywords 的清洗规则保持一致
+  const KEYWORD_CLEAN_SQL = `btrim(regexp_replace(k, '^([[:space:]''"\u201c\u201d\u2018\u2019]+)|([[:space:]''"\u201c\u201d\u2018\u2019]+)$', '', 'g'))`;
+  try {
+    const kwResult = await pool.query(`
+      UPDATE apps_original SET keywords = (
+        SELECT COALESCE(jsonb_agg(cleaned), '[]'::jsonb)
+        FROM (
+          SELECT ${KEYWORD_CLEAN_SQL} AS cleaned
+          FROM jsonb_array_elements_text(keywords) AS t(k)
+          WHERE ${KEYWORD_CLEAN_SQL} <> ''
+        ) s
+      )
+      WHERE jsonb_typeof(keywords) = 'array'
+        AND jsonb_array_length(keywords) > 0
+        AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(keywords) AS t(k)
+          WHERE ${KEYWORD_CLEAN_SQL} IS DISTINCT FROM k
+        )
+    `);
+    if (kwResult.rowCount > 0) {
+      console.log(`[DBInit] 已清洗 ${kwResult.rowCount} 个应用的关键词脏字符`);
+    }
+  } catch (e) {
+    // 表不存在（首次启动）时忽略
+    if (!e.message.includes('does not exist')) console.error('[DBInit] 清洗 apps_original.keywords 失败:', e.message);
+  }
+  try {
+    const cacheResult = await pool.query(`
+      UPDATE api_cache SET raw_data = jsonb_build_object(
+        'keywords', (
+          SELECT COALESCE(jsonb_agg(cleaned), '[]'::jsonb)
+          FROM (
+            SELECT ${KEYWORD_CLEAN_SQL} AS cleaned
+            FROM jsonb_array_elements_text(raw_data->'keywords') AS t(k)
+            WHERE ${KEYWORD_CLEAN_SQL} <> ''
+          ) s
+        ),
+        'total', (
+          SELECT COUNT(*)
+          FROM (
+            SELECT ${KEYWORD_CLEAN_SQL} AS cleaned
+            FROM jsonb_array_elements_text(raw_data->'keywords') AS t(k)
+            WHERE ${KEYWORD_CLEAN_SQL} <> ''
+          ) s
+        )
+      )
+      WHERE cache_key = 'keywords'
+        AND jsonb_typeof(raw_data->'keywords') = 'array'
+        AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(raw_data->'keywords') AS t(k)
+          WHERE ${KEYWORD_CLEAN_SQL} IS DISTINCT FROM k
+        )
+    `);
+    if (cacheResult.rowCount > 0) {
+      console.log('[DBInit] 已清洗关键词缓存（api_cache.keywords）');
+    }
+  } catch (e) {
+    if (!e.message.includes('does not exist')) console.error('[DBInit] 清洗 api_cache 关键词缓存失败:', e.message);
+  }
+
   // 3. 同步日志表
   await pool.query(`
     CREATE TABLE IF NOT EXISTS sync_logs (

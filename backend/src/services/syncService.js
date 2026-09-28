@@ -74,6 +74,28 @@ async function httpGet(url, signal, extraHeaders = {}) {
 }
 
 /**
+ * 清洗关键词数组：去掉 Flathub 上游数据中混入的首尾引号/空白/制表符，
+ * 过滤空串并按原顺序去重
+ * 例如 '"game' / '"USB' / '\tadventure"' → 'game' / 'USB' / 'adventure'
+ */
+function sanitizeKeywords(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    const k = String(raw ?? '')
+      .replace(/^[\s"'\u201c\u201d\u2018\u2019]+/, '')
+      .replace(/[\s"'\u201c\u201d\u2018\u2019]+$/, '')
+      .trim();
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      out.push(k);
+    }
+  }
+  return out;
+}
+
+/**
  * 将 Flathub 应用详情 UPSERT 到 apps_original（仅文本元数据，不涉及媒体下载）
  * metadata 合并时保留本地资源引用（_localLogo / _localScreenshots / _customLogo），
  * 并确保 apps_localized 存在空记录
@@ -126,7 +148,7 @@ async function upsertAppOriginal(appId, detail) {
       _icon: detail.icon || null,
       _icons: detail.icons || [],
     }),
-    JSON.stringify(detail.keywords || []),
+    JSON.stringify(sanitizeKeywords(detail.keywords)),
     JSON.stringify(detail.urls || {}),
     detail.is_free_license || false,
     detail.isMobileFriendly || false,
@@ -923,6 +945,11 @@ async function syncKeywordsCache(signal, emit, enabled = true) {
   if (isAborted()) return;
   try {
     const data = await httpGet(`${FLATHUB_API}/collection/keywords`, signal);
+    // 清洗上游脏字符（首尾引号/空白/制表符），与 apps_original.keywords 的清洗规则一致
+    if (Array.isArray(data.keywords)) {
+      data.keywords = sanitizeKeywords(data.keywords);
+      data.total = data.keywords.length;
+    }
     const count = data.total || (Array.isArray(data.keywords) ? data.keywords.length : '?');
     await pool.query(`
       INSERT INTO api_cache (cache_key, raw_data, synced_at)
