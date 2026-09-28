@@ -42,6 +42,7 @@ PostgreSQL，无需依赖后端进程内的 node-cron 或人工点击。
 | 全量 | `node scripts/syncNow.js full` | 全量拉取所有应用详情（数千个应用，耗时长），媒体重新下载并上传 COS |
 | 全量（不含媒体） | `node scripts/syncNow.js full-meta` | 全量重新拉取所有应用的**文本元数据**，但**跳过 LOGO/截图**（不下载、不上传 COS，也不产生 `/uploads` 路径）。UPSERT 会保留库中已有的 `_localLogo` / `_localScreenshots`，适合只想刷新名称/描述/版本等信息时使用。别名：`full-nomedia` / `full-no-media` / `fullmeta` |
 | 媒体补齐 | `node scripts/syncNow.js media` | **只**对 LOGO/截图「缺失」或「仍停留在 `/uploads/` 本地路径」的应用重新下载媒体并上传 COS，不重新拉取全部应用。要求 COS 配置可用，否则直接失败 |
+| 更新元数据 | `node scripts/syncNow.js update` | 刷新**所有已入库应用**的文本元数据（版本历史 releases / 摘要 / 描述 / 许可证等），**不下载媒体**、不刷新 Meta 缓存、不引入新应用。适合定期刷新版本历史（每周一 04:00 已配置自动执行，也可通过分支详情页「更新应用元数据」按钮手动触发）。别名：`update-meta` / `refresh` / `releases` |
 | AI 翻译 | `node scripts/translateNow.js [--max-minutes N]` | 对所有未汉化应用执行 AI 翻译（5条/批，失败自动单条重试）。**增量同步流水线（定时任务与手动增量按钮）在同步完成后自动执行此步骤**；也可通过分支详情页「AI 翻译未汉化应用」按钮单独触发。任务进度写入 `translation_jobs` 表，后台「翻译日志」页面可实时查看 |
 
 > 增量/全量同步写入 `apps_original` 表（UPSERT），**永不修改** `apps_localized`（管理员本地化数据）；

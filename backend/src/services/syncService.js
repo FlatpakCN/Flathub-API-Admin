@@ -74,6 +74,73 @@ async function httpGet(url, signal, extraHeaders = {}) {
 }
 
 /**
+ * 将 Flathub 应用详情 UPSERT 到 apps_original（仅文本元数据，不涉及媒体下载）
+ * metadata 合并时保留本地资源引用（_localLogo / _localScreenshots / _customLogo），
+ * 并确保 apps_localized 存在空记录
+ * 供全量同步 / 增量同步 / 元数据更新模式共用
+ */
+async function upsertAppOriginal(appId, detail) {
+  await pool.query(`
+    INSERT INTO apps_original (
+      app_id, name_en, summary_en, description_en,
+      developer_name, project_license, type,
+      categories, screenshots, releases, metadata, keywords,
+      urls, is_free_license, is_mobile_friendly, is_eol, synced_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
+    ON CONFLICT (app_id) DO UPDATE SET
+      name_en = EXCLUDED.name_en,
+      summary_en = EXCLUDED.summary_en,
+      description_en = EXCLUDED.description_en,
+      developer_name = EXCLUDED.developer_name,
+      project_license = EXCLUDED.project_license,
+      type = EXCLUDED.type,
+      categories = EXCLUDED.categories,
+      screenshots = EXCLUDED.screenshots,
+      releases = EXCLUDED.releases,
+      metadata = EXCLUDED.metadata
+        || CASE WHEN apps_original.metadata ? '_localLogo'
+                THEN jsonb_build_object('_localLogo', apps_original.metadata->'_localLogo') ELSE '{}'::jsonb END
+        || CASE WHEN apps_original.metadata ? '_localScreenshots'
+                THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END
+        || CASE WHEN apps_original.metadata ? '_customLogo'
+                THEN jsonb_build_object('_customLogo', apps_original.metadata->'_customLogo') ELSE '{}'::jsonb END,
+      keywords = EXCLUDED.keywords,
+      urls = EXCLUDED.urls,
+      is_free_license = EXCLUDED.is_free_license,
+      is_mobile_friendly = EXCLUDED.is_mobile_friendly,
+      is_eol = EXCLUDED.is_eol,
+      synced_at = NOW()
+  `, [
+    appId,
+    detail.name || '',
+    detail.summary || '',
+    detail.description || '',
+    detail.developer_name || '',
+    detail.project_license || '',
+    detail.type || 'desktop-application',
+    JSON.stringify(detail.categories || []),
+    JSON.stringify(detail.screenshots || []),
+    JSON.stringify(detail.releases || []),
+    JSON.stringify({
+      ...(detail.metadata || {}),
+      _icon: detail.icon || null,
+      _icons: detail.icons || [],
+    }),
+    JSON.stringify(detail.keywords || []),
+    JSON.stringify(detail.urls || {}),
+    detail.is_free_license || false,
+    detail.isMobileFriendly || false,
+    detail.is_eol || false,
+  ]);
+
+  await pool.query(`
+    INSERT INTO apps_localized (app_id, updated_at)
+    VALUES ($1, NOW())
+    ON CONFLICT (app_id) DO NOTHING
+  `, [appId]);
+}
+
+/**
  * 并发池全量同步
  * @param {number} [concurrency] - 并发线程数（默认从 config 读取）
  * @param {string} [dataFilter] - 数据过滤：all / logo / screenshot
@@ -200,66 +267,8 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
       signal
     );
 
-    // 写入 apps_original（UPSERT）
-    await pool.query(`
-      INSERT INTO apps_original (
-        app_id, name_en, summary_en, description_en,
-        developer_name, project_license, type,
-        categories, screenshots, releases, metadata, keywords,
-        urls, is_free_license, is_mobile_friendly, is_eol, synced_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
-      ON CONFLICT (app_id) DO UPDATE SET
-        name_en = EXCLUDED.name_en,
-        summary_en = EXCLUDED.summary_en,
-        description_en = EXCLUDED.description_en,
-        developer_name = EXCLUDED.developer_name,
-        project_license = EXCLUDED.project_license,
-        type = EXCLUDED.type,
-        categories = EXCLUDED.categories,
-        screenshots = EXCLUDED.screenshots,
-        releases = EXCLUDED.releases,
-        metadata = EXCLUDED.metadata
-          || CASE WHEN apps_original.metadata ? '_localLogo'
-                  THEN jsonb_build_object('_localLogo', apps_original.metadata->'_localLogo') ELSE '{}'::jsonb END
-          || CASE WHEN apps_original.metadata ? '_localScreenshots'
-                  THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END
-          || CASE WHEN apps_original.metadata ? '_customLogo'
-                  THEN jsonb_build_object('_customLogo', apps_original.metadata->'_customLogo') ELSE '{}'::jsonb END,
-        keywords = EXCLUDED.keywords,
-        urls = EXCLUDED.urls,
-        is_free_license = EXCLUDED.is_free_license,
-        is_mobile_friendly = EXCLUDED.is_mobile_friendly,
-        is_eol = EXCLUDED.is_eol,
-        synced_at = NOW()
-    `, [
-      appId,
-      detail.name || '',
-      detail.summary || '',
-      detail.description || '',
-      detail.developer_name || '',
-      detail.project_license || '',
-      detail.type || 'desktop-application',
-      JSON.stringify(detail.categories || []),
-      JSON.stringify(detail.screenshots || []),
-      JSON.stringify(detail.releases || []),
-      JSON.stringify({
-        ...(detail.metadata || {}),
-        _icon: detail.icon || null,
-        _icons: detail.icons || [],
-      }),
-      JSON.stringify(detail.keywords || []),
-      JSON.stringify(detail.urls || {}),
-      detail.is_free_license || false,
-      detail.isMobileFriendly || false,
-      detail.is_eol || false,
-    ]);
-
-    // 初始化 apps_localized 空记录（新应用）
-    await pool.query(`
-      INSERT INTO apps_localized (app_id, updated_at)
-      VALUES ($1, NOW())
-      ON CONFLICT (app_id) DO NOTHING
-    `, [appId]);
+    // 写入 apps_original（UPSERT，文本元数据；本地媒体引用保留）
+    await upsertAppOriginal(appId, detail);
 
     // 下载 LOGO 和截图到本地（异步非阻塞，失败不影响同步）
     // skipMedia 时跳过：流水线场景下未配置 COS 时本地文件会随容器销毁
@@ -571,64 +580,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
           signal
         );
 
-        await pool.query(`
-          INSERT INTO apps_original (
-            app_id, name_en, summary_en, description_en,
-            developer_name, project_license, type,
-            categories, screenshots, releases, metadata, keywords,
-            urls, is_free_license, is_mobile_friendly, is_eol, synced_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
-          ON CONFLICT (app_id) DO UPDATE SET
-            name_en = EXCLUDED.name_en,
-            summary_en = EXCLUDED.summary_en,
-            description_en = EXCLUDED.description_en,
-            developer_name = EXCLUDED.developer_name,
-            project_license = EXCLUDED.project_license,
-            type = EXCLUDED.type,
-            categories = EXCLUDED.categories,
-            screenshots = EXCLUDED.screenshots,
-            releases = EXCLUDED.releases,
-            metadata = EXCLUDED.metadata
-          || CASE WHEN apps_original.metadata ? '_localLogo'
-                  THEN jsonb_build_object('_localLogo', apps_original.metadata->'_localLogo') ELSE '{}'::jsonb END
-          || CASE WHEN apps_original.metadata ? '_localScreenshots'
-                  THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END
-          || CASE WHEN apps_original.metadata ? '_customLogo'
-                  THEN jsonb_build_object('_customLogo', apps_original.metadata->'_customLogo') ELSE '{}'::jsonb END,
-            keywords = EXCLUDED.keywords,
-            urls = EXCLUDED.urls,
-            is_free_license = EXCLUDED.is_free_license,
-            is_mobile_friendly = EXCLUDED.is_mobile_friendly,
-            is_eol = EXCLUDED.is_eol,
-            synced_at = NOW()
-        `, [
-          appId,
-          detail.name || '',
-          detail.summary || '',
-          detail.description || '',
-          detail.developer_name || '',
-          detail.project_license || '',
-          detail.type || 'desktop-application',
-          JSON.stringify(detail.categories || []),
-          JSON.stringify(detail.screenshots || []),
-          JSON.stringify(detail.releases || []),
-          JSON.stringify({
-            ...(detail.metadata || {}),
-            _icon: detail.icon || null,
-            _icons: detail.icons || [],
-          }),
-          JSON.stringify(detail.keywords || []),
-          JSON.stringify(detail.urls || {}),
-          detail.is_free_license || false,
-          detail.isMobileFriendly || false,
-          detail.is_eol || false,
-        ]);
-
-        await pool.query(`
-          INSERT INTO apps_localized (app_id, updated_at)
-          VALUES ($1, NOW())
-          ON CONFLICT (app_id) DO NOTHING
-        `, [appId]);
+        await upsertAppOriginal(appId, detail);
 
         // 下载 LOGO 和截图到本地（skipMedia 时跳过）
         if (!skipMedia) {
@@ -729,6 +681,130 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
   return { success: successCount, failed: failedCount, total: totalNew, totalExisting, duration, aborted };
 }
 
+
+/**
+ * 更新现有应用元数据（含版本历史 / releases）
+ * 只刷新已入库应用（apps_original 现有 app_id）的文本元数据：
+ *   - 不下载媒体（LOGO/截图完全不动）
+ *   - 不刷新收藏集 / 分类 / 关键词等 Meta 缓存
+ * 适用于：定时刷新版本历史、手动"更新应用元数据"按钮
+ * @param {number} [concurrency] - 并发线程数（默认从 config 读取）
+ * @returns {object} { success, failed, total, duration, aborted }
+ */
+async function updateExistingAppsSync(concurrency) {
+  abortController = new AbortController();
+  const signal = abortController.signal;
+  const poolSize = concurrency || DEFAULT_CONCURRENCY;
+
+  const startTime = Date.now();
+  let successCount = 0;
+  let failedCount = 0;
+
+  function emit(type, message) {
+    const line = type === 'progress' ? message : `[${new Date().toLocaleTimeString()}] ${message}`;
+    console.log(`[Sync] ${message}`);
+    syncEmitter.emit('sync:log', { type, message: line, ts: Date.now() });
+  }
+
+  emit('info', '╔══════════════════════════════════════════════╗');
+  emit('info', '║  更新应用元数据开始（含版本历史，不含媒体）  ║');
+  emit('info', `║        并发线程数: ${String(poolSize).padEnd(21)}║`);
+  emit('info', '╚══════════════════════════════════════════════╝');
+
+  // 1. 取已入库应用（不拉 Flathub 全量列表，不引入新应用）
+  let appIds;
+  try {
+    const { rows } = await pool.query('SELECT app_id FROM apps_original ORDER BY app_id');
+    appIds = rows.map(r => r.app_id);
+  } catch (err) {
+    emit('error', `✘ 查询已入库应用失败: ${err.message}`);
+    abortController = null;
+    throw new AppError(`查询已入库应用失败: ${err.message}`, 500);
+  }
+
+  if (appIds.length === 0) {
+    emit('warn', '⚠ 数据库中没有应用，无需更新');
+    abortController = null;
+    return { success: 0, failed: 0, total: 0, duration: 0 };
+  }
+  emit('success', `✔ 待更新 ${appIds.length} 个应用（版本历史 / 摘要 / 描述等文本元数据）`);
+  emit('progress', JSON.stringify({ current: 0, total: appIds.length }));
+
+  // 2. 并发池逐个拉取 Flathub 详情并 UPSERT（不碰媒体）
+  let currentIndex = 0;
+  const total = appIds.length;
+  let emittedProgress = 0;
+
+  async function worker() {
+    let idx;
+    while ((idx = currentIndex++) < total) {
+      if (isAborted()) break;
+
+      const appId = appIds[idx];
+      try {
+        const detail = await httpGet(
+          `${FLATHUB_API}/appstream/${encodeURIComponent(appId)}`,
+          signal
+        );
+        await upsertAppOriginal(appId, detail);
+        successCount++;
+        emit('item-ok', `  ✔ [${idx + 1}/${total}] ${appId} — ${(detail.releases || [])[0]?.version || 'N/A'}`);
+      } catch (err) {
+        if (err.name === 'AbortError') break;
+        failedCount++;
+        emit('item-fail', `  ✘ [${idx + 1}/${total}] ${appId} — ${err.message.slice(0, 80)}`);
+      }
+
+      // 每完成 5 个或最后一个时推送进度
+      const done = successCount + failedCount;
+      if (done - emittedProgress >= 5 || done === total) {
+        emittedProgress = done;
+        emit('progress', JSON.stringify({ current: done, total }));
+      }
+    }
+  }
+
+  const workers = [];
+  for (let i = 0; i < poolSize; i++) {
+    workers.push(worker());
+  }
+  await Promise.allSettled(workers);
+
+  const aborted = isAborted();
+  const duration = Math.round((Date.now() - startTime) / 1000);
+
+  emit('progress', JSON.stringify({ current: successCount + failedCount, total }));
+
+  // 3. 记录同步日志
+  if (!aborted) {
+    const syncStatus = failedCount > 0 && successCount === 0 ? 'failed' : 'success';
+    await pool.query(`
+      INSERT INTO sync_logs (task_name, status, message, duration, created_at)
+      VALUES ($1, $2, $3, $4, NOW())
+    `, [
+      'update_meta',
+      syncStatus,
+      `成功: ${successCount}, 失败: ${failedCount}, 总计: ${total}`,
+      duration,
+    ]);
+  }
+
+  emit('info', '');
+  if (aborted) {
+    emit('warn', `⚠ 元数据更新已被中止（已处理 ${successCount + failedCount}/${total}）`);
+  } else {
+    emit('info', `╔══════════════════════════════════════════════╗`);
+    emit('info', `║  元数据更新完成！成功: ${String(successCount).padEnd(5)}失败: ${String(failedCount).padEnd(5)}║`);
+    emit('info', `║  耗时: ${duration}s                               ║`);
+    emit('info', `╚══════════════════════════════════════════════╝`);
+  }
+  emit('done', '');
+
+  cleanupSyncLogs().catch(err => console.error('[Sync] 清理日志失败:', err.message));
+
+  abortController = null;
+  return { success: successCount, failed: failedCount, total, duration, aborted };
+}
 
 /**
  * 同步 Flathub 收藏集缓存（popular / trending / recently-updated / mobile）
@@ -880,4 +956,4 @@ async function syncDevelopersCache(signal, emit, enabled = true) {
   }
 }
 
-module.exports = { fullSync, incrementalSync, abortSync, isAborted, getSyncStatus, syncCollectionCache, syncAppPicksCache, syncCategoriesCache, syncKeywordsCache, syncDevelopersCache };
+module.exports = { fullSync, incrementalSync, updateExistingAppsSync, abortSync, isAborted, getSyncStatus, syncCollectionCache, syncAppPicksCache, syncCategoriesCache, syncKeywordsCache, syncDevelopersCache };

@@ -20,6 +20,9 @@
  *   node scripts/syncNow.js media           # 媒体补齐：仅重新同步 LOGO/截图缺失或
  *                                           #   仍停留在 /uploads 本地路径的应用，上传 COS
  *                                           #   （要求 COS 配置可用，否则直接失败）
+ *   node scripts/syncNow.js update          # 更新所有已入库应用的文本元数据（含版本历史
+ *                                           #   releases），不下载媒体、不刷新 Meta 缓存
+ *                                           #   （别名：update-meta / refresh / releases）
  *
  * 环境变量（优先级低于命令行参数）：
  *   SYNC_MODE           full | full-meta | incremental | meta | media（默认 incremental）
@@ -45,9 +48,9 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const config = require('../src/config');
 const pool = require('../src/config/database');
 const { initDatabase } = require('../src/config/dbInit');
-const { fullSync, incrementalSync } = require('../src/services/syncService');
+const { fullSync, incrementalSync, updateExistingAppsSync } = require('../src/services/syncService');
 
-const MODES = ['full', 'full-meta', 'incremental', 'meta', 'media'];
+const MODES = ['full', 'full-meta', 'incremental', 'meta', 'media', 'update'];
 
 // 兼容别名 → 规范模式名（大小写、下划线/中划线均可）
 const MODE_ALIASES = {
@@ -55,6 +58,10 @@ const MODE_ALIASES = {
   'full-no-media': 'full-meta',
   'fullmeta': 'full-meta',
   'full-without-media': 'full-meta',
+  'update-meta': 'update',
+  'refresh': 'update',
+  'refresh-meta': 'update',
+  'releases': 'update',
 };
 
 /**
@@ -79,6 +86,7 @@ function modeLabel(mode) {
     case 'full-meta': return '全量（不含媒体）';
     case 'meta': return '仅 Meta';
     case 'media': return '媒体补齐';
+    case 'update': return '更新元数据（含版本历史）';
     default: return '增量';
   }
 }
@@ -195,6 +203,9 @@ async function main() {
     }
   } else if (mode === 'meta') {
     skipMedia = true;
+  } else if (mode === 'update') {
+    // 元数据更新模式：只刷新文本元数据（含版本历史），完全不下载媒体
+    skipMedia = true;
   } else if (mode === 'media') {
     // media 模式目的就是把媒体落到 COS；配置或连通性不达标直接失败，避免白下载
     if (!(await cosConfigUsable())) {
@@ -238,6 +249,9 @@ async function main() {
     console.log('');
     console.log('[Sync] ◉ 第 2/2 轮：补齐截图');
     results.push(await fullSync(concurrency, 'screenshot', null, { skipMedia: false }));
+  } else if (mode === 'update') {
+    // 更新所有已入库应用的文本元数据（含版本历史），不下载媒体、不刷新 Meta 缓存
+    results.push(await updateExistingAppsSync(concurrency));
   } else {
     results.push(await incrementalSync(concurrency, 'all', null, { skipMedia }));
   }

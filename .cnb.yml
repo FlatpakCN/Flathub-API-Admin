@@ -73,6 +73,18 @@
         script:
           - cd backend && node scripts/translateNow.js --max-minutes 660
 
+# 更新应用元数据 stages（刷新所有已入库应用的文本元数据/版本历史，不下载媒体）
+.sync_stages_update: &sync_stages_update
+  - name: 安装后端依赖
+    script:
+      - cd backend && npm i --no-audit --no-fund
+  - name: 更新应用元数据（含版本历史）
+    jobs:
+      - name: run-update-meta
+        timeout: 43200000
+        script:
+          - cd backend && node scripts/syncNow.js update
+
 # 长时间同步 Job（全量 / 媒体补齐共用）：最长执行 12 小时（CNB Job timeout 上限），超时自动销毁容器
 .long_sync_job: &long_sync_job
   - name: run-long-sync
@@ -150,6 +162,14 @@ main:
       name: Flathub 定时元数据同步（增量+自动翻译）
       stages: *sync_stages_translate
 
+  # ---------- 定时任务：每周一 04:00 自动刷新应用元数据/版本历史 ----------
+  # 只刷新已入库应用的文本元数据（releases 等），不下载媒体；不需要时删除本节即可
+  "crontab: 0 4 * * 1":
+    flathub_update_meta_weekly:
+      <<: *sync_common
+      name: Flathub 每周应用元数据更新（含版本历史）
+      stages: *sync_stages_update
+
   # ---------- 手动触发（分支详情页按钮，见 .cnb/web_trigger.yml） ----------
   web_trigger_sync_incr:
     flathub_sync_incremental:
@@ -187,6 +207,12 @@ main:
       stages: *sync_stages_media
       env:
         SYNC_MODE: media
+  # 更新所有已入库应用的文本元数据/版本历史（不下载媒体）
+  web_trigger_update_meta:
+    flathub_update_meta:
+      <<: *sync_common
+      name: 手动更新应用元数据（含版本历史）
+      stages: *sync_stages_update
   # 仅执行 AI 翻译（不重新同步 Flathub 数据）
   web_trigger_translate:
     flathub_translate:
