@@ -6,6 +6,7 @@ const pool = require('../config/database');
 
 /**
  * 从 system_config 表读取 DeepSeek 配置
+ * 后台"系统配置 → AI 配置"页面保存，HTTP 服务与流水线脚本共用同一份配置
  */
 async function getDeepSeekConfig() {
   const { rows } = await pool.query(
@@ -16,6 +17,36 @@ async function getDeepSeekConfig() {
     config[row.key] = row.value;
   }
   return config;
+}
+
+/**
+ * 从 AI 返回内容中提取 JSON 字符串
+ * 依次尝试：markdown 代码块 → 首尾大括号截取 → 原文
+ */
+function extractJsonString(content) {
+  let jsonStr = content;
+  const codeBlockMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (codeBlockMatch) {
+    jsonStr = codeBlockMatch[1].trim();
+  } else if (jsonStr.includes('{')) {
+    // 内容前后混有说明文字时，截取第一个 { 到最后一个 } 之间的部分
+    const start = jsonStr.indexOf('{');
+    const end = jsonStr.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      jsonStr = jsonStr.slice(start, end + 1);
+    }
+  }
+  return jsonStr;
+}
+
+/**
+ * 检测 AI 输出是否因 max_tokens 被截断（截断的 JSON 无法解析，需明确报错）
+ */
+function assertNotTruncated(data) {
+  const finishReason = data.choices?.[0]?.finish_reason;
+  if (finishReason === 'length') {
+    throw new Error('AI 输出因长度限制被截断（finish_reason=length），请减少单次翻译数量或缩短描述');
+  }
 }
 
 /**
@@ -71,10 +102,10 @@ App ID: ${appData.app_id}
     }),
   });
 
-  // 429 限流：自动重试（指数退避）
-  if (response.status === 429 && retryCount < MAX_RETRIES) {
+  // 429 限流 / 5xx 服务端错误：自动重试（指数退避）
+  if ((response.status === 429 || response.status >= 500) && retryCount < MAX_RETRIES) {
     const wait = Math.pow(2, retryCount + 1) * 1000 + Math.random() * 1000;
-    console.log(`[AIService] 429 限流，第 ${retryCount + 1} 次重试，等待 ${(wait / 1000).toFixed(1)} 秒`);
+    console.log(`[AIService] ${response.status}，第 ${retryCount + 1} 次重试，等待 ${(wait / 1000).toFixed(1)} 秒`);
     await new Promise(resolve => setTimeout(resolve, wait));
     return translateAppData(appData, retryCount + 1);
   }
@@ -91,15 +122,10 @@ App ID: ${appData.app_id}
     throw new Error('DeepSeek API 返回为空');
   }
 
-  // 尝试从返回内容中提取 JSON（可能包含 markdown 代码块）
-  let jsonStr = content;
-  const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (jsonMatch) {
-    jsonStr = jsonMatch[1].trim();
-  }
+  assertNotTruncated(data);
 
   try {
-    const result = JSON.parse(jsonStr);
+    const result = JSON.parse(extractJsonString(content));
     return {
       summary_zh: result.summary_zh || '',
       description_zh: result.description_zh || '',
@@ -162,10 +188,10 @@ async function translateBatchAppData(appsArray, retryCount = 0) {
     }),
   });
 
-  // 429 限流：自动重试（指数退避）
-  if (response.status === 429 && retryCount < MAX_RETRIES) {
+  // 429 限流 / 5xx 服务端错误：自动重试（指数退避）
+  if ((response.status === 429 || response.status >= 500) && retryCount < MAX_RETRIES) {
     const wait = Math.pow(2, retryCount + 1) * 1000 + Math.random() * 1000;
-    console.log(`[AIService] 批量翻译 429 限流，第 ${retryCount + 1} 次重试，等待 ${(wait / 1000).toFixed(1)} 秒`);
+    console.log(`[AIService] 批量翻译 ${response.status}，第 ${retryCount + 1} 次重试，等待 ${(wait / 1000).toFixed(1)} 秒`);
     await new Promise(resolve => setTimeout(resolve, wait));
     return translateBatchAppData(appsArray, retryCount + 1);
   }
@@ -182,21 +208,16 @@ async function translateBatchAppData(appsArray, retryCount = 0) {
     throw new Error('DeepSeek API 批量翻译返回为空');
   }
 
-  // 尝试从返回内容中提取 JSON（可能包含 markdown 代码块）
-  let jsonStr = content;
-  const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (jsonMatch) {
-    jsonStr = jsonMatch[1].trim();
-  }
+  assertNotTruncated(data);
 
   let parsed;
   try {
-    parsed = JSON.parse(jsonStr);
+    parsed = JSON.parse(extractJsonString(content));
   } catch (e) {
     throw new Error(`解析 AI 批量翻译结果失败: ${e.message}\n返回内容: ${content}`);
   }
 
-  // 为每个输入 app 组装结果，缺失的用空字符串填充
+  // 为每个输入 app 组装结果，缺失的用空字符串填充（由调用方检测并单条重试）
   return appsArray.map(app => ({
     app_id: app.app_id,
     summary_zh: parsed[app.app_id]?.summary_zh || '',

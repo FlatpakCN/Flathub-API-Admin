@@ -144,6 +144,47 @@ async function buildAppDetail(appId) {
 }
 
 /**
+ * 记录一次应用详情 API 访问（按日计数，fire-and-forget，失败不影响响应）
+ * @param {string} appId - 应用 ID
+ */
+function recordAppView(appId) {
+  if (!appId) return;
+  pool.query(`
+    INSERT INTO app_view_daily (app_id, view_date, count)
+    VALUES ($1, CURRENT_DATE, 1)
+    ON CONFLICT (app_id, view_date) DO UPDATE SET count = app_view_daily.count + 1
+  `, [appId]).catch((e) => {
+    console.error('[AppService] 记录访问计数失败:', e.message);
+  });
+}
+
+/**
+ * 查询应用访问排行（排除隐藏应用）
+ * @param {object} options
+ * @param {number} [options.days]    统计窗口天数；不传 = 全时段（热门）
+ * @param {number} [options.limit=10] 返回条数
+ * @returns {Array} [{ app_id, app_name, views }]
+ */
+async function getAppViewRanking({ days = null, limit = 10 } = {}) {
+  const windowClause = days ? `AND v.view_date >= CURRENT_DATE - ($2::int - 1)` : '';
+  const params = days ? [limit, days] : [limit];
+  const { rows } = await pool.query(`
+    SELECT v.app_id,
+           SUM(v.count)::bigint AS views,
+           COALESCE(l.name_zh, o.name_en, v.app_id) AS app_name
+    FROM app_view_daily v
+    LEFT JOIN apps_original o ON o.app_id = v.app_id
+    LEFT JOIN apps_localized l ON l.app_id = v.app_id
+    WHERE COALESCE(l.is_hidden, false) = false
+      ${windowClause}
+    GROUP BY v.app_id, o.name_en, l.name_zh
+    ORDER BY views DESC
+    LIMIT $1
+  `, params);
+  return rows.map(r => ({ app_id: r.app_id, app_name: r.app_name, views: parseInt(r.views, 10) }));
+}
+
+/**
  * 获取应用分页列表（后台管理用）
  * @param {object} params - 查询参数
  * @returns {object} { list, total }
@@ -162,9 +203,10 @@ async function getAppList(params) {
     idx++;
   }
   if (localized === 'yes') {
-    where.push(`(l.name_zh IS NOT NULL AND l.name_zh != '') OR (l.summary_zh IS NOT NULL AND l.summary_zh != '') OR (l.description_zh IS NOT NULL AND l.description_zh != '')`);
+    // 外层括号必须保留：该条件含 OR，与其他条件 AND 拼接时优先级会出错
+    where.push(`((l.name_zh IS NOT NULL AND l.name_zh != '') OR (l.summary_zh IS NOT NULL AND l.summary_zh != '') OR (l.description_zh IS NOT NULL AND l.description_zh != ''))`);
   } else if (localized === 'no') {
-    where.push(`(l.name_zh IS NULL OR l.name_zh = '') AND (l.summary_zh IS NULL OR l.summary_zh = '') AND (l.description_zh IS NULL OR l.description_zh = '')`);
+    where.push(`((l.name_zh IS NULL OR l.name_zh = '') AND (l.summary_zh IS NULL OR l.summary_zh = '') AND (l.description_zh IS NULL OR l.description_zh = ''))`);
   }
   if (nameLocalized === 'yes') {
     where.push(`l.name_zh IS NOT NULL AND l.name_zh != ''`);
@@ -335,6 +377,30 @@ async function getDashboardStats() {
     }
   }
 
+  // 评论统计（总数 / 可见 / 已隐藏 / 置顶 / 今日新增）
+  const commentStats = await pool.query(`
+    SELECT COUNT(*) AS total,
+           COUNT(*) FILTER (WHERE status = 'visible') AS visible,
+           COUNT(*) FILTER (WHERE status = 'hidden') AS hidden,
+           COUNT(*) FILTER (WHERE is_pinned) AS pinned,
+           COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE) AS today
+    FROM comments
+  `);
+
+  // 用户统计（users 表含后台账号与评论登录用户，logto_sub 区分）
+  const userStats = await pool.query(`
+    SELECT COUNT(*) AS total,
+           COUNT(*) FILTER (WHERE logto_sub IS NOT NULL) AS comment_users,
+           COUNT(*) FILTER (WHERE last_login_at >= NOW() - INTERVAL '30 days') AS active_30d
+    FROM users
+  `);
+
+  // API 访问统计：热门应用（全时段）与趋势应用（近 7 天），排除隐藏应用
+  const [popularApps, trendingApps] = await Promise.all([
+    getAppViewRanking({ days: null, limit: 10 }),
+    getAppViewRanking({ days: 7, limit: 10 }),
+  ]);
+
   return {
     totalApps: parseInt(totalApps.rows[0].count, 10),
     localizedApps: parseInt(localizedApps.rows[0].count, 10),
@@ -343,7 +409,21 @@ async function getDashboardStats() {
     collections: collectionCounts,
     todayPick,
     weekPicks,
+    comments: {
+      total: parseInt(commentStats.rows[0].total, 10),
+      visible: parseInt(commentStats.rows[0].visible, 10),
+      hidden: parseInt(commentStats.rows[0].hidden, 10),
+      pinned: parseInt(commentStats.rows[0].pinned, 10),
+      today: parseInt(commentStats.rows[0].today, 10),
+    },
+    users: {
+      total: parseInt(userStats.rows[0].total, 10),
+      commentUsers: parseInt(userStats.rows[0].comment_users, 10),
+      active30d: parseInt(userStats.rows[0].active_30d, 10),
+    },
+    popularApps,
+    trendingApps,
   };
 }
 
-module.exports = { buildAppDetail, getAppList, getDashboardStats };
+module.exports = { buildAppDetail, getAppList, getDashboardStats, recordAppView, getAppViewRanking };

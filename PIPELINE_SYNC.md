@@ -15,22 +15,25 @@ PostgreSQL，无需依赖后端进程内的 node-cron 或人工点击。
 │        ▼                                                                     │
 │   Docker 容器（node22）                                                       │
 │    ├─ cd backend && npm i         安装后端依赖                                │
-│    └─ node scripts/syncNow.js     无头同步脚本（不启动 HTTP 服务）             │
-│        │                                                                     │
-│        ├─ initDatabase()          确保数据库表存在（幂等）                    │
-│        ├─ fullSync / incrementalSync（backend/src/services/syncService.js）  │
-│        │    └─ 拉取 Flathub 官方 API → UPSERT 写入 PostgreSQL                 │
-│        └─ 退出码 0/1              成功/失败直接反映在流水线结果中              │
-└───────────────────────────────────┬──────────────────────────────────────────┘
-                                    ▼
-                        PostgreSQL（DB_HOST/DB_PORT/DB_NAME/...）
+│    ├─ node scripts/syncNow.js     无头同步脚本（不启动 HTTP 服务）             │
+│    │    ├─ initDatabase()          确保数据库表存在（幂等）                    │
+│    │    ├─ fullSync / incrementalSync（backend/src/services/syncService.js）  │
+│    │    │    └─ 拉取 Flathub 官方 API → UPSERT 写入 PostgreSQL                 │
+│    │    └─ 退出码 0/1              成功/失败直接反映在流水线结果中              │
+│    └─ node scripts/translateNow.js AI 翻译未汉化应用（增量同步流水线自动执行）  │
+│         ├─ DeepSeek 配置：直接读数据库 system_config（后台「AI 配置」页面）    │
+│         ├─ 任务进度写入 translation_jobs 表（后台「翻译日志」页面实时查看）    │
+│         └─ --max-minutes 330      到时优雅停止，未完成应用下次继续             │
+└──────────────────────────┬───────────────────────────────────────────────────┘
+                           ▼
+               PostgreSQL（DB_HOST/DB_PORT/DB_NAME/...）
 ```
 
 - 同步逻辑复用后端已有的 `fullSync` / `incrementalSync`（`backend/src/services/syncService.js`），
   与后端 HTTP 服务完全同源，行为一致。
 - 数据库凭据等敏感变量通过 `imports` 从**私有密钥仓库**注入，不写入本仓库。
 
-## 二、四种同步模式
+## 二、四种同步模式 + 自动翻译
 
 | 模式 | 命令 | 说明 |
 |------|------|------|
@@ -39,20 +42,29 @@ PostgreSQL，无需依赖后端进程内的 node-cron 或人工点击。
 | 全量 | `node scripts/syncNow.js full` | 全量拉取所有应用详情（数千个应用，耗时长），媒体重新下载并上传 COS |
 | 全量（不含媒体） | `node scripts/syncNow.js full-meta` | 全量重新拉取所有应用的**文本元数据**，但**跳过 LOGO/截图**（不下载、不上传 COS，也不产生 `/uploads` 路径）。UPSERT 会保留库中已有的 `_localLogo` / `_localScreenshots`，适合只想刷新名称/描述/版本等信息时使用。别名：`full-nomedia` / `full-no-media` / `fullmeta` |
 | 媒体补齐 | `node scripts/syncNow.js media` | **只**对 LOGO/截图「缺失」或「仍停留在 `/uploads/` 本地路径」的应用重新下载媒体并上传 COS，不重新拉取全部应用。要求 COS 配置可用，否则直接失败 |
+| AI 翻译 | `node scripts/translateNow.js [--max-minutes N]` | 对所有未汉化应用执行 AI 翻译（5条/批，失败自动单条重试）。**增量同步流水线（定时任务与手动增量按钮）在同步完成后自动执行此步骤**；也可通过分支详情页「AI 翻译未汉化应用」按钮单独触发。任务进度写入 `translation_jobs` 表，后台「翻译日志」页面可实时查看 |
 
-> 增量/全量同步写入 `apps_original` 表（UPSERT），**永不修改** `apps_localized`（管理员本地化数据）。
+> 增量/全量同步写入 `apps_original` 表（UPSERT），**永不修改** `apps_localized`（管理员本地化数据）；
+> 翻译任务通过 UPSERT 只写入 `summary_zh` / `description_zh`，不影响管理员手工编辑的其他字段。
 > `full-meta` 模式固定跳过媒体（即使设置 `SYNC_MEDIA=1` 也会被忽略），因此不会触碰 COS。
+>
+> **DeepSeek 配置**：流水线直接读取数据库 `system_config` 中的 `deepseek_*` 配置（`backend/src/services/aiService.js`），
+> 与后台「系统配置 → AI 配置」页面是同一份，**无需在密钥仓库中重复配置**——在后台保存一次即可，
+> HTTP 服务与流水线共用。若流水线报"DeepSeek API Key 未配置"，去后台 AI 配置页保存后重试即可。
+> 翻译任务全局互斥：同一时刻只允许一个翻译任务运行（后台提交或流水线触发），避免重复翻译与相互覆盖。
 
 ## 三、涉及文件
 
 | 文件 | 说明 |
 |------|------|
 | `backend/scripts/syncNow.js` | 无头同步脚本（流水线入口），支持 `incremental` / `meta` / `full` / `full-meta` / `media` |
+| `backend/scripts/translateNow.js` | 无头 AI 翻译脚本（流水线入口），支持 `--max-minutes` 超时优雅停止 |
 | `backend/src/config/dbInit.js` | 数据库建表/种子数据，供脚本复用 |
 | `backend/src/services/syncService.js` | 同步内核（`fullSync` / `incrementalSync`，含 `skipMedia` 选项），仅由流水线脚本调用 |
+| `backend/src/services/translateTaskService.js` | AI 翻译任务内核（后台/流水线共用）：分批翻译、失败重试、进度落库 `translation_jobs` |
 | `backend/src/app.js` | Express 服务入口：**不再**包含 node-cron 定时同步与 Socket.IO 实时日志，只提供 Web API 与同步日志查询 |
-| `.cnb.yml` | 定时同步 + 手动触发流水线 |
-| `.cnb/web_trigger.yml` | 分支详情页手动同步按钮 |
+| `.cnb.yml` | 定时同步（含自动翻译）+ 手动触发流水线 |
+| `.cnb/web_trigger.yml` | 分支详情页手动同步/翻译按钮 |
 
 ## 四、启用步骤
 
@@ -97,6 +109,10 @@ COS_REGION: ap-guangzhou
 # ---------- 同步参数（可选） ----------
 SYNC_CONCURRENCY: 4
 # SYNC_MEDIA: 1   # 1=强制下载媒体；0=强制跳过；不设置=自动（COS 配置齐备才下载）
+# TRANSLATE_MAX_MINUTES: 330   # 翻译任务最长运行分钟数（--max-minutes 未指定时的默认值）
+
+# 说明：AI 翻译（DeepSeek）配置不在本文件定义，直接读取数据库 system_config
+# （后台「系统配置 → AI 配置」页面保存，HTTP 服务与流水线共用同一份配置）。
 ```
 
 > 注意：一旦密钥文件声明了任意 `allow_*` 字段，CNB 会**忽略触发者角色**，完全按 `allow_*`
@@ -187,8 +203,12 @@ imports:
 - **全量同步 / 全量（不含媒体） / 媒体补齐**（`web_trigger_sync_full` / `web_trigger_sync_full_meta` /
   `web_trigger_sync_media`）：同步 Job 声明 `timeout: 43200000`（12 小时 = 43200000 毫秒），
   应对 Flathub 全量拉取与媒体补传的耗时，超时自动销毁容器；
-- **增量 / 仅 Meta**（定时任务与手动按钮）：保持平台默认（最长 2 小时 + 10 分钟无输出保护），
-  正常情况下分钟级完成。
+- **增量 / 仅 Meta**（定时任务与手动按钮）：同步 Job 保持平台默认（最长 2 小时 + 10 分钟无输出保护），
+  正常情况下分钟级完成；
+- **AI 翻译 Job**（增量同步流水线的第三阶段，以及手动「AI 翻译未汉化应用」按钮）：
+  声明 `timeout: 43200000`（12 小时），脚本内 `--max-minutes` 兜底（增量后自动翻译为 330 分钟，
+  手动单独翻译为 660 分钟），到时优雅停止，未完成的应用在下次任务继续；
+  翻译 Job 持续输出进度日志（每批一条），不会触发"10 分钟无输出"保护。
 
 > ⚠️ 踩坑记录：Job `timeout` 的单位是**毫秒**，不是秒。曾误配 `timeout: 43200` 导致任务在
 > 43.2 秒即被强制关闭（43200 毫秒 = 43.2 秒）。12 小时请写 `43200000`。

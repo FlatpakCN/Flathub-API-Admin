@@ -122,6 +122,28 @@ async function initDatabase() {
     );
   `);
 
+  // 3b. AI 翻译任务表（后台/流水线翻译任务进度持久化，前端"翻译日志"页面数据来源）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS translation_jobs (
+      job_id VARCHAR(64) PRIMARY KEY,
+      source VARCHAR(20) NOT NULL DEFAULT 'admin-batch',
+      status VARCHAR(20) NOT NULL DEFAULT 'pending',
+      total INT NOT NULL DEFAULT 0,
+      processed INT NOT NULL DEFAULT 0,
+      success_count INT NOT NULL DEFAULT 0,
+      error_count INT NOT NULL DEFAULT 0,
+      errors JSONB DEFAULT '[]',
+      message TEXT,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW(),
+      finished_at TIMESTAMP
+    );
+  `);
+  // 任务列表按创建时间倒序查询，建索引加速
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_translation_jobs_created_at ON translation_jobs (created_at DESC)
+  `);
+
   // 4. 系统配置表
   await pool.query(`
     CREATE TABLE IF NOT EXISTS system_config (
@@ -328,6 +350,19 @@ async function initDatabase() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_comments_user ON comments (user_id)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments (parent_id)`);
 
+  // 20b. 应用 API 访问计数表（按日聚合，公共 API 应用详情每次访问 +1）
+  // 热门应用 = 全时段 SUM；趋势应用 = 近 N 天 SUM（后台仪表盘展示，
+  // 并为后续热门/趋势收藏集本地化提供数据基础）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS app_view_daily (
+      app_id VARCHAR(255) NOT NULL REFERENCES apps_original(app_id) ON DELETE CASCADE,
+      view_date DATE NOT NULL,
+      count INT NOT NULL DEFAULT 0,
+      PRIMARY KEY (app_id, view_date)
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_app_view_daily_date ON app_view_daily (view_date)`);
+
   // 20. 通知表（评论回复 / @提及；评论删除时级联删除相关通知）
   await pool.query(`
     CREATE TABLE IF NOT EXISTS notifications (
@@ -393,6 +428,9 @@ async function seedData() {
     ['permission:list', '查看权限', '权限管理'],
     ['permission:assign', '分配权限', '权限管理'],
     ['log:view', '查看操作日志', '日志管理'],
+    ['comment:list', '查看评论', '评论管理'],
+    ['comment:manage', '管理评论(隐藏/删除/置顶)', '评论管理'],
+    ['backup:manage', '数据备份与恢复', '系统配置'],
     ['operation:list', '查看操作定义', '操作管理'],
     ['operation:manage', '管理操作定义', '操作管理'],
   ];
@@ -432,7 +470,7 @@ async function seedData() {
     let permCodes;
     if (role.name === '普通管理员') {
       permCodes = ['dashboard:view', 'app:list', 'app:localize', 'app:manage', 'sync:trigger', 'sync:view', 'sync:configure', 'collection:view', 'collection:edit', 'apppicks:view', 'apppicks:edit', 'system:config',
-                    'log:view', 'operation:list', 'operation:manage'];
+                    'log:view', 'operation:list', 'operation:manage', 'comment:list', 'comment:manage', 'backup:manage'];
     } else { // 运营人员
       permCodes = ['dashboard:view', 'app:list', 'app:localize', 'sync:view', 'collection:view', 'collection:edit', 'apppicks:view', 'apppicks:edit'];
     }
@@ -454,7 +492,10 @@ async function seedData() {
       INSERT INTO users (username, password_hash, display_name, is_super_admin, status)
       VALUES ('admin', $1, '超级管理员', true, 'active')
     `, [hash]);
-    console.log(`[Seed] 超级管理员已创建（默认密码: ${config.SUPER_ADMIN_PASSWORD}）`);
+    console.log('[Seed] 超级管理员已创建，请立即登录后台修改密码');
+    if (config.SUPER_ADMIN_PASSWORD === 'admin123') {
+      console.warn('[Seed] ⚠ 超级管理员正在使用默认弱密码，请尽快在后台修改！');
+    }
   }
 
   // ---------- 初始操作定义 ----------

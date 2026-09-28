@@ -58,7 +58,14 @@ async function createRestoreTask(req, res) {
     const { filename } = req.body;
     if (!filename) return fail(res, '请指定要恢复的备份文件', 400);
 
-    const backupPath = path.join(BACKUP_DIR, filename);
+    // 路径安全校验：仅允许备份目录内的 .tar.gz 文件（防目录穿越）
+    if (!filename.endsWith('.tar.gz') || path.basename(filename) !== filename) {
+      return fail(res, '非法的备份文件名', 403);
+    }
+    const backupPath = path.resolve(BACKUP_DIR, filename);
+    if (!backupPath.startsWith(BACKUP_DIR + path.sep)) {
+      return fail(res, '非法的文件路径', 403);
+    }
     if (!fs.existsSync(backupPath)) {
       return fail(res, '备份文件不存在', 404);
     }
@@ -225,7 +232,12 @@ async function uploadBackup(req, res) {
     }
 
     const tmpPath = req.file.path;
-    const originalName = req.file.originalname;
+    // 仅取文件名部分（防路径穿越），且必须是 .tar.gz
+    const originalName = path.basename(req.file.originalname || '');
+    if (!originalName.endsWith('.tar.gz')) {
+      try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+      return fail(res, '仅支持 .tar.gz 格式的备份文件', 400);
+    }
 
     // 校验备份文件内容：至少包含 apps_original.json
     const tmpDir = path.join(BACKUP_DIR, '.validate_' + Date.now());

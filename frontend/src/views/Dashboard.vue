@@ -25,6 +25,27 @@
         <div class="stat-desc">管理员推荐的应用</div>
       </a-card>
 
+      <!-- 评论 -->
+      <a-card :bordered="false" class="stat-card comment">
+        <template #title>
+          <comment-outlined /> 评论
+        </template>
+        <div class="stat-value">{{ stats.comments?.total ?? 0 }}</div>
+        <div class="stat-desc">
+          今日 +{{ stats.comments?.today ?? 0 }}
+          <span v-if="stats.comments?.hidden > 0" style="color: #ff4d4f; margin-left: 4px">隐 {{ stats.comments.hidden }}</span>
+        </div>
+      </a-card>
+
+      <!-- 用户 -->
+      <a-card :bordered="false" class="stat-card user">
+        <template #title>
+          <user-outlined /> 用户
+        </template>
+        <div class="stat-value">{{ stats.users?.total ?? 0 }}</div>
+        <div class="stat-desc">近30天活跃 {{ stats.users?.active30d ?? 0 }}</div>
+      </a-card>
+
       <!-- 最近同步 -->
       <a-card :bordered="false" class="stat-card sync">
         <template #title>
@@ -55,6 +76,39 @@
         </template>
         <div class="stat-value">{{ info.count }}</div>
         <div class="stat-desc">同步于 {{ formatTime(info.synced_at) }}</div>
+      </a-card>
+    </div>
+
+    <!-- API 访问排行：热门 / 趋势（纯文本列表，数据来自应用详情 API 访问计数） -->
+    <div class="picks-grid">
+      <a-card :bordered="false" class="stat-card ranking">
+        <template #title>
+          <fire-outlined /> 热门应用 TOP10
+        </template>
+        <div v-if="stats.popularApps && stats.popularApps.length > 0" class="rank-list">
+          <div v-for="(app, i) in stats.popularApps" :key="app.app_id" class="rank-item">
+            <span class="rank-no" :class="{ top: i < 3 }">{{ i + 1 }}</span>
+            <span class="rank-name" :title="app.app_id">{{ app.app_name }}</span>
+            <span class="rank-views">{{ app.views }}</span>
+          </div>
+        </div>
+        <div v-else class="pick-empty">暂无访问数据</div>
+        <div class="stat-desc">按应用详情 API 累计访问量排序</div>
+      </a-card>
+
+      <a-card :bordered="false" class="stat-card ranking">
+        <template #title>
+          <rise-outlined /> 趋势应用 TOP10
+        </template>
+        <div v-if="stats.trendingApps && stats.trendingApps.length > 0" class="rank-list">
+          <div v-for="(app, i) in stats.trendingApps" :key="app.app_id" class="rank-item">
+            <span class="rank-no" :class="{ top: i < 3 }">{{ i + 1 }}</span>
+            <span class="rank-name" :title="app.app_id">{{ app.app_name }}</span>
+            <span class="rank-views">{{ app.views }}</span>
+          </div>
+        </div>
+        <div v-else class="pick-empty">暂无访问数据</div>
+        <div class="stat-desc">近 7 天应用详情 API 访问量排序（隐藏应用已排除）</div>
       </a-card>
     </div>
 
@@ -89,6 +143,10 @@ import {
   SyncOutlined,
   StarOutlined,
   TagsOutlined,
+  CommentOutlined,
+  UserOutlined,
+  FireOutlined,
+  RiseOutlined,
 } from '@ant-design/icons-vue';
 
 const appStore = useAppStore();
@@ -139,7 +197,7 @@ onMounted(() => {
 }
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 16px;
 }
 .collections-grid {
@@ -197,5 +255,41 @@ onMounted(() => {
   font-size: 13px;
   color: #999;
   margin-top: 4px;
+}
+/* API 访问排行（纯文本列表） */
+.rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rank-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.rank-no {
+  flex: 0 0 20px;
+  text-align: center;
+  color: #999;
+  font-size: 12px;
+}
+.rank-no.top {
+  color: #fa8c16;
+  font-weight: 600;
+}
+.rank-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #333;
+}
+.rank-views {
+  flex: 0 0 auto;
+  color: #888;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 </style>

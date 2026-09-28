@@ -15,6 +15,10 @@ export const useAppStore = defineStore('app', {
       collections: {},
       todayPick: null,
       weekPicks: [],
+      comments: { total: 0, visible: 0, hidden: 0, pinned: 0, today: 0 },
+      users: { total: 0, commentUsers: 0, active30d: 0 },
+      popularApps: [],
+      trendingApps: [],
     },
     // 应用列表
     apps: [],

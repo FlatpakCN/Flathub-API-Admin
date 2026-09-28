@@ -16,6 +16,7 @@ const config = require('./config');
 const { initDatabase, seedData } = require('./config/dbInit');
 const { notFoundHandler, globalErrorHandler } = require('./utils/errorHandler');
 const sensitiveWordService = require('./services/sensitiveWordService');
+const translateTaskService = require('./services/translateTaskService');
 
 // ========== Express + HTTP ==========
 const app = express();
@@ -63,12 +64,27 @@ const PORT = config.PORT;
 
 async function startServer() {
   try {
+    // JWT 密钥安全检查：生产环境必须显式配置，否则拒绝启动；
+    // 开发环境自动生成临时随机密钥（重启后所有登录会话失效）
+    if (!config.JWT_SECRET) {
+      if (process.env.NODE_ENV === 'production') {
+        console.error('[Server] 启动失败：生产环境必须通过环境变量 JWT_SECRET 配置签名密钥（可用 openssl rand -hex 32 生成）');
+        process.exit(1);
+      }
+      config.JWT_SECRET = require('crypto').randomBytes(32).toString('hex');
+      console.warn('[Server] ⚠ 未配置 JWT_SECRET，已生成临时随机密钥（重启后所有登录会话失效，请在 .env 中显式配置）');
+    }
+
     // 初始化数据库表
     await initDatabase();
     // 写入种子数据（幂等，仅首次插入）
     await seedData();
     // 敏感词服务：首次自动导入预设词库并加载匹配引擎（内部容错，失败不阻断启动）
     await sensitiveWordService.init();
+
+    // 回收孤儿翻译任务：服务重启前遗留的 admin 任务内存队列已丢失，立即标记失败
+    // （pipeline 任务跑在流水线容器中，仅按超时规则回收，不受本服务重启影响）
+    await translateTaskService.recoverStaleJobs(true);
 
     // 数据同步已移出服务进程：由 CNB 流水线的定时任务 / 分支详情页按钮触发，
     // 服务端只负责 Web API 与同步日志查询，不再注册 node-cron 定时任务。

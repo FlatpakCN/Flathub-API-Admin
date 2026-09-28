@@ -4,7 +4,7 @@
  * 兼容 Flathub OpenAPI 规范
  */
 const pool = require('../config/database');
-const { buildAppDetail } = require('../services/appService');
+const { buildAppDetail, recordAppView } = require('../services/appService');
 const { success, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
 
@@ -205,6 +205,9 @@ async function getAppDetail(req, res) {
     if (!detail) {
       return fail(res, '应用不存在', 404, 404);
     }
+
+    // 访问计数（fire-and-forget，失败不影响响应；热门/趋势应用统计的数据来源）
+    recordAppView(app_id);
 
     return success(res, detail);
   } catch (err) {

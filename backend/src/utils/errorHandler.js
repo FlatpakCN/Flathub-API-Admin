@@ -38,7 +38,8 @@ function globalErrorHandler(err, req, res, _next) {
     return fail(res, '请求体 JSON 格式错误', 400, 400);
   }
 
-  return fail(res, err.message || '服务器内部错误', 500, -1);
+  // 未知错误：详情只写日志，不回传客户端（避免泄露内部实现细节）
+  return fail(res, '服务器内部错误', 500, -1);
 }
 
 module.exports = { AppError, notFoundHandler, globalErrorHandler };

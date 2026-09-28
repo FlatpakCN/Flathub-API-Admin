@@ -44,6 +44,9 @@ const admin = {
   batchToggleHidden(appIds, hidden) {
     return request.post('/admin/apps/batch-toggle-hidden', { app_ids: appIds, hidden });
   },
+  batchToggleRecommended(appIds, recommended) {
+    return request.post('/admin/apps/batch-toggle-recommended', { app_ids: appIds, recommended });
+  },
 
   // ===== 收藏集 =====
   getCollectionLocalized() {
@@ -211,6 +214,14 @@ const admin = {
   },
   cancelAiTranslate(jobId) {
     return request.post('/admin/apps/ai-translate-cancel', { jobId });
+  },
+
+  // ===== 翻译任务（翻译日志页面） =====
+  listTranslateJobs(params) {
+    return request.get('/admin/apps/translate-jobs', { params });
+  },
+  getTranslateJob(jobId) {
+    return request.get(`/admin/apps/translate-jobs/${encodeURIComponent(jobId)}`);
   },
 
   // ===== 系统配置 =====

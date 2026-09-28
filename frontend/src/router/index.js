@@ -42,6 +42,12 @@ const routes = [
         meta: { title: '同步日志', icon: 'FileTextOutlined' },
       },
       {
+        path: 'translate-logs',
+        name: 'TranslateLog',
+        component: () => import('../views/TranslateLog.vue'),
+        meta: { title: '翻译日志', icon: 'RobotOutlined' },
+      },
+      {
         path: 'comments',
         name: 'CommentManage',
         component: () => import('../views/CommentManage.vue'),

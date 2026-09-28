@@ -140,14 +140,17 @@ async function createTaskRecord(type, taskData = {}) {
 }
 
 /**
- * 更新任务状态
+ * 更新任务状态（字段白名单，防止未来调用方把不可信内容拼进 SQL）
  */
+const TASK_UPDATABLE_FIELDS = ['status', 'progress', 'message', 'task_data', 'result'];
+
 async function updateTask(id, updates) {
   const sets = [];
   const values = [];
   let idx = 1;
 
   for (const [key, value] of Object.entries(updates)) {
+    if (!TASK_UPDATABLE_FIELDS.includes(key)) continue;
     if (key === 'task_data' || key === 'result') {
       sets.push(`${key} = $${idx}::jsonb`);
       values.push(JSON.stringify(value));
@@ -242,7 +245,14 @@ async function runRestoreTask(taskId, filename) {
   try {
     await updateTask(taskId, { status: 'running', progress: 0, message: '开始恢复数据...' });
 
-    const backupPath = path.join(BACKUP_DIR, filename);
+    // 防御性路径校验（与控制器一致，双保险）
+    if (!filename.endsWith('.tar.gz') || path.basename(filename) !== filename) {
+      throw new Error('非法的备份文件名');
+    }
+    const backupPath = path.resolve(BACKUP_DIR, filename);
+    if (!backupPath.startsWith(BACKUP_DIR + path.sep)) {
+      throw new Error('非法的备份文件路径');
+    }
     if (!fs.existsSync(backupPath)) {
       throw new Error('备份文件不存在');
     }

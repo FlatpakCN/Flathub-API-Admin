@@ -44,6 +44,35 @@
     script:
       - cd backend && node scripts/syncNow.js
 
+# 增量同步 + 自动翻译 stages（定时任务与手动增量同步使用）：
+# 同步完成后自动对未汉化应用执行 AI 翻译（进度写入 translation_jobs，后台"翻译日志"页面可查看）
+# 翻译 Job 单独设置 12 小时上限；脚本内 --max-minutes 330 兜底，保证在下一次 6 小时定时同步前结束
+.sync_stages_translate: &sync_stages_translate
+  - name: 安装后端依赖
+    script:
+      - cd backend && npm i --no-audit --no-fund
+  - name: 同步 Flathub 元数据
+    script:
+      - cd backend && node scripts/syncNow.js
+  - name: AI 翻译未汉化应用
+    jobs:
+      - name: run-auto-translate
+        timeout: 43200000
+        script:
+          - cd backend && node scripts/translateNow.js --max-minutes 330
+
+# 仅翻译 stages（手动按钮：不重新同步，只跑 AI 翻译）
+.translate_stages: &translate_stages
+  - name: 安装后端依赖
+    script:
+      - cd backend && npm i --no-audit --no-fund
+  - name: AI 翻译未汉化应用
+    jobs:
+      - name: run-translate
+        timeout: 43200000
+        script:
+          - cd backend && node scripts/translateNow.js --max-minutes 660
+
 # 长时间同步 Job（全量 / 媒体补齐共用）：最长执行 12 小时（CNB Job timeout 上限），超时自动销毁容器
 .long_sync_job: &long_sync_job
   - name: run-long-sync
@@ -112,21 +141,21 @@ main:
             - rm -rf ./frontend/node_modules/.vite/*.tsbuildinfo
       retry: 1
 
-  # ---------- 定时任务：每 6 小时自动同步 Flathub 元数据 ----------
+  # ---------- 定时任务：每 6 小时自动同步 Flathub 元数据 + AI 翻译 ----------
   # 定时任务时区为 Asia/Shanghai，最小调度间隔 5 分钟；
-  # 默认增量同步（只拉新应用 + 刷新收藏集/分类/关键词/开发者/精选），可按需修改 cron 表达式。
+  # 增量同步（只拉新应用 + 刷新收藏集/分类/关键词/开发者/精选）完成后自动翻译未汉化应用。
   "crontab: 0 */6 * * *":
     flathub_sync:
       <<: *sync_common
-      name: Flathub 定时元数据同步（增量）
-      stages: *sync_stages
+      name: Flathub 定时元数据同步（增量+自动翻译）
+      stages: *sync_stages_translate
 
   # ---------- 手动触发（分支详情页按钮，见 .cnb/web_trigger.yml） ----------
   web_trigger_sync_incr:
     flathub_sync_incremental:
       <<: *sync_common
-      name: 手动增量同步
-      stages: *sync_stages
+      name: 手动增量同步（含自动翻译）
+      stages: *sync_stages_translate
       env:
         SYNC_MODE: incremental
   web_trigger_sync_meta:
@@ -158,3 +187,9 @@ main:
       stages: *sync_stages_media
       env:
         SYNC_MODE: media
+  # 仅执行 AI 翻译（不重新同步 Flathub 数据）
+  web_trigger_translate:
+    flathub_translate:
+      <<: *sync_common
+      name: 手动 AI 翻译未汉化应用
+      stages: *translate_stages

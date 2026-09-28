@@ -222,7 +222,9 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
           || CASE WHEN apps_original.metadata ? '_localLogo'
                   THEN jsonb_build_object('_localLogo', apps_original.metadata->'_localLogo') ELSE '{}'::jsonb END
           || CASE WHEN apps_original.metadata ? '_localScreenshots'
-                  THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END,
+                  THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END
+          || CASE WHEN apps_original.metadata ? '_customLogo'
+                  THEN jsonb_build_object('_customLogo', apps_original.metadata->'_customLogo') ELSE '{}'::jsonb END,
         keywords = EXCLUDED.keywords,
         urls = EXCLUDED.urls,
         is_free_license = EXCLUDED.is_free_license,
@@ -590,7 +592,9 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
           || CASE WHEN apps_original.metadata ? '_localLogo'
                   THEN jsonb_build_object('_localLogo', apps_original.metadata->'_localLogo') ELSE '{}'::jsonb END
           || CASE WHEN apps_original.metadata ? '_localScreenshots'
-                  THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END,
+                  THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END
+          || CASE WHEN apps_original.metadata ? '_customLogo'
+                  THEN jsonb_build_object('_customLogo', apps_original.metadata->'_customLogo') ELSE '{}'::jsonb END,
             keywords = EXCLUDED.keywords,
             urls = EXCLUDED.urls,
             is_free_license = EXCLUDED.is_free_license,

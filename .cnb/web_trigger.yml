@@ -25,3 +25,7 @@ branch:
         description: 重新下载 LOGO/截图缺失或停留在本地路径的应用媒体，上传到 COS（不重新拉取全部应用）
         event: web_trigger_sync_media
         groupName: 数据同步
+      - name: AI 翻译未汉化应用
+        description: 只执行 AI 翻译（不重新同步 Flathub 数据）；进度可在后台"翻译日志"页面查看，DeepSeek 配置读后台"系统配置 → AI 配置"（数据库）
+        event: web_trigger_translate
+        groupName: 数据同步

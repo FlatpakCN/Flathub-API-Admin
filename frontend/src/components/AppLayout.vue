@@ -47,6 +47,10 @@
             <template #icon><file-text-outlined /></template>
             同步日志
           </a-menu-item>
+          <a-menu-item key="translate-logs">
+            <template #icon><robot-outlined /></template>
+            翻译日志
+          </a-menu-item>
         </a-sub-menu>
         <a-sub-menu key="comment-management">
           <template #icon><comment-outlined /></template>
@@ -203,6 +207,7 @@ const menuRouteMap = {
   dashboard: 'Dashboard',
   apps: 'AppList',
   'sync-logs': 'SyncLog',
+  'translate-logs': 'TranslateLog',
   comments: 'CommentManage',
   'sensitive-words': 'SensitiveWordManage',
   'config-basic': 'ConfigBasic',
@@ -236,7 +241,7 @@ function syncMenuWithRoute() {
     selectedKeys.value = [];
   }
   const key = selectedKeys.value[0];
-  if (['apps', 'collection', 'data-view', 'app-picks', 'sync-logs'].includes(key)) {
+  if (['apps', 'collection', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
     openKeys.value = ['data-management'];
   } else if (['comments', 'sensitive-words'].includes(key)) {
     openKeys.value = ['comment-management'];

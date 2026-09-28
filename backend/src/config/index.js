@@ -23,7 +23,9 @@ module.exports = {
   FLATHUB_API_KEY: process.env.FLATHUB_API_KEY || '',
 
   // 管理后台
-  JWT_SECRET: process.env.JWT_SECRET || 'flathub_jwt_secret_change_me',
+  // JWT_SECRET 必须通过环境变量显式配置（app.js 启动时校验：
+  // 生产环境缺失则拒绝启动，开发环境自动生成临时密钥）
+  JWT_SECRET: process.env.JWT_SECRET || '',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
 
   // Logto（OIDC 单点登录，可选；配置 LOGTO_APP_ID 后启用）

@@ -221,8 +221,11 @@ async function updateRole(req, res) {
     if (!name) return fail(res, '角色名称不能为空', 400);
 
     // 检查是否系统角色
-    const check = await pool.query('SELECT is_system FROM roles WHERE id = $1', [id]);
+    const check = await pool.query('SELECT is_system, name FROM roles WHERE id = $1', [id]);
     if (check.rows.length === 0) return fail(res, '角色不存在', 404);
+    if (check.rows[0].is_system && name !== check.rows[0].name) {
+      return fail(res, '系统内置角色不可修改名称', 400);
+    }
 
     const { rows } = await pool.query(
       'UPDATE roles SET name = $1, description = $2, updated_at = NOW() WHERE id = $3 RETURNING *',

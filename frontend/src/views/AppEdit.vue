@@ -186,7 +186,8 @@
                   <div class="preview-text">{{ original.summary_en }}</div>
                 </a-descriptions-item>
                 <a-descriptions-item label="英文描述">
-                  <div class="preview-text" v-html="original.description_en"></div>
+                  <!-- DOMPurify 净化后渲染：描述来自第三方 Flathub，防存储型 XSS -->
+                  <div class="preview-text" v-html="sanitizedDescriptionEn"></div>
                 </a-descriptions-item>
                 <a-descriptions-item label="分类">
                   <a-tag v-for="cat in original.categories" :key="cat">{{ cat }}</a-tag>
@@ -277,6 +278,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue';
+import DOMPurify from 'dompurify';
 import { useRoute, useRouter } from 'vue-router';
 import admin from '../api/admin';
 import { message } from 'ant-design-vue';
@@ -336,6 +338,11 @@ const original = reactive({
   screenshots: [],
   localScreenshots: [],
 });
+
+// 原始描述为第三方 HTML，渲染前净化（去除 script/事件属性等），防存储型 XSS
+const sanitizedDescriptionEn = computed(() =>
+  DOMPurify.sanitize(original.description_en || '')
+);
 
 // 官方同步 LOGO 的显示 URL
 const syncedLogoUrl = computed(() => {
