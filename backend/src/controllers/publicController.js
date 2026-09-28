@@ -208,8 +208,13 @@ async function getAppDetail(req, res) {
       return fail(res, '应用不存在', 404, 404);
     }
 
-    // 访问计数（fire-and-forget，失败不影响响应；热门/趋势应用统计的数据来源）
-    recordAppView(app_id);
+    // 访问计数（fire-and-forget，失败不影响响应；热门/趋势应用统计的数据来源）。
+    // 程序性批量拉取（如客户端管理页刷新已安装应用详情）传 ?countView=0 跳过，
+    // 保证计数只反映真实的详情页访问
+    const countView = !['0', 'false'].includes(String(req.query.countView));
+    if (countView) {
+      recordAppView(app_id);
+    }
 
     return success(res, detail);
   } catch (err) {
