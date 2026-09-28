@@ -150,7 +150,8 @@ GET /api/v2/appstream
         "categories": ["Graphics", "Photography"],
         "keywords": ["image", "editor", "photo"],
         "is_free_license": true,
-        "isMobileFriendly": false,
+        "is_mobile_friendly": false,
+        "is_recommended": false,
         "is_eol": false
       }
     ],
@@ -240,7 +241,8 @@ GET /api/v2/appstream/:app_id
     "categories": ["Graphics", "Photography"],
     "keywords": ["image", "editor", "photo"],
     "is_free_license": true,
-    "isMobileFriendly": false,
+    "is_mobile_friendly": false,
+    "is_recommended": false,
     "is_eol": false
   }
 }
@@ -265,6 +267,8 @@ GET /api/v2/appstream/:app_id
 | `categories` | string[] | 分类列表（优先中文分类） |
 | `keywords` | string[] | 关键词标签 |
 | `is_free_license` | bool | 是否自由许可 |
+| `is_mobile_friendly` | bool | 是否移动端适配（`isMobileFriendly` 为兼容别名） |
+| `is_recommended` | bool | 管理员推荐标记（本站扩展字段） |
 | `isMobileFriendly` | bool | 是否适配移动端 |
 | `is_eol` | bool | 是否已停止维护 |
 

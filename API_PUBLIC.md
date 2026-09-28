@@ -87,8 +87,14 @@
 | `categories` | array | 分类（中文分类优先，无则返回原始英文分类） |
 | `keywords` | array | 关键词 |
 | `is_free_license` | boolean | 是否为自由许可 |
-| `isMobileFriendly` | boolean | 是否移动端适配 |
+| `is_mobile_friendly` | boolean | 是否移动端适配 |
 | `is_eol` | boolean | 是否停止维护 |
+| `is_recommended` | boolean | 管理员是否标记为推荐应用（本站扩展字段，非 Flathub 原生） |
+
+> **字段命名规范（AppStream 对齐）**：应用元数据的布尔标记统一使用
+> AppStream/Flathub 风格的 `snake_case`（`is_free_license` / `is_mobile_friendly` /
+> `is_eol` / `is_recommended`）。历史字段 `isMobileFriendly` 仍同时返回（兼容别名），
+> 新接入方请使用 `snake_case` 字段。
 | `_local` | object | 本地化图片信息（`logo` + `screenshots`） |
 | `_raw` | object | 原始英文数据，方便调试对比 |
 

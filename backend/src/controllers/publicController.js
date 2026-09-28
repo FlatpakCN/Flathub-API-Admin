@@ -170,8 +170,10 @@ async function listApps(req, res) {
           categories: categoriesZh || categories,
           keywords,
           is_free_license: row.is_free_license || false,
-          isMobileFriendly: row.is_mobile_friendly || false,
+          is_mobile_friendly: row.is_mobile_friendly || false,
+        isMobileFriendly: row.is_mobile_friendly || false, // 已废弃别名，保留兼容
           is_eol: row.is_eol || false,
+          is_recommended: !!row.is_recommended,
         };
       });
 
@@ -276,7 +278,7 @@ async function getCollection(req, res) {
       const offset = (page - 1) * pageSize;
       const appIds = allAppIds.slice(offset, offset + pageSize);
 
-      // 查询 apps_original 和 apps_localized 获取详情
+      // 查询 apps_original 和 apps_localized 获取详情（隐藏应用跳过，与详情 API 404 语义一致）
       const result = [];
       for (const appId of appIds) {
         const appResult = await pool.query(`
@@ -286,6 +288,7 @@ async function getCollection(req, res) {
           FROM apps_original o
           LEFT JOIN apps_localized l ON o.app_id = l.app_id
           WHERE o.app_id = $1
+            AND (l.is_hidden IS NULL OR l.is_hidden = false)
         `, [appId]);
         if (appResult.rows.length > 0) {
           const row = appResult.rows[0];
@@ -298,15 +301,9 @@ async function getCollection(req, res) {
             ...(row.local_logo ? { icon: row.local_logo } : {}),
             _localized: true,
           });
-        } else {
-          result.push({
-            app_id: appId,
-            name: appId,
-            summary: '',
-            description: '',
-            _localized: false,
-          });
         }
+        // 查不到（应用已下架或已被管理员隐藏）直接跳过：
+        // 兜底展示纯 app_id 没有意义，点进去同样是 404
       }
       return success(res, result);
     }
@@ -324,13 +321,35 @@ async function getCollection(req, res) {
     const raw = result.rows[0].raw_data;
     const collectionData = Array.isArray(raw) ? raw : (raw.hits || raw.apps || []);
 
+    // 批量过滤隐藏应用：与详情 API 404 语义保持一致，
+    // 避免列表可见但点进详情 404
+    const allCollectionIds = collectionData
+      .map(item => item.app_id || item.id)
+      .filter(Boolean);
+    const hiddenSet = new Set();
+    for (let i = 0; i < allCollectionIds.length; i += 500) {
+      const batch = allCollectionIds.slice(i, i + 500);
+      const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(',');
+      const hiddenResult = await pool.query(
+        `SELECT app_id FROM apps_localized
+         WHERE is_hidden = true AND app_id IN (${placeholders})`,
+        batch
+      );
+      for (const row of hiddenResult.rows) {
+        hiddenSet.add(row.app_id);
+      }
+    }
+    const visibleData = hiddenSet.size > 0
+      ? collectionData.filter(item => !hiddenSet.has(item.app_id || item.id))
+      : collectionData;
+
     // ===== 分页参数 =====
     const page = safePage(req.query.page);
     const pageSize = safePageSize(req.query.pageSize, 20, 500);
-    const total = collectionData.length;
+    const total = visibleData.length;
     const totalPages = Math.ceil(total / pageSize) || 1;
     const offset = (page - 1) * pageSize;
-    const pageItems = collectionData.slice(offset, offset + pageSize);
+    const pageItems = visibleData.slice(offset, offset + pageSize);
 
     // 提取当前页的 app_id，批量查询本地化数据
     const appIds = pageItems
@@ -388,6 +407,7 @@ async function getCollection(req, res) {
         description: loc?.description_zh || item.description,
         ...(categoriesZh ? { main_categories: categoriesZh } : {}),
         ...(screenshotsZh ? { screenshots: screenshotsZh } : {}),
+        ...(loc?.is_recommended ? { is_recommended: true } : {}),
       };
 
       // 注入本地图片路径（替换远程图标）
@@ -443,12 +463,16 @@ async function getAppOfDay(req, res) {
       const locResult = await pool.query(
         `SELECT o.app_id, o.name_en, o.summary_en, o.description_en, o.metadata,
                 o.screenshots,
-                l.name_zh, l.summary_zh, l.description_zh, l.screenshots_zh
+                l.name_zh, l.summary_zh, l.description_zh, l.screenshots_zh, l.is_hidden
          FROM apps_original o
          LEFT JOIN apps_localized l ON o.app_id = l.app_id
          WHERE o.app_id = $1`,
         [appId]
       );
+      // 当日精选应用已被管理员隐藏：按"应用不存在"处理，避免精选可见但详情 404
+      if (locResult.rows.length > 0 && locResult.rows[0].is_hidden) {
+        return fail(res, '应用不存在', 404, 404);
+      }
       if (locResult.rows.length > 0) {
         const loc = locResult.rows[0];
         const meta = loc.metadata || {};
@@ -525,17 +549,22 @@ async function getAppsOfWeek(req, res) {
     // 批量查询本地化信息
     const appIds = apps.map(a => a.app_id).filter(Boolean);
     let localizedMap = {};
+    const hiddenAppIds = new Set();
     if (appIds.length > 0) {
       const locAppResult = await pool.query(
         `SELECT o.app_id, o.name_en, o.summary_en, o.metadata,
                 o.screenshots,
-                l.name_zh, l.summary_zh, l.screenshots_zh
+                l.name_zh, l.summary_zh, l.screenshots_zh, l.is_hidden
          FROM apps_original o
          LEFT JOIN apps_localized l ON o.app_id = l.app_id
          WHERE o.app_id = ANY($1)`,
         [appIds]
       );
   for (const a of locAppResult.rows) {
+        if (a.is_hidden) {
+          hiddenAppIds.add(a.app_id);
+          continue;
+        }
         const meta = a.metadata || {};
         const localScreenshots = (meta._localScreenshots && Array.isArray(meta._localScreenshots))
           ? meta._localScreenshots
@@ -553,11 +582,13 @@ async function getAppsOfWeek(req, res) {
       }
     }
 
-    // 注入本地化信息到每个 app
-    const appsLocalized = apps.map(app => ({
-      ...app,
-      ...(localizedMap[app.app_id] || {}),
-    }));
+    // 注入本地化信息到每个 app（隐藏应用跳过，与详情 API 404 语义一致）
+    const appsLocalized = apps
+      .filter(app => !hiddenAppIds.has(app.app_id))
+      .map(app => ({
+        ...app,
+        ...(localizedMap[app.app_id] || {}),
+      }));
 
     const responseData = { apps: appsLocalized, _localized: true };
 
@@ -636,7 +667,7 @@ async function getCategoryApps(req, res) {
         o.developer_name, o.project_license, o.type,
         o.categories, o.keywords, o.metadata,
         o.is_free_license, o.is_mobile_friendly,
-        l.name_zh, l.summary_zh, l.description_zh, l.categories_zh
+        l.name_zh, l.summary_zh, l.description_zh, l.categories_zh, l.is_recommended
       FROM apps_original o
       LEFT JOIN apps_localized l ON o.app_id = l.app_id
       WHERE ${baseCondition}
@@ -666,7 +697,9 @@ async function getCategoryApps(req, res) {
         icon: metadata._localLogo || metadata._icon || null,
         main_categories: mainCategory,
         developer_name: row.developer_name,
-        isMobileFriendly: row.is_mobile_friendly || false,
+        is_mobile_friendly: row.is_mobile_friendly || false,
+        isMobileFriendly: row.is_mobile_friendly || false, // 已废弃别名，保留兼容
+        is_recommended: !!row.is_recommended,
         _localized: true,
       };
     });
@@ -824,7 +857,8 @@ async function searchApps(req, res) {
         categories: parseJson(row.categories) || [],
         keywords: parseJson(row.keywords) || [],
         is_free_license: row.is_free_license || false,
-        isMobileFriendly: row.is_mobile_friendly || false,
+        is_mobile_friendly: row.is_mobile_friendly || false,
+        isMobileFriendly: row.is_mobile_friendly || false, // 已废弃别名，保留兼容
         is_eol: row.is_eol || false,
         is_recommended: row.is_recommended || false,
       };

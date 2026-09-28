@@ -136,8 +136,10 @@ async function buildAppDetail(appId) {
     categories: categoriesZh || categories,
     keywords: keywords,
     is_free_license: row.is_free_license || false,
-    isMobileFriendly: row.is_mobile_friendly || false,
+    is_mobile_friendly: row.is_mobile_friendly || false,
+    isMobileFriendly: row.is_mobile_friendly || false, // 已废弃别名，保留兼容
     is_eol: row.is_eol || false,
+    is_recommended: !!row.is_recommended,
   };
 
   return detail;
