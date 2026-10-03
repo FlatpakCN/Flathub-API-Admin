@@ -110,11 +110,12 @@ async function load() {
       pageSize: pageInfo.pageSize,
     };
     if (searchKeyword.value.trim()) params.keyword = searchKeyword.value.trim();
-    const data = await admin.listUserCollections(params);
-    collections.value = data.list || [];
-    pagination.total = data.total || 0;
-    pagination.current = data.page || pageInfo.page;
-    pagination.pageSize = data.pageSize || pageInfo.pageSize;
+    // 拦截器返回完整响应体 { code, message, data }，列表在 res.data 里
+    const res = await admin.listUserCollections(params);
+    collections.value = res.data?.list || [];
+    pagination.total = res.data?.total || 0;
+    pagination.current = res.data?.page || pageInfo.page;
+    pagination.pageSize = res.data?.pageSize || pageInfo.pageSize;
   } catch (e) {
     message.error(e?.message || '获取应用集列表失败');
   } finally {
