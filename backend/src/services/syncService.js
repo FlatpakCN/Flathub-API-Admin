@@ -77,20 +77,22 @@ async function httpGet(url, signal, extraHeaders = {}) {
  * 清洗关键词数组：去掉 Flathub 上游数据中混入的首尾引号/空白/制表符，
  * 过滤空串并按原顺序去重
  * 例如 '"game' / '"USB' / '\tadventure"' → 'game' / 'USB' / 'adventure'
+ * 上游条目为 { keyword, count } 对象（保留 count），兼容历史纯字符串形态
  */
 function sanitizeKeywords(list) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
   const out = [];
   for (const raw of list) {
-    const k = String(raw ?? '')
+    const isObject = raw !== null && typeof raw === 'object';
+    const value = isObject ? raw.keyword : raw;
+    const k = String(value ?? '')
       .replace(/^[\s"'\u201c\u201d\u2018\u2019]+/, '')
       .replace(/[\s"'\u201c\u201d\u2018\u2019]+$/, '')
       .trim();
-    if (k && !seen.has(k)) {
-      seen.add(k);
-      out.push(k);
-    }
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(isObject ? { ...raw, keyword: k } : k);
   }
   return out;
 }

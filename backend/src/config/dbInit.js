@@ -139,31 +139,36 @@ async function initDatabase() {
     if (!e.message.includes('does not exist')) console.error('[DBInit] 清洗 apps_original.keywords 失败:', e.message);
   }
   try {
+    // 上游关键词条目为 { keyword, count } 对象：按 keyword 字段清洗并保留 count；
+    // 兼容历史纯字符串元素（e->>'keyword' 为 NULL 会被过滤），以及已被污染成
+    // "[object Object]" 的旧缓存（同样被过滤，等下次关键词同步重新填充）
+    const kwClean = (expr) => KEYWORD_CLEAN_SQL.replace(/\bk\b/g, expr);
     const cacheResult = await pool.query(`
       UPDATE api_cache SET raw_data = jsonb_build_object(
         'keywords', (
-          SELECT COALESCE(jsonb_agg(cleaned), '[]'::jsonb)
+          SELECT COALESCE(jsonb_agg(jsonb_build_object('keyword', cleaned, 'count', cnt)), '[]'::jsonb)
           FROM (
-            SELECT ${KEYWORD_CLEAN_SQL} AS cleaned
-            FROM jsonb_array_elements_text(raw_data->'keywords') AS t(k)
-            WHERE ${KEYWORD_CLEAN_SQL} <> ''
+            SELECT DISTINCT ON (cleaned) cleaned, e->'count' AS cnt
+            FROM (
+              SELECT e, ${kwClean(`(e->>'keyword')`)} AS cleaned
+              FROM jsonb_array_elements(raw_data->'keywords') AS t(e)
+            ) t2
+            WHERE cleaned IS NOT NULL AND cleaned <> ''
+            ORDER BY cleaned
           ) s
         ),
         'total', (
-          SELECT COUNT(*)
+          SELECT COUNT(DISTINCT cleaned)
           FROM (
-            SELECT ${KEYWORD_CLEAN_SQL} AS cleaned
-            FROM jsonb_array_elements_text(raw_data->'keywords') AS t(k)
-            WHERE ${KEYWORD_CLEAN_SQL} <> ''
-          ) s
+            SELECT ${kwClean(`(e->>'keyword')`)} AS cleaned
+            FROM jsonb_array_elements(raw_data->'keywords') AS t(e)
+          ) t2
+          WHERE cleaned IS NOT NULL AND cleaned <> ''
         )
       )
       WHERE cache_key = 'keywords'
         AND jsonb_typeof(raw_data->'keywords') = 'array'
-        AND EXISTS (
-          SELECT 1 FROM jsonb_array_elements_text(raw_data->'keywords') AS t(k)
-          WHERE ${KEYWORD_CLEAN_SQL} IS DISTINCT FROM k
-        )
+        AND jsonb_array_length(raw_data->'keywords') > 0
     `);
     if (cacheResult.rowCount > 0) {
       console.log('[DBInit] 已清洗关键词缓存（api_cache.keywords）');
