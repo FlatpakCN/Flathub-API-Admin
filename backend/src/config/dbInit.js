@@ -464,10 +464,13 @@ async function initDatabase() {
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       name VARCHAR(60) NOT NULL,
+      description VARCHAR(500),
       created_at TIMESTAMP DEFAULT NOW(),
       updated_at TIMESTAMP DEFAULT NOW()
     );
   `);
+  // 迁移：给已有应用集表补 description 列（兼容旧库，幂等）
+  await pool.query(`ALTER TABLE user_collections ADD COLUMN IF NOT EXISTS description VARCHAR(500)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_user_collections_user ON user_collections (user_id, updated_at DESC)`);
 
   // 22. 应用集成员（应用集合；同一应用集内应用唯一，删除应用集级联清理）

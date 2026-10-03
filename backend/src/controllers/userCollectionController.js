@@ -12,6 +12,7 @@ const pool = require('../config/database');
 const { success, fail } = require('../utils/response');
 
 const MAX_NAME_LENGTH = 60;
+const MAX_DESCRIPTION_LENGTH = 500;
 const MAX_COLLECTIONS_PER_USER = 50;
 const MAX_APPS_PER_COLLECTION = 500;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,6 +44,14 @@ function parseName(body) {
   return name;
 }
 
+/** 校验应用集说明（可选）：未填返回空串，超长返回 null 表示非法 */
+function parseDescription(body) {
+  const desc = String(body?.description ?? '').trim();
+  if (!desc) return '';
+  if (desc.length > MAX_DESCRIPTION_LENGTH) return null;
+  return desc;
+}
+
 /** 按 id + 归属查找应用集；不存在或不属于当前用户一律按 404 处理（不泄露存在性） */
 async function findOwnCollection(req, res) {
   const { id } = req.params;
@@ -51,7 +60,7 @@ async function findOwnCollection(req, res) {
     return null;
   }
   const { rows } = await pool.query(
-    'SELECT id, user_id, name, created_at, updated_at FROM user_collections WHERE id = $1 AND user_id = $2',
+    'SELECT id, user_id, name, description, created_at, updated_at FROM user_collections WHERE id = $1 AND user_id = $2',
     [id, req.user.id]
   );
   if (rows.length === 0) {
@@ -69,7 +78,7 @@ async function findCollectionForRead(req, res) {
     return null;
   }
   const { rows } = await pool.query(
-    `SELECT c.id, c.user_id, c.name, c.created_at, c.updated_at,
+    `SELECT c.id, c.user_id, c.name, c.description, c.created_at, c.updated_at,
             u.username AS owner_username,
             u.display_name AS owner_display_name,
             u.avatar AS owner_avatar
@@ -89,6 +98,7 @@ function formatCollection(row) {
   return {
     id: row.id,
     name: row.name,
+    description: row.description || '',
     appCount: parseInt(row.app_count ?? row.appCount, 10) || 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -101,7 +111,7 @@ async function listMine(req, res) {
   try {
     const contains = String(req.query.contains ?? '').trim();
     const { rows } = await pool.query(
-      `SELECT c.id, c.name, c.created_at, c.updated_at,
+      `SELECT c.id, c.name, c.description, c.created_at, c.updated_at,
               COUNT(a.app_id)::int AS app_count,
               ico.icons AS icons
               ${contains ? ', BOOL_OR(a.app_id = $2) AS contains_app' : ''}
@@ -127,12 +137,16 @@ async function listMine(req, res) {
   }
 }
 
-/** POST /api/v2/user/collections —— 创建应用集（名称可重复，id 服务端生成） */
+/** POST /api/v2/user/collections —— 创建应用集（名称可重复，id 服务端生成；说明可选） */
 async function create(req, res) {
   try {
     const name = parseName(req.body);
     if (!name) {
       return fail(res, `应用集名称需为 1-${MAX_NAME_LENGTH} 个字符`, 400, 400);
+    }
+    const description = parseDescription(req.body);
+    if (description === null) {
+      return fail(res, `应用集说明不能超过 ${MAX_DESCRIPTION_LENGTH} 字`, 400, 400);
     }
     const countResult = await pool.query(
       'SELECT COUNT(*)::int AS count FROM user_collections WHERE user_id = $1',
@@ -142,10 +156,10 @@ async function create(req, res) {
       return fail(res, `最多创建 ${MAX_COLLECTIONS_PER_USER} 个应用集`, 400, 400);
     }
     const { rows } = await pool.query(
-      `INSERT INTO user_collections (user_id, name)
-       VALUES ($1, $2)
-       RETURNING id, name, created_at, updated_at, 0::int AS app_count`,
-      [req.user.id, name]
+      `INSERT INTO user_collections (user_id, name, description)
+       VALUES ($1, $2, $3)
+       RETURNING id, name, description, created_at, updated_at, 0::int AS app_count`,
+      [req.user.id, name, description]
     );
     return success(res, formatCollection(rows[0]));
   } catch (err) {
@@ -154,23 +168,44 @@ async function create(req, res) {
   }
 }
 
-/** PATCH /api/v2/user/collections/:id —— 重命名 */
-async function rename(req, res) {
+/** PATCH /api/v2/user/collections/:id —— 更新应用集信息（body: { name?, description? }，至少一项） */
+async function update(req, res) {
   try {
     const collection = await findOwnCollection(req, res);
     if (!collection) return;
-    const name = parseName(req.body);
-    if (!name) {
-      return fail(res, `应用集名称需为 1-${MAX_NAME_LENGTH} 个字符`, 400, 400);
+    const body = req.body || {};
+    const hasName = body.name != null;
+    const hasDescription = body.description != null;
+    if (!hasName && !hasDescription) {
+      return fail(res, '没有需要更新的内容', 400, 400);
+    }
+    let name = collection.name;
+    let description = collection.description ?? '';
+    if (hasName) {
+      name = parseName(body);
+      if (!name) {
+        return fail(res, `应用集名称需为 1-${MAX_NAME_LENGTH} 个字符`, 400, 400);
+      }
+    }
+    if (hasDescription) {
+      description = parseDescription(body);
+      if (description === null) {
+        return fail(res, `应用集说明不能超过 ${MAX_DESCRIPTION_LENGTH} 字`, 400, 400);
+      }
     }
     const { rows } = await pool.query(
-      'UPDATE user_collections SET name = $1, updated_at = NOW() WHERE id = $2 RETURNING id, name, updated_at',
-      [name, collection.id]
+      'UPDATE user_collections SET name = $1, description = $2, updated_at = NOW() WHERE id = $3 RETURNING id, name, description, updated_at',
+      [name, description, collection.id]
     );
-    return success(res, { id: rows[0].id, name: rows[0].name, updatedAt: rows[0].updated_at });
+    return success(res, {
+      id: rows[0].id,
+      name: rows[0].name,
+      description: rows[0].description || '',
+      updatedAt: rows[0].updated_at,
+    });
   } catch (err) {
-    console.error('[UserCollection] rename error:', err.message);
-    return fail(res, '重命名应用集失败', 500, 500);
+    console.error('[UserCollection] update error:', err.message);
+    return fail(res, '更新应用集失败', 500, 500);
   }
 }
 
@@ -235,6 +270,7 @@ async function listApps(req, res) {
       collection: {
         id: collection.id,
         name: collection.name,
+        description: collection.description || '',
         createdAt: collection.created_at,
         isOwner,
         owner: {
@@ -355,4 +391,4 @@ async function listPublic(req, res) {
   }
 }
 
-module.exports = { listMine, create, rename, remove, listApps, addApp, removeApp, listPublic, ICONS_LATERAL_SQL };
+module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, ICONS_LATERAL_SQL };

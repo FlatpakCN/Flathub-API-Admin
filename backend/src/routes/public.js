@@ -21,7 +21,7 @@
  * GET    /api/v2/app-collections                 - 应用集专区（首页；公开，仅非空应用集）
  * GET    /api/v2/user/collections                - 我的应用集列表（含成员数；?contains=appId 附带包含标记）
  * POST   /api/v2/user/collections                - 创建应用集（名称可重复，id 服务端生成）
- * PATCH  /api/v2/user/collections/:id            - 重命名应用集
+ * PATCH  /api/v2/user/collections/:id            - 更新应用集信息（name / description 至少一项）
  * DELETE /api/v2/user/collections/:id            - 删除应用集（成员级联清理）
  * GET    /api/v2/user/collections/:id/apps       - 应用集内应用（开放读取：可分享链接；
  *                                                  登录后附带 isOwner / isFavorited / 作者信息）
@@ -108,7 +108,7 @@ router.post('/user/collections',
 router.patch('/user/collections/:id',
   optionalUser,
   requireUser,
-  userCollectionCtrl.rename
+  userCollectionCtrl.update
 );
 router.delete('/user/collections/:id',
   optionalUser,
