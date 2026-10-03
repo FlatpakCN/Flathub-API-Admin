@@ -18,6 +18,18 @@
  * GET    /api/v2/notifications              - 通知列表（回复 / @提及，含未读数）
  * GET    /api/v2/notifications/unread-count - 通知未读数
  * POST   /api/v2/notifications/read         - 通知标记已读
+ * GET    /api/v2/app-collections                 - 应用集专区（首页；公开，仅非空应用集）
+ * GET    /api/v2/user/collections                - 我的应用集列表（含成员数；?contains=appId 附带包含标记）
+ * POST   /api/v2/user/collections                - 创建应用集（名称可重复，id 服务端生成）
+ * PATCH  /api/v2/user/collections/:id            - 重命名应用集
+ * DELETE /api/v2/user/collections/:id            - 删除应用集（成员级联清理）
+ * GET    /api/v2/user/collections/:id/apps       - 应用集内应用（开放读取：可分享链接；
+ *                                                  登录后附带 isOwner / isFavorited / 作者信息）
+ * POST   /api/v2/user/collections/:id/apps       - 添加应用（仅作者，body: { appId }）
+ * DELETE /api/v2/user/collections/:id/apps/:appId - 移除应用（仅作者）
+ * GET    /api/v2/user/favorites                  - 我的账户收藏（?type=app|collection，含展示信息）
+ * POST   /api/v2/user/favorites                  - 收藏应用 / 收藏集（body: { type, id }，幂等）
+ * DELETE /api/v2/user/favorites/:type/:id        - 取消收藏
  */
 const express = require('express');
 const router = express.Router();
@@ -25,6 +37,8 @@ const publicCtrl = require('../controllers/publicController');
 const sessionCtrl = require('../controllers/sessionController');
 const commentCtrl = require('../controllers/commentController');
 const notificationCtrl = require('../controllers/notificationController');
+const userCollectionCtrl = require('../controllers/userCollectionController');
+const userFavoriteCtrl = require('../controllers/userFavoriteController');
 const { optionalUser, requireUser } = require('../middleware/sessionAuth');
 const { rateLimit } = require('../middleware/rateLimit');
 
@@ -71,6 +85,68 @@ router.post('/notifications/read',
   requireUser,
   rateLimit(60 * 1000, 30, (req) => `nr1m:u${req.user?.id ?? req.ip}`),
   notificationCtrl.markRead
+);
+
+// 应用集专区（首页右侧栏；公开，仅非空应用集）
+router.get('/app-collections',
+  rateLimit(60 * 1000, 60),
+  userCollectionCtrl.listPublic
+);
+
+// 我的应用集（全部需登录；创建 / 添加应用有防刷限流）
+router.get('/user/collections',
+  optionalUser,
+  requireUser,
+  userCollectionCtrl.listMine
+);
+router.post('/user/collections',
+  optionalUser,
+  requireUser,
+  rateLimit(60 * 1000, 10, (req) => `uc1m:u${req.user?.id ?? req.ip}`),
+  userCollectionCtrl.create
+);
+router.patch('/user/collections/:id',
+  optionalUser,
+  requireUser,
+  userCollectionCtrl.rename
+);
+router.delete('/user/collections/:id',
+  optionalUser,
+  requireUser,
+  userCollectionCtrl.remove
+);
+router.get('/user/collections/:id/apps',
+  optionalUser,
+  userCollectionCtrl.listApps
+);
+router.post('/user/collections/:id/apps',
+  optionalUser,
+  requireUser,
+  rateLimit(60 * 1000, 30, (req) => `uca1m:u${req.user?.id ?? req.ip}`),
+  userCollectionCtrl.addApp
+);
+router.delete('/user/collections/:id/apps/:appId',
+  optionalUser,
+  requireUser,
+  userCollectionCtrl.removeApp
+);
+
+// 账户收藏（收藏应用 / 收藏别人的收藏集；全部需登录，收藏有防刷限流）
+router.get('/user/favorites',
+  optionalUser,
+  requireUser,
+  userFavoriteCtrl.list
+);
+router.post('/user/favorites',
+  optionalUser,
+  requireUser,
+  rateLimit(60 * 1000, 30, (req) => `uf1m:u${req.user?.id ?? req.ip}`),
+  userFavoriteCtrl.add
+);
+router.delete('/user/favorites/:type/:id',
+  optionalUser,
+  requireUser,
+  userFavoriteCtrl.remove
 );
 
 // 应用搜索

@@ -3,9 +3,10 @@
  * 公开接口（游客只读 / 登录用户发表）+ 管理端接口（列表 / 隐藏 / 恢复 / 删除 / 置顶）
  *
  * 评论对象（target_type + target_key）：
- *   distro → target_key = 发行版名（小写，取自 URL）
- *   docs   → target_key = 文档 ID（如 01-introduction）
- *   app    → target_key = 应用包名（如 org.gnome.Gedit）
+ *   distro     → target_key = 发行版名（小写，取自 URL）
+ *   docs       → target_key = 文档 ID（如 01-introduction）
+ *   app        → target_key = 应用包名（如 org.gnome.Gedit）
+ *   collection → target_key = 应用集 UUID（user_collections.id）
  *
  * 仅支持一级回复（回复的 parent 必须是顶层评论）。
  */
@@ -14,7 +15,7 @@ const { success, paginate, fail } = require('../utils/response');
 const sensitiveWordService = require('../services/sensitiveWordService');
 const notificationService = require('../services/notificationService');
 
-const TARGET_TYPES = ['distro', 'docs', 'app'];
+const TARGET_TYPES = ['distro', 'docs', 'app', 'collection'];
 const MAX_CONTENT_LENGTH = 2000;
 
 /** 校验评论对象参数（兼容 camelCase 与 snake_case），非法返回 null */

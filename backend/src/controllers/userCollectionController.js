@@ -1,0 +1,358 @@
+/**
+ * 用户应用集控制器（"我的"页面）
+ *
+ * 应用集归登录用户所有：id 全局唯一（UUID），名称允许重复；
+ * 应用按 app_id 加入，同一应用集内唯一；删除应用集时成员级联清理。
+ *
+ * 本地化展示口径与公共应用集一致：
+ *   name/summary 取 apps_localized 中文 > apps_original 英文 > app_id 兜底，
+ *   图标取 apps_original.metadata._localLogo，已隐藏（is_hidden）应用直接跳过。
+ */
+const pool = require('../config/database');
+const { success, fail } = require('../utils/response');
+
+const MAX_NAME_LENGTH = 60;
+const MAX_COLLECTIONS_PER_USER = 50;
+const MAX_APPS_PER_COLLECTION = 500;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * 应用集封面图标 SQL 片段：集内前 4 个可见应用的本地图标（text[]）。
+ * 前端按 2×2 组合渲染，不足 4 个用默认图标补位。
+ * 依赖外层 user_collections 别名为 c。
+ */
+const ICONS_LATERAL_SQL = `
+LEFT JOIN LATERAL (
+  SELECT array_agg(t.local_logo ORDER BY t.added_at) AS icons
+  FROM (
+    SELECT o.metadata->>'_localLogo' AS local_logo, ca.added_at
+    FROM user_collection_apps ca
+    JOIN apps_original o ON o.app_id = ca.app_id
+    LEFT JOIN apps_localized l ON l.app_id = ca.app_id
+    WHERE ca.collection_id = c.id AND COALESCE(l.is_hidden, false) = false
+      AND o.metadata->>'_localLogo' IS NOT NULL
+    ORDER BY ca.added_at ASC
+    LIMIT 4
+  ) t
+) ico ON true`;
+
+/** 校验应用集名称，非法返回 null */
+function parseName(body) {
+  const name = String(body?.name ?? '').trim();
+  if (!name || name.length > MAX_NAME_LENGTH) return null;
+  return name;
+}
+
+/** 按 id + 归属查找应用集；不存在或不属于当前用户一律按 404 处理（不泄露存在性） */
+async function findOwnCollection(req, res) {
+  const { id } = req.params;
+  if (!UUID_RE.test(id || '')) {
+    fail(res, '应用集不存在', 404, 404);
+    return null;
+  }
+  const { rows } = await pool.query(
+    'SELECT id, user_id, name, created_at, updated_at FROM user_collections WHERE id = $1 AND user_id = $2',
+    [id, req.user.id]
+  );
+  if (rows.length === 0) {
+    fail(res, '应用集不存在', 404, 404);
+    return null;
+  }
+  return rows[0];
+}
+
+/** 按 id 查找应用集（详情读取对所有人开放：链接可分享、可收藏别人的应用集） */
+async function findCollectionForRead(req, res) {
+  const { id } = req.params;
+  if (!UUID_RE.test(id || '')) {
+    fail(res, '应用集不存在', 404, 404);
+    return null;
+  }
+  const { rows } = await pool.query(
+    `SELECT c.id, c.user_id, c.name, c.created_at, c.updated_at,
+            u.username AS owner_username,
+            u.display_name AS owner_display_name,
+            u.avatar AS owner_avatar
+     FROM user_collections c
+     JOIN users u ON u.id = c.user_id
+     WHERE c.id = $1`,
+    [id]
+  );
+  if (rows.length === 0) {
+    fail(res, '应用集不存在', 404, 404);
+    return null;
+  }
+  return rows[0];
+}
+
+function formatCollection(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    appCount: parseInt(row.app_count ?? row.appCount, 10) || 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** GET /api/v2/user/collections —— 我的应用集列表（含成员数）
+ *  可选参数 contains=<appId>：附带各应用集是否已包含该应用（详情页"添加到应用集"弹窗用） */
+async function listMine(req, res) {
+  try {
+    const contains = String(req.query.contains ?? '').trim();
+    const { rows } = await pool.query(
+      `SELECT c.id, c.name, c.created_at, c.updated_at,
+              COUNT(a.app_id)::int AS app_count,
+              ico.icons AS icons
+              ${contains ? ', BOOL_OR(a.app_id = $2) AS contains_app' : ''}
+       FROM user_collections c
+       LEFT JOIN user_collection_apps a ON a.collection_id = c.id
+       ${ICONS_LATERAL_SQL}
+       WHERE c.user_id = $1
+       GROUP BY c.id, ico.icons
+       ORDER BY c.updated_at DESC`,
+      contains ? [req.user.id, contains] : [req.user.id]
+    );
+    return success(res, {
+      list: rows.map((row) => {
+        const item = formatCollection(row);
+        item.icons = row.icons || [];
+        if (contains) item.containsApp = !!row.contains_app;
+        return item;
+      }),
+    });
+  } catch (err) {
+    console.error('[UserCollection] list error:', err.message);
+    return fail(res, '获取应用集列表失败', 500, 500);
+  }
+}
+
+/** POST /api/v2/user/collections —— 创建应用集（名称可重复，id 服务端生成） */
+async function create(req, res) {
+  try {
+    const name = parseName(req.body);
+    if (!name) {
+      return fail(res, `应用集名称需为 1-${MAX_NAME_LENGTH} 个字符`, 400, 400);
+    }
+    const countResult = await pool.query(
+      'SELECT COUNT(*)::int AS count FROM user_collections WHERE user_id = $1',
+      [req.user.id]
+    );
+    if (countResult.rows[0].count >= MAX_COLLECTIONS_PER_USER) {
+      return fail(res, `最多创建 ${MAX_COLLECTIONS_PER_USER} 个应用集`, 400, 400);
+    }
+    const { rows } = await pool.query(
+      `INSERT INTO user_collections (user_id, name)
+       VALUES ($1, $2)
+       RETURNING id, name, created_at, updated_at, 0::int AS app_count`,
+      [req.user.id, name]
+    );
+    return success(res, formatCollection(rows[0]));
+  } catch (err) {
+    console.error('[UserCollection] create error:', err.message);
+    return fail(res, '创建应用集失败', 500, 500);
+  }
+}
+
+/** PATCH /api/v2/user/collections/:id —— 重命名 */
+async function rename(req, res) {
+  try {
+    const collection = await findOwnCollection(req, res);
+    if (!collection) return;
+    const name = parseName(req.body);
+    if (!name) {
+      return fail(res, `应用集名称需为 1-${MAX_NAME_LENGTH} 个字符`, 400, 400);
+    }
+    const { rows } = await pool.query(
+      'UPDATE user_collections SET name = $1, updated_at = NOW() WHERE id = $2 RETURNING id, name, updated_at',
+      [name, collection.id]
+    );
+    return success(res, { id: rows[0].id, name: rows[0].name, updatedAt: rows[0].updated_at });
+  } catch (err) {
+    console.error('[UserCollection] rename error:', err.message);
+    return fail(res, '重命名应用集失败', 500, 500);
+  }
+}
+
+/** DELETE /api/v2/user/collections/:id —— 删除应用集（成员级联清理） */
+async function remove(req, res) {
+  try {
+    const collection = await findOwnCollection(req, res);
+    if (!collection) return;
+    await pool.query('DELETE FROM user_collections WHERE id = $1', [collection.id]);
+    return success(res, { deleted: true, id: collection.id });
+  } catch (err) {
+    console.error('[UserCollection] remove error:', err.message);
+    return fail(res, '删除应用集失败', 500, 500);
+  }
+}
+
+/** GET /api/v2/user/collections/:id/apps —— 应用集内应用（开放读取：游客可见，登录用户附带收藏状态） */
+async function listApps(req, res) {
+  try {
+    const collection = await findCollectionForRead(req, res);
+    if (!collection) return;
+
+    const isOwner = !!req.user && req.user.id === collection.user_id;
+    let isFavorited = false;
+    if (req.user) {
+      const fav = await pool.query(
+        `SELECT 1 FROM user_favorites
+         WHERE user_id = $1 AND target_type = 'collection' AND target_id = $2`,
+        [req.user.id, collection.id]
+      );
+      isFavorited = fav.rows.length > 0;
+    }
+
+    const { rows } = await pool.query(
+      `SELECT a.app_id, a.added_at,
+              COALESCE(l.name_zh, o.name_en, a.app_id) AS name,
+              COALESCE(l.summary_zh, o.summary_en, '') AS summary,
+              o.developer_name,
+              o.metadata->>'_localLogo' AS local_logo,
+              COALESCE(l.is_hidden, false) AS is_hidden,
+              l.is_recommended
+       FROM user_collection_apps a
+       LEFT JOIN apps_original o ON o.app_id = a.app_id
+       LEFT JOIN apps_localized l ON l.app_id = a.app_id
+       WHERE a.collection_id = $1
+       ORDER BY a.added_at DESC`,
+      [collection.id]
+    );
+    // 已隐藏应用直接跳过：与公共应用集"列表不可见"的口径一致
+    const list = rows
+      .filter((row) => !row.is_hidden)
+      .map((row) => ({
+        app_id: row.app_id,
+        name: row.name,
+        summary: row.summary,
+        developer_name: row.developer_name || '',
+        ...(row.local_logo ? { icon: row.local_logo } : {}),
+        ...(row.is_recommended ? { is_recommended: true } : {}),
+        addedAt: row.added_at,
+      }));
+    return success(res, {
+      collection: {
+        id: collection.id,
+        name: collection.name,
+        createdAt: collection.created_at,
+        isOwner,
+        owner: {
+          username: collection.owner_username,
+          displayName: collection.owner_display_name || collection.owner_username,
+          avatar: collection.owner_avatar || null,
+        },
+      },
+      isFavorited,
+      list,
+      total: list.length,
+    });
+  } catch (err) {
+    console.error('[UserCollection] listApps error:', err.message);
+    return fail(res, '获取应用集应用失败', 500, 500);
+  }
+}
+
+/** POST /api/v2/user/collections/:id/apps —— 添加应用（body: { appId }） */
+async function addApp(req, res) {
+  try {
+    const collection = await findOwnCollection(req, res);
+    if (!collection) return;
+    const appId = String(req.body?.appId ?? req.body?.app_id ?? '').trim();
+    if (!appId || appId.length > 255) {
+      return fail(res, '应用 ID 无效', 400, 400);
+    }
+    // 应用需存在且未隐藏，避免收藏垃圾 ID 后列表点进去 404
+    const exists = await pool.query(
+      `SELECT 1 FROM apps_original o
+       LEFT JOIN apps_localized l ON l.app_id = o.app_id
+       WHERE o.app_id = $1 AND COALESCE(l.is_hidden, false) = false`,
+      [appId]
+    );
+    if (exists.rows.length === 0) {
+      return fail(res, '应用不存在或已下架', 404, 404);
+    }
+    const countResult = await pool.query(
+      'SELECT COUNT(*)::int AS count FROM user_collection_apps WHERE collection_id = $1',
+      [collection.id]
+    );
+    if (countResult.rows[0].count >= MAX_APPS_PER_COLLECTION) {
+      return fail(res, `每个应用集最多添加 ${MAX_APPS_PER_COLLECTION} 个应用`, 400, 400);
+    }
+    const inserted = await pool.query(
+      `INSERT INTO user_collection_apps (collection_id, app_id)
+       VALUES ($1, $2)
+       ON CONFLICT (collection_id, app_id) DO NOTHING
+       RETURNING app_id`,
+      [collection.id, appId]
+    );
+    if (inserted.rows.length > 0) {
+      await pool.query('UPDATE user_collections SET updated_at = NOW() WHERE id = $1', [collection.id]);
+    }
+    return success(res, { added: inserted.rows.length > 0, appId, collectionId: collection.id });
+  } catch (err) {
+    console.error('[UserCollection] addApp error:', err.message);
+    return fail(res, '添加应用失败', 500, 500);
+  }
+}
+
+/** DELETE /api/v2/user/collections/:id/apps/:appId —— 从应用集移除应用 */
+async function removeApp(req, res) {
+  try {
+    const collection = await findOwnCollection(req, res);
+    if (!collection) return;
+    const appId = String(req.params.appId || '').trim();
+    const { rowCount } = await pool.query(
+      'DELETE FROM user_collection_apps WHERE collection_id = $1 AND app_id = $2',
+      [collection.id, appId]
+    );
+    if (rowCount > 0) {
+      await pool.query('UPDATE user_collections SET updated_at = NOW() WHERE id = $1', [collection.id]);
+    }
+    return success(res, { removed: rowCount > 0, appId, collectionId: collection.id });
+  } catch (err) {
+    console.error('[UserCollection] removeApp error:', err.message);
+    return fail(res, '移除应用失败', 500, 500);
+  }
+}
+
+/** GET /api/v2/app-collections —— 应用集专区（首页；公开，仅收录非空应用集，按更新时间倒序） */
+async function listPublic(req, res) {
+  try {
+    const limit = Math.min(20, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    const { rows } = await pool.query(
+      `SELECT c.id, c.name, c.updated_at,
+              u.username AS owner_username,
+              u.display_name AS owner_display_name,
+              u.avatar AS owner_avatar,
+              (SELECT COUNT(*)::int FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count,
+              ico.icons AS icons
+       FROM user_collections c
+       JOIN users u ON u.id = c.user_id
+       ${ICONS_LATERAL_SQL}
+       WHERE (SELECT COUNT(*) FROM user_collection_apps a WHERE a.collection_id = c.id) > 0
+       ORDER BY c.updated_at DESC
+       LIMIT $1`,
+      [limit]
+    );
+    const list = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      appCount: row.app_count,
+      // 封面：集内前 4 个可见应用的本地图标（前端 2×2 组合渲染，不足用默认图标补位）
+      icons: row.icons || [],
+      owner: {
+        username: row.owner_username,
+        displayName: row.owner_display_name || row.owner_username,
+        avatar: row.owner_avatar || null,
+      },
+      updatedAt: row.updated_at,
+    }));
+    return success(res, { list, total: list.length });
+  } catch (err) {
+    console.error('[UserCollection] listPublic error:', err.message);
+    return fail(res, '获取应用集列表失败', 500, 500);
+  }
+}
+
+module.exports = { listMine, create, rename, remove, listApps, addApp, removeApp, listPublic, ICONS_LATERAL_SQL };

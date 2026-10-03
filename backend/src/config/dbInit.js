@@ -215,7 +215,7 @@ async function initDatabase() {
     );
   `);
 
-  // 5. 收藏集缓存表（popular / trending / newest / recently-updated / mobile）
+  // 5. 应用集缓存表（popular / trending / newest / recently-updated / mobile）
   await pool.query(`
     CREATE TABLE IF NOT EXISTS collection_cache (
       collection_type VARCHAR(50) PRIMARY KEY,
@@ -243,7 +243,7 @@ async function initDatabase() {
     );
   `);
 
-  // 9. 收藏集本地化表（中文名称/描述 + 自定义 app 列表）
+  // 9. 应用集本地化表（中文名称/描述 + 自定义 app 列表）
   await pool.query(`
     CREATE TABLE IF NOT EXISTS collection_localized (
       collection_type VARCHAR(50) PRIMARY KEY,
@@ -414,7 +414,7 @@ async function initDatabase() {
 
   // 20b. 应用 API 访问计数表（按日聚合，公共 API 应用详情每次访问 +1）
   // 热门应用 = 全时段 SUM；趋势应用 = 近 N 天 SUM（后台仪表盘展示，
-  // 并为后续热门/趋势收藏集本地化提供数据基础）
+  // 并为后续热门/趋势应用集本地化提供数据基础）
   await pool.query(`
     CREATE TABLE IF NOT EXISTS app_view_daily (
       app_id VARCHAR(255) NOT NULL REFERENCES apps_original(app_id) ON DELETE CASCADE,
@@ -458,6 +458,41 @@ async function initDatabase() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_sensitive_words_category ON sensitive_words (category)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_sensitive_words_enabled ON sensitive_words (enabled)`);
 
+  // 21. 用户应用集（"我的"页面；名称允许重复，id 全局唯一）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_collections (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name VARCHAR(60) NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_user_collections_user ON user_collections (user_id, updated_at DESC)`);
+
+  // 22. 应用集成员（应用集合；同一应用集内应用唯一，删除应用集级联清理）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_collection_apps (
+      collection_id UUID NOT NULL REFERENCES user_collections(id) ON DELETE CASCADE,
+      app_id VARCHAR(255) NOT NULL,
+      added_at TIMESTAMP DEFAULT NOW(),
+      PRIMARY KEY (collection_id, app_id)
+    );
+  `);
+
+  // 23. 账户收藏（收藏应用 / 收藏别人的应用集；target_id 按类型存 app_id 或应用集 UUID，
+  //     目标被删除时列表接口按 JOIN 不到而自动隐藏，收藏记录保留便于复活场景）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_favorites (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_type VARCHAR(20) NOT NULL,
+      target_id VARCHAR(255) NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      PRIMARY KEY (user_id, target_type, target_id)
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_user_favorites_target ON user_favorites (target_type, target_id)`);
+
   console.log('[DB] 数据库表初始化完成');
 }
 
@@ -474,8 +509,8 @@ async function seedData() {
     ['sync:trigger', '触发同步', '同步管理'],
     ['sync:view', '查看同步日志', '同步管理'],
     ['sync:configure', '配置同步设置', '同步管理'],
-    ['collection:view', '查看收藏集', '收藏集'],
-    ['collection:edit', '编辑收藏集', '收藏集'],
+    ['collection:view', '查看应用集', '应用集'],
+    ['collection:edit', '编辑应用集', '应用集'],
     ['apppicks:view', '查看精选应用', '精选应用'],
     ['apppicks:edit', '编辑精选应用', '精选应用'],
     ['system:config', '系统配置管理', '系统配置'],
@@ -519,7 +554,7 @@ async function seedData() {
   );
   await pool.query(
     `INSERT INTO roles (name, description, is_system)
-     VALUES ('运营人员', '仅可操作应用、收藏集、精选应用的本地化', false)
+     VALUES ('运营人员', '仅可操作应用、应用集、精选应用的本地化', false)
      ON CONFLICT (name) DO NOTHING`
   );
 
