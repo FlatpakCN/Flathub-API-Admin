@@ -496,6 +496,17 @@ async function initDatabase() {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_user_favorites_target ON user_favorites (target_type, target_id)`);
 
+  // 24. 应用集访问计数（按日聚合；详情页每次访问 +1，为热门应用集排序提供数据）
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS collection_view_daily (
+      collection_id UUID NOT NULL REFERENCES user_collections(id) ON DELETE CASCADE,
+      view_date DATE NOT NULL,
+      count INT NOT NULL DEFAULT 0,
+      PRIMARY KEY (collection_id, view_date)
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_collection_view_daily_date ON collection_view_daily (view_date)`);
+
   console.log('[DB] 数据库表初始化完成');
 }
 

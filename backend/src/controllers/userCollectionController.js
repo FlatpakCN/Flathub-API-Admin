@@ -9,13 +9,29 @@
  *   图标取 apps_original.metadata._localLogo，已隐藏（is_hidden）应用直接跳过。
  */
 const pool = require('../config/database');
-const { success, fail } = require('../utils/response');
+const { success, paginate, fail } = require('../utils/response');
 
 const MAX_NAME_LENGTH = 60;
 const MAX_DESCRIPTION_LENGTH = 500;
 const MAX_COLLECTIONS_PER_USER = 50;
 const MAX_APPS_PER_COLLECTION = 500;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * 记录一次应用集访问（按日聚合，fire-and-forget，失败不影响响应）
+ * 详情页每次访问 +1，为"相关应用集 / 热门应用集"排序提供数据
+ */
+function recordCollectionView(collectionId) {
+  if (!collectionId) return;
+  pool.query(
+    `INSERT INTO collection_view_daily (collection_id, view_date, count)
+     VALUES ($1, CURRENT_DATE, 1)
+     ON CONFLICT (collection_id, view_date) DO UPDATE SET count = collection_view_daily.count + 1`,
+    [collectionId]
+  ).catch((e) => {
+    console.error('[UserCollection] 记录访问计数失败:', e.message);
+  });
+}
 
 /**
  * 应用集封面图标 SQL 片段：集内前 4 个可见应用的本地图标（text[]）。
@@ -228,6 +244,9 @@ async function listApps(req, res) {
     const collection = await findCollectionForRead(req, res);
     if (!collection) return;
 
+    // 记录访问计数（fire-and-forget）
+    recordCollectionView(collection.id);
+
     const isOwner = !!req.user && req.user.id === collection.user_id;
     let isFavorited = false;
     if (req.user) {
@@ -403,4 +422,130 @@ async function listPublic(req, res) {
   }
 }
 
-module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, ICONS_LATERAL_SQL };
+/** GET /api/v2/app-collections/for-app/:appId —— 包含该应用的应用集（应用详情页"相关应用集"；
+ *  公开，仅非空应用集，按累计访问量取前 6，无访问量的按更新时间兜底） */
+async function listForApp(req, res) {
+  try {
+    const appId = String(req.params.appId || '').trim();
+    if (!appId || appId.length > 255) {
+      return fail(res, '应用 ID 无效', 400, 400);
+    }
+    const limit = Math.min(6, Math.max(1, parseInt(req.query.limit, 10) || 6));
+    const { rows } = await pool.query(
+      `SELECT c.id, c.name, c.description, c.updated_at,
+              u.username AS owner_username,
+              u.display_name AS owner_display_name,
+              u.avatar AS owner_avatar,
+              (SELECT COUNT(*)::int FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count,
+              COALESCE(v.total_views, 0) AS total_views,
+              ico.icons AS icons
+       FROM user_collections c
+       JOIN users u ON u.id = c.user_id
+       JOIN user_collection_apps ca ON ca.collection_id = c.id AND ca.app_id = $1
+       LEFT JOIN LATERAL (
+         SELECT SUM(v.count)::int AS total_views
+         FROM collection_view_daily v WHERE v.collection_id = c.id
+       ) v ON true
+       ${ICONS_LATERAL_SQL}
+       ORDER BY v.total_views DESC NULLS LAST, c.updated_at DESC
+       LIMIT $2`,
+      [appId, limit]
+    );
+    const list = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      description: row.description || '',
+      appCount: row.app_count,
+      icons: row.icons || [],
+      owner: {
+        username: row.owner_username,
+        displayName: row.owner_display_name || row.owner_username,
+        avatar: row.owner_avatar || null,
+      },
+      updatedAt: row.updated_at,
+    }));
+    return success(res, { list, total: list.length });
+  } catch (err) {
+    console.error('[UserCollection] listForApp error:', err.message);
+    return fail(res, '获取相关应用集失败', 500, 500);
+  }
+}
+
+/** GET /api/admin/user-collections —— 管理端：全部用户应用集（分页 + 按名称/作者搜索） */
+async function adminList(req, res) {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize, 10) || 20));
+    const keyword = String(req.query.keyword ?? '').trim();
+    const offset = (page - 1) * pageSize;
+
+    const conditions = [];
+    const params = [];
+    let idx = 1;
+    if (keyword) {
+      conditions.push(`(c.name ILIKE $${idx} OR c.description ILIKE $${idx} OR u.username ILIKE $${idx} OR u.display_name ILIKE $${idx})`);
+      params.push(`%${keyword}%`);
+      idx += 1;
+    }
+    const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+
+    const countResult = await pool.query(
+      `SELECT COUNT(*) FROM user_collections c JOIN users u ON u.id = c.user_id ${where}`,
+      params
+    );
+    const total = parseInt(countResult.rows[0].count, 10);
+
+    const { rows } = await pool.query(
+      `SELECT c.id, c.name, c.description, c.created_at, c.updated_at,
+              u.id AS owner_id, u.username AS owner_username,
+              u.display_name AS owner_display_name,
+              (SELECT COUNT(*)::int FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count
+       FROM user_collections c
+       JOIN users u ON u.id = c.user_id
+       ${where}
+       ORDER BY c.updated_at DESC
+       LIMIT $${idx} OFFSET $${idx + 1}`,
+      [...params, pageSize, offset]
+    );
+    const list = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      description: row.description || '',
+      appCount: row.app_count,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      owner: {
+        id: row.owner_id,
+        username: row.owner_username,
+        displayName: row.owner_display_name || row.owner_username,
+      },
+    }));
+    return paginate(res, list, total, page, pageSize);
+  } catch (err) {
+    console.error('[UserCollection] adminList error:', err.message);
+    return fail(res, '获取应用集列表失败', 500, 500);
+  }
+}
+
+/** DELETE /api/admin/user-collections/:id —— 管理端：删除违规应用集（成员级联清理） */
+async function adminDelete(req, res) {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id || '')) {
+      return fail(res, '应用集不存在', 404, 404);
+    }
+    const { rowCount, rows } = await pool.query(
+      'DELETE FROM user_collections WHERE id = $1 RETURNING id, name', [id]
+    );
+    if (rowCount === 0) {
+      return fail(res, '应用集不存在', 404, 404);
+    }
+    console.log(`[UserCollection] 管理员删除应用集 ${rows[0].name}(${id})，操作人：${req.user?.username || req.user?.id}`);
+    return success(res, { deleted: true, id, name: rows[0].name });
+  } catch (err) {
+    console.error('[UserCollection] adminDelete error:', err.message);
+    return fail(res, '删除应用集失败', 500, 500);
+  }
+}
+
+module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminDelete, ICONS_LATERAL_SQL };

@@ -114,6 +114,14 @@ const admin = {
     return request.delete(`/admin/comments/${id}`);
   },
 
+  // ===== 用户应用集管理 =====
+  listUserCollections(params) {
+    return request.get('/admin/user-collections', { params });
+  },
+  deleteUserCollection(id) {
+    return request.delete(`/admin/user-collections/${id}`);
+  },
+
   // ===== 敏感词管理 =====
   listSensitiveWords(params) {
     return request.get('/admin/sensitive-words', { params });

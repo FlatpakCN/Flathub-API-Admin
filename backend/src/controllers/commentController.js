@@ -340,9 +340,58 @@ async function adminDelete(req, res) {
   }
 }
 
+/** GET /api/v2/user/comments —— 我的评论列表（分页；附目标类型/名称供跳转展示） */
+async function listMine(req, res) {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const pageSize = Math.min(50, Math.max(1, parseInt(req.query.pageSize, 10) || 10));
+    const offset = (page - 1) * pageSize;
+
+    const countResult = await pool.query(
+      'SELECT COUNT(*) FROM comments WHERE user_id = $1',
+      [req.user.id]
+    );
+    const total = parseInt(countResult.rows[0].count, 10);
+
+    const { rows } = await pool.query(
+      `SELECT c.id, c.target_type, c.target_key, c.parent_id, c.content, c.status, c.created_at,
+              p.content AS parent_excerpt,
+              COALESCE(l.name_zh, o.name_en) AS app_name,
+              uc.name AS collection_name
+       FROM comments c
+       LEFT JOIN comments p ON p.id = c.parent_id
+       LEFT JOIN apps_original o ON c.target_type = 'app' AND o.app_id = c.target_key
+       LEFT JOIN apps_localized l ON c.target_type = 'app' AND l.app_id = c.target_key
+       LEFT JOIN user_collections uc ON c.target_type = 'collection' AND uc.id::text = c.target_key
+       WHERE c.user_id = $1
+       ORDER BY c.created_at DESC
+       LIMIT $2 OFFSET $3`,
+      [req.user.id, pageSize, offset]
+    );
+
+    const list = rows.map((row) => ({
+      id: row.id,
+      targetType: row.target_type,
+      targetKey: row.target_key,
+      parentId: row.parent_id,
+      content: row.content,
+      status: row.status,
+      createdAt: row.created_at,
+      // 是回复时附原评论摘要；目标名称（应用中文名 / 应用集名，目标已删则为 null）
+      parentExcerpt: row.parent_excerpt || null,
+      targetName: row.app_name || row.collection_name || null,
+    }));
+    return paginate(res, list, total, page, pageSize);
+  } catch (err) {
+    console.error('[Comment] listMine error:', err.message);
+    return fail(res, '获取我的评论失败', 500, 500);
+  }
+}
+
 module.exports = {
   listPublic,
   createPublic,
+  listMine,
   adminList,
   adminSetStatus,
   adminSetPin,

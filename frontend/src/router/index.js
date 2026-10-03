@@ -102,6 +102,12 @@ const routes = [
         meta: { title: '收藏集', icon: 'TagsOutlined' },
       },
       {
+        path: 'user-collections',
+        name: 'UserCollectionManage',
+        component: () => import('../views/UserCollectionManage.vue'),
+        meta: { title: '应用集管理', icon: 'AppstoreOutlined' },
+      },
+      {
         path: 'data-view',
         name: 'DataView',
         component: () => import('../views/DataView.vue'),

@@ -93,6 +93,12 @@ router.get('/app-collections',
   userCollectionCtrl.listPublic
 );
 
+// 包含某应用的应用集（应用详情页"相关应用集"；公开，按访问量取前 6）
+router.get('/app-collections/for-app/:appId',
+  rateLimit(60 * 1000, 60),
+  userCollectionCtrl.listForApp
+);
+
 // 我的应用集（全部需登录；创建 / 添加应用有防刷限流）
 router.get('/user/collections',
   optionalUser,
@@ -147,6 +153,13 @@ router.delete('/user/favorites/:type/:id',
   optionalUser,
   requireUser,
   userFavoriteCtrl.remove
+);
+
+// 我的评论（分页，附目标类型与名称）
+router.get('/user/comments',
+  optionalUser,
+  requireUser,
+  commentCtrl.listMine
 );
 
 // 应用搜索

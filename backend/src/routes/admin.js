@@ -19,6 +19,7 @@ const userCtrl = require('../controllers/userController');
 const backupCtrl = require('../controllers/backupController');
 const commentCtrl = require('../controllers/commentController');
 const sensitiveWordCtrl = require('../controllers/sensitiveWordController');
+const userCollectionCtrl = require('../controllers/userCollectionController');
 
 // ========== 文件上传配置（内存模式 → COS） ==========
 const storage = multer.memoryStorage();
@@ -94,6 +95,10 @@ router.get('/meta/associated-apps', requirePermission('app:list'), adminCtrl.get
 // ========== 收藏集本地化 ==========
 router.get('/collection/localized', requirePermission('collection:view'), adminCtrl.getCollectionLocalized);
 router.put('/collection/localized', requirePermission('collection:edit'), adminCtrl.updateCollectionLocalized);
+
+// ========== 用户应用集管理 ==========
+router.get('/user-collections', requirePermission('collection:view'), userCollectionCtrl.adminList);
+router.delete('/user-collections/:id', requirePermission('collection:edit'), userCollectionCtrl.adminDelete);
 
 // ========== 精选应用本地化 ==========
 router.get('/app-picks/localized', requirePermission('apppicks:view'), adminCtrl.getAppPicksLocalized);
