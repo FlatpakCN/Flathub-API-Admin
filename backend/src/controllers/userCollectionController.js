@@ -375,8 +375,10 @@ async function removeApp(req, res) {
  *  传 keyword 时按名称 / 说明模糊过滤（应用集搜索） */
 async function listPublic(req, res) {
   try {
-    const limit = Math.min(20, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    // 应用集列表页支持更多条目（上限 100）；首页专区默认 8 条
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
     const keyword = String(req.query.keyword ?? '').trim();
+    const sort = String(req.query.sort ?? '') === 'hot' ? 'hot' : 'new';
     const params = [limit];
     let keywordCond = '';
     if (keyword) {
@@ -391,13 +393,18 @@ async function listPublic(req, res) {
               u.display_name AS owner_display_name,
               u.avatar AS owner_avatar,
               (SELECT COUNT(*)::int FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count,
+              COALESCE(v.total_views, 0) AS total_views,
               ico.icons AS icons
        FROM user_collections c
        JOIN users u ON u.id = c.user_id
+       LEFT JOIN LATERAL (
+         SELECT SUM(v.count)::int AS total_views
+         FROM collection_view_daily v WHERE v.collection_id = c.id
+       ) v ON true
        ${ICONS_LATERAL_SQL}
        WHERE (SELECT COUNT(*) FROM user_collection_apps a WHERE a.collection_id = c.id) > 0
          ${keywordCond}
-       ORDER BY c.updated_at DESC
+       ORDER BY ${sort === 'hot' ? 'v.total_views DESC NULLS LAST, c.updated_at DESC' : 'c.updated_at DESC'}
        LIMIT $1`,
       keyword ? [maxRows, params[1]] : params
     );
