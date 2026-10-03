@@ -35,6 +35,10 @@
             <template #icon><tags-outlined /></template>
             收藏集
           </a-menu-item>
+          <a-menu-item key="user-collections">
+            <template #icon><appstore-outlined /></template>
+            应用集管理
+          </a-menu-item>
           <a-menu-item key="data-view">
             <template #icon><database-outlined /></template>
             数据浏览
@@ -215,6 +219,7 @@ const menuRouteMap = {
   'config-storage': 'ConfigStorage',
   'config-backup': 'ConfigBackup',
   collection: 'CollectionLocalize',
+  'user-collections': 'UserCollectionManage',
   'data-view': 'DataView',
   'app-picks': 'AppPicksLocalize',
   users: 'UserAccounts',
@@ -241,7 +246,7 @@ function syncMenuWithRoute() {
     selectedKeys.value = [];
   }
   const key = selectedKeys.value[0];
-  if (['apps', 'collection', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
+  if (['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
     openKeys.value = ['data-management'];
   } else if (['comments', 'sensitive-words'].includes(key)) {
     openKeys.value = ['comment-management'];
