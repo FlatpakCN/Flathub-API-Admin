@@ -18,7 +18,7 @@
  * GET    /api/v2/notifications              - 通知列表（回复 / @提及，含未读数）
  * GET    /api/v2/notifications/unread-count - 通知未读数
  * POST   /api/v2/notifications/read         - 通知标记已读
- * GET    /api/v2/app-collections                 - 应用集专区（首页；公开，仅非空应用集）
+ * GET    /api/v2/app-collections                 - 应用集专区（首页；公开，仅非空应用集；?keyword= 按名称/说明搜索）
  * GET    /api/v2/user/collections                - 我的应用集列表（含成员数；?contains=appId 附带包含标记）
  * POST   /api/v2/user/collections                - 创建应用集（名称可重复，id 服务端生成）
  * PATCH  /api/v2/user/collections/:id            - 更新应用集信息（name / description 至少一项）

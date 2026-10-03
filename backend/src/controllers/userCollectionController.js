@@ -352,12 +352,22 @@ async function removeApp(req, res) {
   }
 }
 
-/** GET /api/v2/app-collections —— 应用集专区（首页；公开，仅收录非空应用集，按更新时间倒序） */
+/** GET /api/v2/app-collections?keyword=xxx —— 应用集专区（首页；公开，仅收录非空应用集，按更新时间倒序）
+ *  传 keyword 时按名称 / 说明模糊过滤（应用集搜索） */
 async function listPublic(req, res) {
   try {
     const limit = Math.min(20, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    const keyword = String(req.query.keyword ?? '').trim();
+    const params = [limit];
+    let keywordCond = '';
+    if (keyword) {
+      // 搜索时不限量（上限提到 50），关键词转 LIKE 转义 %_\ 
+      params.push(`%${keyword.replace(/[\\%_]/g, (m) => `\\${m}`)}%`);
+      keywordCond = `AND (c.name ILIKE $2 OR c.description ILIKE $2)`;
+    }
+    const maxRows = keyword ? 50 : limit;
     const { rows } = await pool.query(
-      `SELECT c.id, c.name, c.updated_at,
+      `SELECT c.id, c.name, c.description, c.updated_at,
               u.username AS owner_username,
               u.display_name AS owner_display_name,
               u.avatar AS owner_avatar,
@@ -367,13 +377,15 @@ async function listPublic(req, res) {
        JOIN users u ON u.id = c.user_id
        ${ICONS_LATERAL_SQL}
        WHERE (SELECT COUNT(*) FROM user_collection_apps a WHERE a.collection_id = c.id) > 0
+         ${keywordCond}
        ORDER BY c.updated_at DESC
        LIMIT $1`,
-      [limit]
+      keyword ? [maxRows, params[1]] : params
     );
     const list = rows.map((row) => ({
       id: row.id,
       name: row.name,
+      description: row.description || '',
       appCount: row.app_count,
       // 封面：集内前 4 个可见应用的本地图标（前端 2×2 组合渲染，不足用默认图标补位）
       icons: row.icons || [],
