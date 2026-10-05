@@ -19,6 +19,7 @@
  * GET    /api/v2/notifications/unread-count - 通知未读数
  * POST   /api/v2/notifications/read         - 通知标记已读
  * GET    /api/v2/app-collections                 - 应用集专区（首页；公开，仅非空应用集；?keyword= 按名称/说明搜索）
+ * GET    /api/v2/app-collections/hot|trending    - 热门/飙升应用排行（本站访问统计）
  * GET    /api/v2/user/collections                - 我的应用集列表（含成员数；?contains=appId 附带包含标记）
  * POST   /api/v2/user/collections                - 创建应用集（名称可重复，id 服务端生成）
  * PATCH  /api/v2/user/collections/:id            - 更新应用集信息（name / description 至少一项）
@@ -91,6 +92,16 @@ router.post('/notifications/read',
 router.get('/app-collections',
   rateLimit(60 * 1000, 60),
   userCollectionCtrl.listPublic
+);
+
+// 热门 / 飙升应用排行（本站访问统计；公开，替代原 Flathub 收藏集数据源）
+router.get('/app-collections/hot',
+  rateLimit(60 * 1000, 60),
+  publicCtrl.getRankedApps
+);
+router.get('/app-collections/trending',
+  rateLimit(60 * 1000, 60),
+  publicCtrl.getRankedApps
 );
 
 // 包含某应用的应用集（应用详情页"相关应用集"；公开，按访问量取前 6）

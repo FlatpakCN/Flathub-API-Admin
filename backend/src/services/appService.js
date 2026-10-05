@@ -187,6 +187,47 @@ async function getAppViewRanking({ days = null, limit = 10 } = {}) {
 }
 
 /**
+ * 应用集卡片形态的访问排行（公共接口用：热门 = 全时段；趋势 = 近 N 天）
+ * 返回与收藏集列表一致的摘要结构（本地化名称/摘要/本地图标）
+ */
+async function getRankedAppSummaries({ days = null, limit = 10 } = {}) {
+  const ranking = await getAppViewRanking({ days, limit });
+  if (ranking.length === 0) return [];
+  const ids = ranking.map(r => r.app_id);
+  const batchSize = 500;
+  const metaMap = {};
+  for (let i = 0; i < ids.length; i += batchSize) {
+    const batch = ids.slice(i, i + batchSize);
+    const placeholders = batch.map((_, idx) => `$${i + idx + 1}`).join(',');
+    const metaRes = await pool.query(
+      `SELECT o.app_id, o.name_en, o.summary_en, o.developer_name,
+              o.metadata->>'_localLogo' AS local_logo,
+              l.name_zh, l.summary_zh, l.is_recommended
+       FROM apps_original o
+       LEFT JOIN apps_localized l ON l.app_id = o.app_id
+       WHERE o.app_id IN (${placeholders})`,
+      batch
+    );
+    for (const row of metaRes.rows) metaMap[row.app_id] = row;
+  }
+  return ranking
+    .filter(r => metaMap[r.app_id])
+    .map(r => {
+      const meta = metaMap[r.app_id];
+      return {
+        app_id: r.app_id,
+        name: meta.name_zh || meta.name_en || r.app_name || r.app_id,
+        summary: meta.summary_zh || meta.summary_en || '',
+        developer_name: meta.developer_name || '',
+        ...(meta.local_logo ? { icon: meta.local_logo } : {}),
+        ...(meta.is_recommended ? { is_recommended: true } : {}),
+        views: r.views,
+      };
+    });
+}
+
+
+/**
  * 获取应用分页列表（后台管理用）
  * @param {object} params - 查询参数
  * @returns {object} { list, total }
@@ -428,4 +469,4 @@ async function getDashboardStats() {
   };
 }
 
-module.exports = { buildAppDetail, getAppList, getDashboardStats, recordAppView, getAppViewRanking };
+module.exports = { buildAppDetail, getAppList, getDashboardStats, recordAppView, getAppViewRanking, getRankedAppSummaries };

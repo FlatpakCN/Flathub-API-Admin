@@ -4,7 +4,7 @@
  * 兼容 Flathub OpenAPI 规范
  */
 const pool = require('../config/database');
-const { buildAppDetail, recordAppView } = require('../services/appService');
+const { buildAppDetail, recordAppView, getRankedAppSummaries } = require('../services/appService');
 const { success, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
 
@@ -728,6 +728,22 @@ async function getCategoryApps(req, res) {
 
 /**
  * GET /api/v2/search
+ * GET /api/v2/app-collections/hot|trending —— 热门/飙升应用排行（本站访问统计）
+ */
+async function getRankedApps(req, res) {
+  try {
+    const kind = req.params.kind === 'trending' ? 'trending' : 'hot';
+    const limit = Math.min(24, Math.max(1, parseInt(req.query.limit, 10) || 12));
+    const days = kind === 'trending' ? 7 : null;
+    const list = await getRankedAppSummaries({ days, limit });
+    return success(res, { list, total: list.length, kind });
+  } catch (err) {
+    console.error('[Public] getRankedApps error:', err.message);
+    return fail(res, '获取排行应用失败', 500);
+  }
+}
+
+/**
  * 搜索应用列表（支持多条件筛选，返回本地化后的应用摘要列表）
  */
 async function searchApps(req, res) {
@@ -876,4 +892,4 @@ async function searchApps(req, res) {
   }
 }
 
-module.exports = { listApps, getAppDetail, getCollection, getAppOfDay, getAppsOfWeek, getCategoryList, getCategoryApps, searchApps };
+module.exports = { listApps, getAppDetail, getCollection, getAppOfDay, getAppsOfWeek, getCategoryList, getCategoryApps, searchApps, getRankedApps };
