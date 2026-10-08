@@ -389,10 +389,17 @@ async function publicList(req, res, next) {
     }
     const index = (await cosGetJson(cfg, INDEX_FILE)) || { packages: [] };
     const state = (await cnbReadJson(cfg, STATE_FILE)) || { built: {} };
+    // 仅发布已收录应用（收录 = apps_original 中 metadata._origin='builder'）；未收录的构建不对外展示
+    const enrolled = new Set(
+      (await pool.query(
+        `SELECT app_id FROM apps_original WHERE metadata->>'_origin' = 'builder'`
+      ).catch(() => ({ rows: [] }))).rows.map((r) => r.app_id)
+    );
     const dlBase = process.env.BUILDER_DL_BASE || 'https://dl.flatpak.cn';
     const apps = (index.packages || [])
       .map((p) => ({ p, b: state.built?.[p.key] }))
       .filter(({ b }) => b && (b.status === 'built' || b.status === 'tested'))
+      .filter(({ b }) => enrolled.has(b.app_id))
       .map(({ p, b }) => ({
         app_id: b.app_id,
         name: p.name,
