@@ -124,7 +124,13 @@ async function listApps(req, res, next) {
     const cfg = await loadBuilderConfig();
     checkConfig(cfg);
     const index = (await cosGetJson(cfg, INDEX_FILE)) || { packages: [] };
-    const state = (await cnbReadJson(cfg, STATE_FILE)) || { built: {}, failed: {} };
+    let state = { built: {}, failed: {} };
+    try {
+      state = (await cnbReadJson(cfg, STATE_FILE)) || state;
+    } catch (e) {
+      if (e.cnbAuthFailed) return res.status(400).json({ error: 'CNB 访问令牌已过期或无效——请到「应用构建 → 构建配置」更新令牌（当前无法读取构建状态）' });
+      throw e;
+    }
     const enrolled = new Set(
       (await pool.query(
         `SELECT app_id, metadata->>'_origin' AS origin FROM apps_original WHERE metadata->>'_origin' = 'builder'`
@@ -410,7 +416,12 @@ async function publicList(req, res, next) {
       return res.json({ apps: [] });
     }
     const index = (await cosGetJson(cfg, INDEX_FILE)) || { packages: [] };
-    const state = (await cnbReadJson(cfg, STATE_FILE)) || { built: {} };
+    let state = { built: {} };
+    try {
+      state = (await cnbReadJson(cfg, STATE_FILE)) || state;
+    } catch (e) {
+      console.error('[builder/publicList] 读取 state 失败（令牌过期？）:', e.cnbAuthFailed ? 'CNB 令牌失效' : e.message);
+    }
     // 仅发布已收录应用（收录 = apps_original 中 metadata._origin='builder'）；未收录的构建不对外展示
     const enrolled = new Set(
       (await pool.query(
