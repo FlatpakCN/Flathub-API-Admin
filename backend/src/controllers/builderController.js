@@ -236,6 +236,16 @@ async function syncFlatpakref(req, res, next) {
 // ── 自建应用收录与字段管理（写入 apps_original/apps_localized，metadata._origin='builder'）
 // 收录后自动获得：公共目录/搜索/点击统计/分类/应用集/收藏 全套能力；字段补充在「构建管理」页内完成
 
+/**
+ * categories 归一为字符串数组（分类查询按 jsonb 数组展开，存标量会让分类页 500）：
+ * 数组 → 滤掉非字符串/空项；字符串 → 按逗号/分号拆分；其余 → null（COALESCE 不动已有值）
+ */
+function normalizeCategories(c) {
+  if (Array.isArray(c)) return c.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
+  if (typeof c === 'string' && c.trim()) return c.split(/[,;，；]/).map((s) => s.trim()).filter(Boolean);
+  return null;
+}
+
 async function upsertBuilderApp(cfg, b, fields = {}) {
   const meta = {
     _origin: 'builder',
@@ -256,7 +266,7 @@ async function upsertBuilderApp(cfg, b, fields = {}) {
        synced_at = NOW()`,
     [b.app_id, fields.name_en || null, fields.summary_en || null,
      fields.description_en || null,
-     JSON.stringify(fields.categories || null),
+     JSON.stringify(normalizeCategories(fields.categories)),
      JSON.stringify(meta)]
   );
   await pool.query(
@@ -267,7 +277,7 @@ async function upsertBuilderApp(cfg, b, fields = {}) {
        summary_zh    = COALESCE(EXCLUDED.summary_zh, apps_localized.summary_zh),
        categories_zh = COALESCE(EXCLUDED.categories_zh, apps_localized.categories_zh)`,
     [b.app_id, fields.name_zh || null, fields.summary_zh || null,
-     JSON.stringify(fields.categories || null)]
+     JSON.stringify(normalizeCategories(fields.categories))]
   );
 }
 

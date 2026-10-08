@@ -177,6 +177,33 @@ async function initDatabase() {
     if (!e.message.includes('does not exist')) console.error('[DBInit] 清洗 api_cache 关键词缓存失败:', e.message);
   }
 
+  // 2f. 迁移：规整 categories 非法值（幂等）
+  // 分类查询用 jsonb_array_elements_text 展开 apps_original.categories / apps_localized.categories_zh，
+  // 任何一行存了字符串标量（历史收录写入）都会让全部分类页/搜索 500。
+  // 字符串标量包成单元素数组，其余非数组值重置为空数组。
+  try {
+    const catResult = await pool.query(`
+      UPDATE apps_original
+      SET categories = CASE WHEN jsonb_typeof(categories) = 'string'
+        THEN jsonb_build_array(categories) ELSE '[]'::jsonb END
+      WHERE categories IS NOT NULL AND jsonb_typeof(categories) <> 'array'
+    `);
+    if (catResult.rowCount > 0) {
+      console.log(`[DBInit] 已规整 ${catResult.rowCount} 个应用的非法 categories 值`);
+    }
+    const catZhResult = await pool.query(`
+      UPDATE apps_localized
+      SET categories_zh = CASE WHEN jsonb_typeof(categories_zh) = 'string'
+        THEN jsonb_build_array(categories_zh) ELSE '[]'::jsonb END
+      WHERE categories_zh IS NOT NULL AND jsonb_typeof(categories_zh) <> 'array'
+    `);
+    if (catZhResult.rowCount > 0) {
+      console.log(`[DBInit] 已规整 ${catZhResult.rowCount} 个应用的非法 categories_zh 值`);
+    }
+  } catch (e) {
+    if (!e.message.includes('does not exist')) console.error('[DBInit] 规整 categories 失败:', e.message);
+  }
+
   // 3. 同步日志表
   await pool.query(`
     CREATE TABLE IF NOT EXISTS sync_logs (

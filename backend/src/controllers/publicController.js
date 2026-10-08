@@ -652,10 +652,14 @@ async function getCategoryApps(req, res) {
     const offset = (page - 1) * hitsPerPage;
 
     // 排除隐藏应用 + 按分类匹配
+    // jsonb_typeof 防御：个别行 categories 非 jsonb 数组（历史脏数据）时按无分类处理，
+    // 避免 jsonb_array_elements_text 展开标量报错拖垮全部分类页
     const baseCondition = `
       (l.is_hidden IS NULL OR l.is_hidden = false)
       AND EXISTS (
-        SELECT 1 FROM jsonb_array_elements_text(o.categories) AS cat
+        SELECT 1 FROM jsonb_array_elements_text(
+          CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END
+        ) AS cat
         WHERE cat ILIKE $1
       )
     `;
@@ -779,9 +783,9 @@ async function searchApps(req, res) {
       idx++;
     }
 
-    // 分类筛选
+    // 分类筛选（jsonb_typeof 防御脏数据，同 getCategoryApps）
     if (category) {
-      conditions.push(`EXISTS (SELECT 1 FROM jsonb_array_elements_text(o.categories) AS cat WHERE cat ILIKE $${idx})`);
+      conditions.push(`EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END) AS cat WHERE cat ILIKE $${idx})`);
       values.push(`%${category}%`);
       idx++;
     }

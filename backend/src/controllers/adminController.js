@@ -916,7 +916,9 @@ async function getMetaAssociatedApps(req, res) {
       countQuery = `
         SELECT COUNT(*) FROM apps_original o
         WHERE EXISTS (
-          SELECT 1 FROM jsonb_array_elements_text(o.categories) AS cat
+          SELECT 1 FROM jsonb_array_elements_text(
+            CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END
+          ) AS cat
           WHERE cat ILIKE $1
         )
       `;
@@ -926,7 +928,9 @@ async function getMetaAssociatedApps(req, res) {
         FROM apps_original o
         LEFT JOIN apps_localized l ON o.app_id = l.app_id
         WHERE EXISTS (
-          SELECT 1 FROM jsonb_array_elements_text(o.categories) AS cat
+          SELECT 1 FROM jsonb_array_elements_text(
+            CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END
+          ) AS cat
           WHERE cat ILIKE $1
         )
         ORDER BY o.name_en
