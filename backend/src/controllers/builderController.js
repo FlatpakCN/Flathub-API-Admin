@@ -408,6 +408,79 @@ async function uploadScreenshots(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// POST /admin/builder/presign {filename, size} —— 签发 COS 预签名直传凭证
+// 浏览器拿凭证后直连 COS PUT（大包流量不过服务器）
+async function presign(req, res, next) {
+  try {
+    const cfg = checkConfig(await loadBuilderConfig());
+    const filename = String(req.body?.filename || '');
+    const size = Number(req.body?.size || 0);
+    if (!filename || !/^[A-Za-z0-9@._+-]+$/.test(filename)) {
+      return res.status(400).json({ error: '文件名仅限字母数字及 ._-+（不支持中文/空格）' });
+    }
+    if (!/\.(deb|rpm|appimage)$/i.test(filename)) {
+      return res.status(400).json({ error: '仅支持 .deb / .rpm / .AppImage' });
+    }
+    if (size <= 0 || size > 2 * 1024 * 1024 * 1024) {
+      return res.status(400).json({ error: '文件大小超出限制（≤2GB）' });
+    }
+    const probe = probeFromFilename(filename);
+    const key = `packages/${probe.name}/${probe.version}/${filename}`;
+    const url = await new Promise((resolve, reject) => {
+      pkgCos(cfg).getObjectUrl({
+        ...pkgBucket(cfg),
+        Key: key,
+        Sign: true,
+        Method: 'PUT',
+        Expires: 3600,
+        Headers: { 'Content-Length': String(size) },
+      }, (err, data) => (err ? reject(err) : resolve(data.Url)));
+    });
+    res.json({
+      key, upload_url: url, expires_in: 3600,
+      probe: { name: probe.name, version: probe.version, arch: probe.arch, format: probe.format },
+    });
+  } catch (e) { next(e); }
+}
+
+// POST /admin/builder/finalize {key, filename, size} —— 直传完成后的记账：
+// 校验对象真实存在 → 更新 INDEX → 触发流水线（与中转上传完全同一终态）
+async function finalizeUpload(req, res, next) {
+  try {
+    const cfg = checkConfig(await loadBuilderConfig());
+    const key_path = String(req.body?.key || '');
+    const filename = String(req.body?.filename || '');
+    const size = Number(req.body?.size || 0);
+    const note = String(req.body?.note || '');
+    if (!key_path.startsWith('packages/') || key_path.includes('..')) {
+      return res.status(400).json({ error: '非法对象路径' });
+    }
+    // 校验对象确实已上传（HEAD）
+    const exists = await new Promise((resolve) => {
+      pkgCos(cfg).headObject({ ...pkgBucket(cfg), Key: key_path }, (err) => resolve(!err));
+    });
+    if (!exists) return res.status(400).json({ error: 'COS 上未找到该对象（直传未完成？）' });
+    const probe = probeFromFilename(filename || key_path.split('/').pop());
+    const bkey = `${probe.name}@${probe.version}+${probe.format}+${probe.arch}`;
+    const index = (await cosGetJson(cfg, INDEX_FILE)) || { rev: 0, packages: [] };
+    index.rev = (index.rev || 0) + 1;
+    index.updated_at = new Date().toISOString();
+    index.packages = (index.packages || []).filter((p) => p.key !== bkey);
+    index.packages.push({
+      key: bkey, name: probe.name, version: probe.version, arch: probe.arch,
+      format: probe.format, sha256: 'pending', size, path: key_path,
+      uploaded_at: index.updated_at, uploaded_by: req.user?.username || 'admin',
+      note,
+    });
+    await cosPutJson(cfg, INDEX_FILE, index);
+    const trigger = await cnbTrigger(cfg, bkey, false);
+    res.json({
+      message: trigger.ok ? `直传完成，${trigger.message}` : `直传完成，但触发失败: ${trigger.message}`,
+      key: bkey, cos_path: key_path, index_rev: index.rev, trigger_ok: trigger.ok,
+    });
+  } catch (e) { next(e); }
+}
+
 // GET /api/v2/builder/apps —— 公开：tested 应用列表（供 apps.flatpak.cn 前台展示）
 async function publicList(req, res, next) {
   try {
@@ -452,4 +525,5 @@ async function publicList(req, res, next) {
 module.exports = {
   getConfig, saveConfig, upload, listApps, rebuild, getLog, getManifest,
   publicList, publicFlatpakref, syncFlatpakref, enroll, getFields, saveFields, uploadScreenshots,
+  presign, finalizeUpload,
 };

@@ -96,13 +96,22 @@ async function doUpload() {
   percent.value = 0;
   result.value = null;
   try {
-    const { data } = await builder.upload(file.value, note.value, (p) => (percent.value = p));
+    // ① 预签名（服务器只出凭证，不过流量）
+    const { data: ps } = await builder.presign(file.value.name, file.value.size);
+    // ② 浏览器直连 COS 上传
+    await builder.directPut(ps.upload_url, file.value, (p) => (percent.value = p));
+    percent.value = 100;
+    // ③ 记账 + 触发流水线（与中转上传同终态）
+    const { data } = await builder.finalizeUpload({
+      key: ps.key, filename: file.value.name, size: file.value.size, note: note.value,
+    });
     result.value = data;
     message.success(data.trigger_ok ? '上传并触发成功' : '上传成功，但触发失败');
     file.value = null;
     note.value = '';
   } catch (e) {
-    message.error(`上传失败: ${e.response?.data?.error || e.message}`);
+    const detail = e.response?.data?.error || e.response?.data?.Message || e.message;
+    message.error(`上传失败: ${detail}`);
   } finally {
     uploading.value = false;
   }

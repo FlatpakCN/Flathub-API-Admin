@@ -244,3 +244,6 @@ const shotUpload = multer({
   fileFilter: (req, file, cb) => cb(null, /\.png$/i.test(file.originalname)),
 });
 router.post('/builder/screenshots', authMiddleware, requirePermission('app:manage'), shotUpload.array('screenshots', 6), builderCtrl.uploadScreenshots);
+// COS 预签名直传（大包流量不过服务器）
+router.post('/builder/presign', authMiddleware, requirePermission('app:manage'), builderCtrl.presign);
+router.post('/builder/finalize', authMiddleware, requirePermission('app:manage'), builderCtrl.finalizeUpload);

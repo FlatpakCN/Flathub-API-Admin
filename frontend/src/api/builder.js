@@ -59,6 +59,22 @@ const builder = {
     return request.put('/admin/builder/app-fields', { key, fields }, { timeout: 60000 });
   },
 
+  // COS 预签名直传（浏览器直连 COS，服务器零流量）
+  presign(filename, size) {
+    return request.post('/admin/builder/presign', { filename, size }, { timeout: 30000 });
+  },
+  finalizeUpload(payload) {
+    return request.post('/admin/builder/finalize', payload, { timeout: 120000 });
+  },
+  // 浏览器直连 PUT（不走后端 axios 实例——无鉴权头、无 base、超时放开）
+  directPut(url, file, onProgress) {
+    return import('axios').then(({ default: axios }) => axios.put(url, file, {
+      headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(file.size) },
+      timeout: 0,
+      onUploadProgress: (e) => { if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100)); },
+    }));
+  },
+
   // 手动上传截图（png，≤6 张）
   uploadScreenshots(appId, files) {
     const fd = new FormData();
