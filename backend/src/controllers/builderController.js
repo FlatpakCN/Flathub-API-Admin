@@ -362,7 +362,8 @@ function cosHead(cfg, key) {
 
 async function pipelineScreenshots(cfg, app_id) {
   const found = [];
-  for (let i = 1; i <= 3; i++) {
+  // 探测 1..6：流水线冒烟图(-1) + 后台手动上传的其余 5 张都在 dl 桶同一路径
+  for (let i = 1; i <= 6; i++) {
     const key = `screenshots/${app_id}-${i}.png`;
     if (await cosHead(cfg, key)) {
       found.push(`https://dl.flatpak.cn/screenshots/${app_id}-${i}.png`);

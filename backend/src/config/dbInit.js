@@ -204,6 +204,27 @@ async function initDatabase() {
     if (!e.message.includes('does not exist')) console.error('[DBInit] 规整 categories 失败:', e.message);
   }
 
+  // 2g. 迁移：自建应用截图回填 metadata._localScreenshots（幂等）
+  // 详情接口（appService.buildAppDetail）只读 metadata._localScreenshots，而旧版 saveFields
+  // 只写 screenshots 列 —— 已保存的截图不出现在详情页；启动时把列值回填进 metadata。
+  // 仅限自建应用（metadata._origin='builder'）：镜像应用的 screenshots 列是 Flathub 原图，刻意不对外。
+  try {
+    const shotResult = await pool.query(`
+      UPDATE apps_original
+      SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('_localScreenshots', screenshots),
+          synced_at = NOW()
+      WHERE metadata->>'_origin' = 'builder'
+        AND NOT (metadata ? '_localScreenshots')
+        AND jsonb_typeof(screenshots) = 'array'
+        AND jsonb_array_length(screenshots) > 0
+    `);
+    if (shotResult.rowCount > 0) {
+      console.log(`[DBInit] 已回填 ${shotResult.rowCount} 个自建应用的截图到 metadata._localScreenshots`);
+    }
+  } catch (e) {
+    if (!e.message.includes('does not exist')) console.error('[DBInit] 回填自建应用截图失败:', e.message);
+  }
+
   // 3. 同步日志表
   await pool.query(`
     CREATE TABLE IF NOT EXISTS sync_logs (
