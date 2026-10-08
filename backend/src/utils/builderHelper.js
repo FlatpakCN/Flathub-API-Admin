@@ -87,21 +87,34 @@ function cnbAuthUrl(cfg) {
   return cfg.cnb_repo.replace('https://', `https://cnb:${cfg.cnb_token}@`);
 }
 
-/** 读取仓库内 JSON 文件（raw，带令牌） */
+/** 读取仓库内 JSON 文件（git 传输，带令牌）
+ * 注：CNB 的 /-/raw/ HTTP 端点不支持 Git 令牌认证（一律 400/404），
+ *     故用浅克隆缓存 + git fetch + git show 读取——与 cnbTrigger 同一认证通道
+ */
 function cnbReadJson(cfg, file) {
   return new Promise((resolve) => {
-    const url = `${cfg.cnb_repo.replace('.git', '')}/-/raw/${cfg.cnb_branch || 'main'}/${file}`;
-    const { request } = require('https');
-    const mod = url.startsWith('https') ? require('https') : require('http');
-    const req = mod.get(url, { headers: { Authorization: `Bearer ${cfg.cnb_token}` } }, (res) => {
-      let body = '';
-      res.on('data', (c) => (body += c));
-      res.on('end', () => {
-        if (res.statusCode !== 200) return resolve(null);
-        try { resolve(JSON.parse(body)); } catch { resolve(null); }
-      });
-    });
-    req.on('error', () => resolve(null));
+    try {
+      const branch = cfg.cnb_branch || 'main';
+      const h = require('crypto').createHash('md5').update(cfg.cnb_repo).digest('hex').slice(0, 12);
+      const dir = path.join(os.tmpdir(), `cnb-read-${h}`);
+      const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+      if (fs.existsSync(path.join(dir, '.git'))) {
+        try {
+          execSync(`git fetch origin ${branch}`, { cwd: dir, stdio: 'pipe', timeout: 30000, env });
+        } catch { /* 网络失败时退回本地缓存（上一次 fetch 的 origin/<branch>） */ }
+      } else {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.mkdirSync(dir, { recursive: true });
+        execSync(`git clone --depth 1 -b ${branch} ${JSON.stringify(cnbAuthUrl(cfg))} .`,
+          { cwd: dir, stdio: 'pipe', timeout: 60000, env });
+      }
+      const out = execSync(`git show origin/${branch}:${JSON.stringify(file)}`,
+        { cwd: dir, stdio: 'pipe', timeout: 15000, env });
+      resolve(JSON.parse(out.toString('utf-8')));
+    } catch (e) {
+      console.error('[builder] cnbReadJson 失败:', String(e.message).slice(0, 200));
+      resolve(null);
+    }
   });
 }
 
