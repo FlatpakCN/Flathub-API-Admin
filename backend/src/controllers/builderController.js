@@ -124,6 +124,11 @@ async function listApps(req, res, next) {
     checkConfig(cfg);
     const index = (await cosGetJson(cfg, INDEX_FILE)) || { packages: [] };
     const state = (await cnbReadJson(cfg, STATE_FILE)) || { built: {}, failed: {} };
+    const enrolled = new Set(
+      (await pool.query(
+        `SELECT app_id, metadata->>'_origin' AS origin FROM apps_original WHERE metadata->>'_origin' = 'builder'`
+      ).catch(() => ({ rows: [] }))).rows.map((r) => r.app_id)
+    );
     const apps = (index.packages || []).map((p) => {
       const built = state.built?.[p.key];
       const failed = state.failed?.[p.key];
@@ -138,6 +143,7 @@ async function listApps(req, res, next) {
         built_at: built?.built_at || null,
         fail_reason: failed?.reason || null,
         fail_attempts: failed?.attempts || 0,
+        enrolled: built ? enrolled.has(built.app_id) : false,
       };
     });
     res.json({ apps, index_rev: index.rev || 0 });
@@ -225,6 +231,89 @@ async function syncFlatpakref(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// ── 自建应用收录与字段管理（写入 apps_original/apps_localized，metadata._origin='builder'）
+// 收录后自动获得：公共目录/搜索/点击统计/分类/应用集/收藏 全套能力；字段补充在「构建管理」页内完成
+
+async function upsertBuilderApp(cfg, b, fields = {}) {
+  const meta = {
+    _origin: 'builder',
+    _build_key: b.build_key || null,
+    _build_smoke: b.smoke || null,
+    _localLogo: `https://dl.flatpak.cn/icons/${b.app_id}.png`,
+  };
+  await pool.query(
+    `INSERT INTO apps_original
+       (app_id, name_en, summary_en, description_en, categories, metadata, type)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, 'desktop-application')
+     ON CONFLICT (app_id) DO UPDATE SET
+       metadata  = apps_original.metadata || EXCLUDED.metadata,
+       name_en        = COALESCE(EXCLUDED.name_en, apps_original.name_en),
+       summary_en     = COALESCE(EXCLUDED.summary_en, apps_original.summary_en),
+       description_en = COALESCE(EXCLUDED.description_en, apps_original.description_en),
+       categories     = COALESCE(EXCLUDED.categories, apps_original.categories),
+       synced_at = NOW()`,
+    [b.app_id, fields.name_en || null, fields.summary_en || null,
+     fields.description_en || null,
+     JSON.stringify(fields.categories || null),
+     JSON.stringify(meta)]
+  );
+  await pool.query(
+    `INSERT INTO apps_localized (app_id, name_zh, summary_zh, categories_zh)
+     VALUES ($1, $2, $3, $4::jsonb)
+     ON CONFLICT (app_id) DO UPDATE SET
+       name_zh       = COALESCE(EXCLUDED.name_zh, apps_localized.name_zh),
+       summary_zh    = COALESCE(EXCLUDED.summary_zh, apps_localized.summary_zh),
+       categories_zh = COALESCE(EXCLUDED.categories_zh, apps_localized.categories_zh)`,
+    [b.app_id, fields.name_zh || null, fields.summary_zh || null,
+     JSON.stringify(fields.categories || null)]
+  );
+}
+
+// POST /admin/builder/enroll {key, fields?} —— 收录（幂等，重复调用安全）
+async function enroll(req, res, next) {
+  try {
+    const cfg = checkConfig(await loadBuilderConfig());
+    const { key, fields: fieldsRaw } = req.body || {};
+    if (!key || !/^[A-Za-z0-9@._+-]+$/.test(key)) return res.status(400).json({ error: '无效的 key' });
+    const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
+    if (!built?.app_id) return res.status(404).json({ error: '该构建尚未产出 manifest（status=manifest/tested 才可收录）' });
+    const fields = fieldsRaw && typeof fieldsRaw === 'object' ? fieldsRaw : {};
+    await upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields);
+    res.json({ message: `已收录 ${built.app_id} 到应用库`, app_id: built.app_id });
+  } catch (e) { next(e); }
+}
+
+// GET /admin/builder/app-fields?key= —— 读已收录字段（编辑表单回填）
+async function getFields(req, res, next) {
+  try {
+    const key = String(req.query.key || '');
+    const cfg = await loadBuilderConfig();
+    const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
+    if (!built?.app_id) return res.status(404).json({ error: '未收录' });
+    const { rows } = await pool.query(
+      `SELECT o.name_en, o.summary_en, o.description_en, o.categories,
+              l.name_zh, l.summary_zh, l.categories_zh
+       FROM apps_original o LEFT JOIN apps_localized l ON o.app_id = l.app_id
+       WHERE o.app_id = $1`, [built.app_id]);
+    res.json({ app_id: built.app_id, fields: rows[0] || {} });
+  } catch (e) { next(e); }
+}
+
+// PUT /admin/builder/app-fields {key, fields:{name_zh,name_en,summary_zh,summary_en,description_en,categories[]}}
+// 未收录则自动收录
+async function saveFields(req, res, next) {
+  try {
+    const cfg = checkConfig(await loadBuilderConfig());
+    const { key } = req.body || {};
+    const fields = (req.body || {}).fields || {};
+    if (!key || !/^[A-Za-z0-9@._+-]+$/.test(key)) return res.status(400).json({ error: '无效的 key' });
+    const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
+    if (!built?.app_id) return res.status(404).json({ error: '该 key 无构建记录' });
+    await upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields);
+    res.json({ message: `字段已保存（${built.app_id}）` });
+  } catch (e) { next(e); }
+}
+
 // GET /api/v2/builder/apps —— 公开：tested 应用列表（供 apps.flatpak.cn 前台展示）
 async function publicList(req, res, next) {
   try {
@@ -255,5 +344,5 @@ async function publicList(req, res, next) {
 
 module.exports = {
   getConfig, saveConfig, upload, listApps, rebuild, getLog, getManifest,
-  publicList, publicFlatpakref, syncFlatpakref,
+  publicList, publicFlatpakref, syncFlatpakref, enroll, getFields, saveFields,
 };

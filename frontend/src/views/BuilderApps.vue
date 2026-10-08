@@ -45,6 +45,12 @@
               size="small"
               @click="showManifest(record)"
             >manifest</a-button>
+            <a-button
+              v-if="record.app_id"
+              size="small"
+              :type="record.enrolled ? 'default' : 'primary'"
+              @click="openFields(record)"
+            >{{ record.enrolled ? '字段' : '收录' }}</a-button>
           </a-space>
         </template>
       </template>
@@ -56,6 +62,28 @@
       <pre v-else-if="logText" style="white-space: pre-wrap; font-size: 12px; max-height: 70vh; overflow: auto; background: #fafafa; padding: 12px">{{ logText }}</pre>
       <a-empty v-else description="暂无构建日志（构建成功且无失败时可能未产生日志）" />
     </a-drawer>
+
+    <!-- 收录 / 字段编辑弹窗 -->
+    <a-modal v-model:open="fldOpen" :title="fldTitle" width="640px" :confirm-loading="fldSaving" @ok="saveFields">
+      <a-form layout="vertical">
+        <a-row :gutter="12">
+          <a-col :span="12"><a-form-item label="名称（中文）"><a-input v-model:value="fld.name_zh" placeholder="微信" /></a-form-item></a-col>
+          <a-col :span="12"><a-form-item label="名称（英文）"><a-input v-model:value="fld.name_en" placeholder="WeChat" /></a-form-item></a-col>
+        </a-row>
+        <a-form-item label="摘要（一句话介绍）"><a-input v-model:value="fld.summary_zh" /></a-form-item>
+        <a-form-item label="详细描述"><a-textarea v-model:value="fld.description_en" :rows="4" placeholder="应用详细介绍（支持纯文本）" /></a-form-item>
+        <a-form-item label="分类">
+          <a-select v-model:value="fld.categories" mode="multiple" placeholder="选择分类（可多选）"
+            :options="CATEGORY_OPTIONS" />
+        </a-form-item>
+        <a-alert v-if="fldIcon" type="info" style="margin-bottom: 12px">
+          <template #message><img :src="fldIcon" style="height: 32px; vertical-align: middle" /> 图标已从流水线自动上传</template>
+        </a-alert>
+      </a-form>
+      <p style="color: #999; font-size: 12px">
+        收录后应用进入公共目录，自动获得：点击统计 · 分类 · 应用集 · 收藏 · 搜索。之后可随时回此弹窗修改。
+      </p>
+    </a-modal>
 
     <!-- manifest 弹窗 -->
     <a-modal v-model:open="mfOpen" :title="`归档 manifest · ${mfKey}`" width="780px" :footer="null">
@@ -79,7 +107,14 @@ const logOpen = ref(false);
 const logKey = ref('');
 const logText = ref('');
 const logLoading = ref(false);
-const mfOpen = ref(false);
+const fldOpen = ref(false);
+const fldTitle = ref('');
+const fldSaving = ref(false);
+const fld = ref({ name_zh: '', name_en: '', summary_zh: '', description_en: '', categories: [] });
+const fldRecord = ref(null);
+const CATEGORY_OPTIONS = ['AudioVideo', 'Development', 'Education', 'Game', 'Graphics',
+  'Network', 'Office', 'Science', 'System', 'Utility', 'Productivity'].map((c) => ({ value: c, label: c }));
+const fldIcon = computed(() => (fldRecord.value?.app_id ? `https://dl.flatpak.cn/icons/${fldRecord.value.app_id}.png` : ''));
 const mfKey = ref('');
 const mfText = ref('');
 const mfLoading = ref(false);
@@ -170,6 +205,43 @@ async function showManifest(record) {
     mfOpen.value = false;
   } finally {
     mfLoading.value = false;
+  }
+}
+
+const CATEGORY_KEYS = ['AudioVideo', 'Development', 'Education', 'Game', 'Graphics',
+  'Network', 'Office', 'Science', 'System', 'Utility', 'Productivity'];
+
+async function openFields(record) {
+  fldRecord.value = record;
+  fldTitle.value = record.enrolled
+    ? `补充字段 · ${record.app_id}`
+    : `收录到应用库 · ${record.app_id}`;
+  fld.value = { name_zh: '', name_en: record.name || '', summary_zh: '', description_en: '', categories: [] };
+  fldOpen.value = true;
+  if (record.enrolled) {
+    try {
+      const { data } = await builder.getFields(record.key);
+      const f = data.fields || {};
+      fld.value = {
+        name_zh: f.name_zh || '', name_en: f.name_en || record.name || '',
+        summary_zh: f.summary_zh || '', description_en: f.description_en || '',
+        categories: f.categories_zh || f.categories || [],
+      };
+    } catch { /* 首次编辑无数据 */ }
+  }
+}
+
+async function saveFields() {
+  fldSaving.value = true;
+  try {
+    await builder.saveFields(fldRecord.value.key, { fields: fld.value });
+    message.success(fldRecord.value.enrolled ? '字段已保存' : '已收录到应用库');
+    fldOpen.value = false;
+    load();
+  } catch (e) {
+    message.error(`保存失败: ${e.response?.data?.error || e.message}`);
+  } finally {
+    fldSaving.value = false;
   }
 }
 

@@ -232,3 +232,6 @@ router.post('/builder/rebuild', authMiddleware, requirePermission('app:manage'),
 router.get('/builder/logs', authMiddleware, requirePermission('log:view'), builderCtrl.getLog);
 router.get('/builder/manifest', authMiddleware, requirePermission('app:list'), builderCtrl.getManifest);
 router.post('/builder/sync-flatpakref', authMiddleware, requirePermission('app:manage'), builderCtrl.syncFlatpakref);
+router.post('/builder/enroll', authMiddleware, requirePermission('app:manage'), builderCtrl.enroll);
+router.get('/builder/app-fields', authMiddleware, requirePermission('app:list'), builderCtrl.getFields);
+router.put('/builder/app-fields', authMiddleware, requirePermission('app:manage'), builderCtrl.saveFields);

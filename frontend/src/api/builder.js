@@ -45,6 +45,19 @@ const builder = {
   getManifest(key) {
     return request.get(`/admin/builder/manifest`, { params: { key }, timeout: 60000 });
   },
+
+  // 收录到应用库（幂等）
+  enroll(key, fields) {
+    return request.post('/admin/builder/enroll', { key, fields }, { timeout: 60000 });
+  },
+
+  // 字段读写
+  getFields(key) {
+    return request.get('/admin/builder/app-fields', { params: { key }, timeout: 60000 });
+  },
+  saveFields(key, fields) {
+    return request.put('/admin/builder/app-fields', { key, fields }, { timeout: 60000 });
+  },
 };
 
 export default builder;
