@@ -184,6 +184,47 @@ async function getManifest(req, res, next) {
   } catch (e) { next(e); }
 }
 
+const FLATPAKREF_DIR = path.resolve(__dirname, '../../uploads/builder-flatpakref');
+const FLATPAKREF_KEY = (app_id) => `repo/appstream/${app_id}.flatpakref`;
+
+// GET /api/v2/builder/flatpakref/:app_id —— 公开：实时代理 COS 中的 flatpakref（下载）
+async function publicFlatpakref(req, res, next) {
+  try {
+    const app_id = String(req.params.app_id || '');
+    if (!/^[A-Za-z0-9._-]+$/.test(app_id)) return res.status(400).json({ error: '无效 app_id' });
+    const cfg = await loadBuilderConfig();
+    if (!cfg.cos_secret_id || !cfg.bucket_pkgstore) {
+      return res.status(404).json({ error: '构建服务未配置' });
+    }
+    const text = await cosGetText(cfg, FLATPAKREF_KEY(app_id));
+    if (!text) return res.status(404).json({ error: 'flatpakref 不存在（应用未构建或未发布）' });
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="${app_id}.flatpakref"`);
+    res.set('Cache-Control', 'public, max-age=300');
+    res.send(text);
+  } catch (e) { next(e); }
+}
+
+// POST /admin/builder/sync-flatpakref —— 管理：把 COS 中全部 flatpakref 同步落盘到
+// uploads/builder-flatpakref/（静态目录，域名就绪前后台都能稳定服务）
+async function syncFlatpakref(req, res, next) {
+  try {
+    const cfg = await loadBuilderConfig();
+    checkConfig(cfg);
+    const state = (await cnbReadJson(cfg, STATE_FILE)) || { built: {} };
+    fs.mkdirSync(FLATPAKREF_DIR, { recursive: true });
+    const synced = [];
+    for (const [key, v] of Object.entries(state.built || {})) {
+      if (!v.app_id || !['built', 'tested'].includes(v.status)) continue;
+      const text = await cosGetText(cfg, FLATPAKREF_KEY(v.app_id));
+      if (!text) continue;
+      fs.writeFileSync(path.join(FLATPAKREF_DIR, `${v.app_id}.flatpakref`), text);
+      synced.push(v.app_id);
+    }
+    res.json({ message: `已同步 ${synced.length} 个 flatpakref`, apps: synced });
+  } catch (e) { next(e); }
+}
+
 // GET /api/v2/builder/apps —— 公开：tested 应用列表（供 apps.flatpak.cn 前台展示）
 async function publicList(req, res, next) {
   try {
@@ -206,11 +247,13 @@ async function publicList(req, res, next) {
         built_at: b.built_at || null,
         smoke: b.smoke || null,
         flatpakref_url: base + '/repo/appstream/' + b.app_id + '.flatpakref',
+        flatpakref_local_url: '/uploads/builder-flatpakref/' + b.app_id + '.flatpakref',
       }));
     res.json({ apps, updated_at: new Date().toISOString() });
   } catch (e) { next(e); }
 }
 
 module.exports = {
-  getConfig, saveConfig, upload, listApps, rebuild, getLog, getManifest, publicList,
+  getConfig, saveConfig, upload, listApps, rebuild, getLog, getManifest,
+  publicList, publicFlatpakref, syncFlatpakref,
 };

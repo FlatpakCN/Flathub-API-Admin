@@ -231,3 +231,4 @@ router.get('/builder/apps', authMiddleware, requirePermission('app:list'), build
 router.post('/builder/rebuild', authMiddleware, requirePermission('app:manage'), builderCtrl.rebuild);
 router.get('/builder/logs', authMiddleware, requirePermission('log:view'), builderCtrl.getLog);
 router.get('/builder/manifest', authMiddleware, requirePermission('app:list'), builderCtrl.getManifest);
+router.post('/builder/sync-flatpakref', authMiddleware, requirePermission('app:manage'), builderCtrl.syncFlatpakref);

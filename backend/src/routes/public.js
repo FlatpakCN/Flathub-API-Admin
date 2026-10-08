@@ -202,3 +202,4 @@ module.exports = router;
 
 // ========== 应用构建公开接口（apps.flatpak.cn 前台消费）==========
 router.get('/builder/apps', builderCtrl.publicList);
+router.get('/builder/flatpakref/:app_id', builderCtrl.publicFlatpakref);
