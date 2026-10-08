@@ -13,7 +13,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const COS = require('cos-nodejs-sdk-v5');
-const { pool } = require('../config/database');
+const pool = require('../config/database');
+const { AppError } = require('./errorHandler');
 
 const ENV_KEYS = {
   cos_secret_id: 'BUILDER_COS_SECRET_ID',
@@ -50,9 +51,8 @@ function checkConfig(cfg) {
   const need = ['cos_secret_id', 'cos_secret_key', 'cos_region', 'bucket_pkgstore', 'cnb_repo', 'cnb_token'];
   const missing = need.filter((k) => !cfg[k]);
   if (missing.length) {
-    const e = new Error(`应用构建配置缺失: ${missing.join(', ')}（请在「应用构建 → 构建配置」中填写）`);
-    e.status = 400;
-    throw e;
+    // AppError 才能被 globalErrorHandler 按自定义状态码处理；普通 Error 会被兜底成 500
+    throw new AppError(`应用构建配置缺失: ${missing.join(', ')}（请在「应用构建 → 构建配置」中填写）`, 400, 400);
   }
   return cfg;
 }

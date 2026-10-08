@@ -9,7 +9,8 @@ const {
   loadBuilderConfig, checkConfig, pkgCos, pkgBucket,
   cosGetJson, cosPutJson, cosGetText, cnbReadJson, cnbTrigger,
 } = require('../utils/builderHelper');
-const { pool } = require('../config/database');
+const pool = require('../config/database');
+const { success, fail } = require('../utils/response');
 
 const STATE_FILE = 'state.json';
 const INDEX_FILE = 'INDEX.json';
@@ -38,7 +39,7 @@ async function getConfig(req, res, next) {
     const masked = { ...cfg };
     if (masked.cos_secret_key) masked.cos_secret_key = masked.cos_secret_key.slice(0, 4) + '****';
     if (masked.cnb_token) masked.cnb_token = masked.cnb_token.slice(0, 4) + '****';
-    res.json({
+    success(res, {
       config: masked,
       ready: !!(cfg.cos_secret_id && cfg.cos_secret_key && cfg.cos_region
         && cfg.bucket_pkgstore && cfg.cnb_repo && cfg.cnb_token),
@@ -58,21 +59,21 @@ async function saveConfig(req, res, next) {
       if (incoming[k] && !String(incoming[k]).includes('****')) merged[k] = incoming[k];
     }
     if (merged.cos_secret_key && merged.cos_secret_key.includes('****')) {
-      return res.status(400).json({ error: '密钥为脱敏占位符且原值缺失，请重新输入完整密钥' });
+      return fail(res, '密钥为脱敏占位符且原值缺失，请重新输入完整密钥', 400, 400);
     }
     await pool.query(
       `INSERT INTO system_config (key, value, remark) VALUES ('builder_config', $1, '应用构建（pkg2flatpak 流水线）独立配置')
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       [JSON.stringify(merged)]
     );
-    res.json({ message: '已保存。注意：环境变量 BUILDER_* 优先于本配置' });
+    success(res, null, '已保存。注意：环境变量 BUILDER_* 优先于本配置');
   } catch (e) { next(e); }
 }
 
 // POST /builder/upload —— 上传包 → COS pkg-store → 更新 INDEX → 触发流水线
 async function upload(req, res, next) {
   try {
-    if (!req.file) return res.status(400).json({ error: '未收到文件' });
+    if (!req.file) return fail(res, '未收到文件', 400, 400);
     const cfg = checkConfig(await loadBuilderConfig());
     const probe = probeFromFilename(req.file.originalname);
     const key = `${probe.name}@${probe.version}+${probe.format}+${probe.arch}`;
@@ -109,11 +110,11 @@ async function upload(req, res, next) {
 
     // 触发流水线
     const trigger = await cnbTrigger(cfg, key, false);
-    res.json({
-      message: trigger.ok ? `上传成功，${trigger.message}` : `上传成功，但触发失败: ${trigger.message}`,
-      key, cos_path: cosPath, size: req.file.size,
+    const msg = trigger.ok ? `上传成功，${trigger.message}` : `上传成功，但触发失败: ${trigger.message}`;
+    success(res, {
+      message: msg, key, cos_path: cosPath, size: req.file.size,
       index_rev: index.rev, trigger_ok: trigger.ok,
-    });
+    }, msg);
   } catch (e) { next(e); }
 }
 
@@ -146,7 +147,7 @@ async function listApps(req, res, next) {
         enrolled: built ? enrolled.has(built.app_id) : false,
       };
     });
-    res.json({ apps, index_rev: index.rev || 0 });
+    success(res, { apps, index_rev: index.rev || 0 });
   } catch (e) { next(e); }
 }
 
@@ -156,10 +157,11 @@ async function rebuild(req, res, next) {
     const cfg = checkConfig(await loadBuilderConfig());
     const { key } = req.body || {};
     if (!key || !/^[A-Za-z0-9@._+-]+$/.test(key)) {
-      return res.status(400).json({ error: '无效的 key' });
+      return fail(res, '无效的 key', 400, 400);
     }
     const r = await cnbTrigger(cfg, key, true);
-    res.status(r.ok ? 200 : 500).json(r);
+    if (r.ok) success(res, r);
+    else fail(res, r.message, 500, -1);
   } catch (e) { next(e); }
 }
 
@@ -169,9 +171,9 @@ async function getLog(req, res, next) {
     const cfg = await loadBuilderConfig();
     checkConfig(cfg);
     const key = String(req.query.key || '');
-    if (!/^[A-Za-z0-9@._+-]+$/.test(key)) return res.status(400).json({ error: '无效的 key' });
+    if (!/^[A-Za-z0-9@._+-]+$/.test(key)) return fail(res, '无效的 key', 400, 400);
     const text = await cosGetText(cfg, `logs/${key}.log`);
-    res.json({ exists: !!text, log: text || '' });
+    success(res, { exists: !!text, log: text || '' });
   } catch (e) { next(e); }
 }
 
@@ -183,10 +185,10 @@ async function getManifest(req, res, next) {
     const { key } = req.query;
     const state = (await cnbReadJson(cfg, STATE_FILE)) || {};
     const mf = state.built?.[key]?.manifest;
-    if (!mf) return res.status(404).json({ error: '该构建尚无归档 manifest' });
+    if (!mf) return fail(res, '该构建尚无归档 manifest', 404, 404);
     const content = await cnbReadJson(cfg, mf);
-    if (!content) return res.status(404).json({ error: 'manifest 读取失败' });
-    res.json({ path: mf, manifest: content });
+    if (!content) return fail(res, 'manifest 读取失败', 404, 404);
+    success(res, { path: mf, manifest: content });
   } catch (e) { next(e); }
 }
 
@@ -227,7 +229,7 @@ async function syncFlatpakref(req, res, next) {
       fs.writeFileSync(path.join(FLATPAKREF_DIR, `${v.app_id}.flatpakref`), text);
       synced.push(v.app_id);
     }
-    res.json({ message: `已同步 ${synced.length} 个 flatpakref`, apps: synced });
+    success(res, { apps: synced }, `已同步 ${synced.length} 个 flatpakref`);
   } catch (e) { next(e); }
 }
 
@@ -274,12 +276,12 @@ async function enroll(req, res, next) {
   try {
     const cfg = checkConfig(await loadBuilderConfig());
     const { key, fields: fieldsRaw } = req.body || {};
-    if (!key || !/^[A-Za-z0-9@._+-]+$/.test(key)) return res.status(400).json({ error: '无效的 key' });
+    if (!key || !/^[A-Za-z0-9@._+-]+$/.test(key)) return fail(res, '无效的 key', 400, 400);
     const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
-    if (!built?.app_id) return res.status(404).json({ error: '该构建尚未产出 manifest（status=manifest/tested 才可收录）' });
+    if (!built?.app_id) return fail(res, '该构建尚未产出 manifest（status=manifest/tested 才可收录）', 404, 404);
     const fields = fieldsRaw && typeof fieldsRaw === 'object' ? fieldsRaw : {};
     await upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields);
-    res.json({ message: `已收录 ${built.app_id} 到应用库`, app_id: built.app_id });
+    success(res, { app_id: built.app_id }, `已收录 ${built.app_id} 到应用库`);
   } catch (e) { next(e); }
 }
 
@@ -289,14 +291,14 @@ async function getFields(req, res, next) {
     const key = String(req.query.key || '');
     const cfg = await loadBuilderConfig();
     const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
-    if (!built?.app_id) return res.status(404).json({ error: '未收录' });
+    if (!built?.app_id) return fail(res, '未收录', 404, 404);
     const { rows } = await pool.query(
       `SELECT o.name_en, o.summary_en, o.description_en, o.categories, o.screenshots,
               l.name_zh, l.summary_zh, l.categories_zh
        FROM apps_original o LEFT JOIN apps_localized l ON o.app_id = l.app_id
        WHERE o.app_id = $1`, [built.app_id]);
     const pipeline_shots = await pipelineScreenshots(cfg, built.app_id);
-    res.json({
+    success(res, {
       app_id: built.app_id,
       fields: rows[0] || {},
       pipeline_screenshots: pipeline_shots,
@@ -312,9 +314,9 @@ async function saveFields(req, res, next) {
     const cfg = checkConfig(await loadBuilderConfig());
     const { key } = req.body || {};
     const fields = (req.body || {}).fields || {};
-    if (!key || !/^[A-Za-z0-9@._+-]+$/.test(key)) return res.status(400).json({ error: '无效的 key' });
+    if (!key || !/^[A-Za-z0-9@._+-]+$/.test(key)) return fail(res, '无效的 key', 400, 400);
     const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
-    if (!built?.app_id) return res.status(404).json({ error: '该 key 无构建记录' });
+    if (!built?.app_id) return fail(res, '该 key 无构建记录', 404, 404);
     await upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields);
     if (Array.isArray(fields.screenshots) && fields.screenshots.length) {
       const shots = fields.screenshots.slice(0, 6).map((src, i) => ({
@@ -327,7 +329,7 @@ async function saveFields(req, res, next) {
         [JSON.stringify(shots), built.app_id]
       );
     }
-    res.json({ message: `字段已保存（${built.app_id}）` });
+    success(res, null, `字段已保存（${built.app_id}）`);
   } catch (e) { next(e); }
 }
 
@@ -353,8 +355,8 @@ async function uploadScreenshots(req, res, next) {
   try {
     const cfg = checkConfig(await loadBuilderConfig());
     const app_id = String(req.body?.app_id || '');
-    if (!/^[A-Za-z0-9._-]+$/.test(app_id)) return res.status(400).json({ error: '无效 app_id' });
-    if (!req.files?.length) return res.status(400).json({ error: '未收到截图文件' });
+    if (!/^[A-Za-z0-9._-]+$/.test(app_id)) return fail(res, '无效 app_id', 400, 400);
+    if (!req.files?.length) return fail(res, '未收到截图文件', 400, 400);
     const urls = [];
     let n = 1;
     const existing = [];
@@ -374,7 +376,7 @@ async function uploadScreenshots(req, res, next) {
       existing.push(n);
       n++;
     }
-    res.json({ message: `已上传 ${urls.length} 张截图`, urls });
+    success(res, { urls }, `已上传 ${urls.length} 张截图`);
   } catch (e) { next(e); }
 }
 

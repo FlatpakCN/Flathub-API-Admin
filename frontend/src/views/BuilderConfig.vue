@@ -61,8 +61,8 @@ async function load() {
 async function save() {
   saving.value = true;
   try {
-    const { data } = await builder.saveConfig({ ...form.value });
-    message.success(data.message || '已保存');
+    const res = await builder.saveConfig({ ...form.value });
+    message.success(res.message || '已保存');
     await load();
   } catch (e) {
     message.error(e.response?.data?.error || `保存失败: ${e.message}`);
