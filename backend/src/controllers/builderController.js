@@ -184,6 +184,33 @@ async function getManifest(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// GET /api/v2/builder/apps —— 公开：tested 应用列表（供 apps.flatpak.cn 前台展示）
+async function publicList(req, res, next) {
+  try {
+    const cfg = await loadBuilderConfig();
+    if (!cfg.cos_secret_id || !cfg.bucket_pkgstore || !cfg.cnb_repo) {
+      return res.json({ apps: [] });
+    }
+    const index = (await cosGetJson(cfg, INDEX_FILE)) || { packages: [] };
+    const state = (await cnbReadJson(cfg, STATE_FILE)) || { built: {} };
+    const base = process.env.BUILDER_REPO_PUBLIC_URL || 'https://dl.flatpak.cn/repo';
+    const apps = (index.packages || [])
+      .map((p) => ({ p, b: state.built?.[p.key] }))
+      .filter(({ b }) => b && (b.status === 'built' || b.status === 'tested'))
+      .map(({ p, b }) => ({
+        app_id: b.app_id,
+        name: p.name,
+        version: p.version,
+        arch: p.arch,
+        format: p.format,
+        built_at: b.built_at || null,
+        smoke: b.smoke || null,
+        flatpakref_url: base + '/repo/appstream/' + b.app_id + '.flatpakref',
+      }));
+    res.json({ apps, updated_at: new Date().toISOString() });
+  } catch (e) { next(e); }
+}
+
 module.exports = {
-  getConfig, saveConfig, upload, listApps, rebuild, getLog, getManifest,
+  getConfig, saveConfig, upload, listApps, rebuild, getLog, getManifest, publicList,
 };

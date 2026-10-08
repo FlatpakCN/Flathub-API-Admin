@@ -34,6 +34,7 @@
  */
 const express = require('express');
 const router = express.Router();
+const builderCtrl = require('../controllers/builderController');
 const publicCtrl = require('../controllers/publicController');
 const sessionCtrl = require('../controllers/sessionController');
 const commentCtrl = require('../controllers/commentController');
@@ -198,3 +199,6 @@ router.get('/app-picks/app-of-the-week', publicCtrl.getAppsOfWeek);
 router.get('/app-picks/app-of-the-week/:date', publicCtrl.getAppsOfWeek);
 
 module.exports = router;
+
+// ========== 应用构建公开接口（apps.flatpak.cn 前台消费）==========
+router.get('/builder/apps', builderCtrl.publicList);
