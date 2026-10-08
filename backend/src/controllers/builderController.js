@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const {
-  loadBuilderConfig, checkConfig, pkgCos, pkgBucket,
+  loadBuilderConfig, checkConfig, pkgCos, pkgBucket, dlBucket,
   cosGetJson, cosPutJson, cosGetText, cnbReadJson, cnbTrigger,
 } = require('../utils/builderHelper');
 const pool = require('../config/database');
@@ -54,7 +54,7 @@ async function saveConfig(req, res, next) {
     const current = await loadBuilderConfig();
     const merged = { ...current };
     for (const k of ['cos_secret_id', 'cos_secret_key', 'cos_region', 'bucket_pkgstore',
-      'cnb_repo', 'cnb_token', 'cnb_branch']) {
+      'bucket_dl', 'cnb_repo', 'cnb_token', 'cnb_branch']) {
       // 脱敏值（含 ****）不覆盖原值
       if (incoming[k] && !String(incoming[k]).includes('****')) merged[k] = incoming[k];
     }
@@ -328,24 +328,35 @@ async function saveFields(req, res, next) {
     const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
     if (!built?.app_id) return fail(res, '该 key 无构建记录', 404, 404);
     await upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields);
-    if (Array.isArray(fields.screenshots) && fields.screenshots.length) {
-      const shots = fields.screenshots.slice(0, 6).map((src, i) => ({
-        sizes: [{ src, scale: '1x', width: '1280', height: '720' }],
-        caption: fields.screenshot_captions?.[i] || '',
-        default: i === 0,
-      }));
+    // screenshots 为弹窗提交的完整列表（已存 + 流水线 + 新传）；空数组 = 清空
+    if (Array.isArray(fields.screenshots)) {
+      const shots = fields.screenshots
+        .filter((src) => typeof src === 'string' && src)
+        .slice(0, 6)
+        .map((src, i) => ({
+          sizes: [{ src, scale: '1x', width: '1280', height: '720' }],
+          caption: fields.screenshot_captions?.[i] || '',
+          default: i === 0,
+        }));
+      // 详情接口（appService.buildAppDetail）只读 metadata._localScreenshots，
+      // screenshots 列仅供弹窗回填 —— 两处必须同步写入
       await pool.query(
-        `UPDATE apps_original SET screenshots = $1::jsonb, synced_at = NOW() WHERE app_id = $2`,
-        [JSON.stringify(shots), built.app_id]
+        `UPDATE apps_original
+            SET screenshots = $1::jsonb,
+                metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
+                synced_at = NOW()
+          WHERE app_id = $3`,
+        [JSON.stringify(shots), JSON.stringify({ _localScreenshots: shots }), built.app_id]
       );
     }
     success(res, null, `字段已保存（${built.app_id}）`);
   } catch (e) { next(e); }
 }
 
+// 截图探测：自建应用截图统一存 dl 桶（流水线冒烟截图 / 后台手动上传同一路径）
 function cosHead(cfg, key) {
   return new Promise((resolve) => {
-    pkgCos(cfg).headObject({ ...pkgBucket(cfg), Key: key }, (err) => resolve(!err));
+    pkgCos(cfg).headObject({ ...dlBucket(cfg), Key: key }, (err) => resolve(!err));
   });
 }
 
@@ -378,7 +389,7 @@ async function uploadScreenshots(req, res, next) {
       if (n > 6) break;
       const Key = `screenshots/${app_id}-${n}.png`;
       await new Promise((resolve, reject) => {
-        pkgCos(cfg).putObject({ ...pkgBucket(cfg), Key, Body: fs.readFileSync(file.path) },
+        pkgCos(cfg).putObject({ ...dlBucket(cfg), Key, Body: fs.readFileSync(file.path), ACL: 'public-read' },
           (err) => (err ? reject(err) : resolve()));
       });
       fs.unlink(file.path, () => {});

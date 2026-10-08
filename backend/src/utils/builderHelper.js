@@ -6,6 +6,7 @@
  * 字段：
  *   cos_secret_id / cos_secret_key / cos_region   流水线专用 COS 密钥（pkg-store 等三桶所在账号）
  *   bucket_pkgstore                               源包桶（pkg-store-<appid>）
+ *   bucket_dl                                     dl.flatpak.cn 源站桶（自建应用图标/截图，公有读；缺省用默认桶）
  *   cnb_repo / cnb_token / cnb_branch             触发流水线的 git 仓库与令牌
  */
 const { execSync, exec } = require('child_process');
@@ -21,6 +22,7 @@ const ENV_KEYS = {
   cos_secret_key: 'BUILDER_COS_SECRET_KEY',
   cos_region: 'BUILDER_COS_REGION',
   bucket_pkgstore: 'BUILDER_COS_BUCKET_PKGSTORE',
+  bucket_dl: 'BUILDER_COS_BUCKET_DL',
   cnb_repo: 'BUILDER_CNB_REPO',
   cnb_token: 'BUILDER_CNB_TOKEN',
   cnb_branch: 'BUILDER_CNB_BRANCH',
@@ -65,6 +67,8 @@ function pkgCos(cfg) {
 }
 
 const pkgBucket = (cfg) => ({ Bucket: cfg.bucket_pkgstore, Region: cfg.cos_region });
+// dl.flatpak.cn 源站桶（对外公有读）：自建应用图标/截图展示
+const dlBucket = (cfg) => ({ Bucket: cfg.bucket_dl || 'flatpak-dl-1255401881', Region: cfg.cos_region });
 
 function cosGetJson(cfg, key) {
   return new Promise((resolve) => {
@@ -163,6 +167,6 @@ function execAsync(cmd, cwd) {
 }
 
 module.exports = {
-  loadBuilderConfig, checkConfig, pkgCos, pkgBucket,
+  loadBuilderConfig, checkConfig, pkgCos, pkgBucket, dlBucket,
   cosGetJson, cosPutJson, cosGetText, cnbReadJson, cnbTrigger, cnbAuthUrl, execAsync,
 };
