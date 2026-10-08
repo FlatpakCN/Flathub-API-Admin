@@ -234,7 +234,7 @@ async function publicList(req, res, next) {
     }
     const index = (await cosGetJson(cfg, INDEX_FILE)) || { packages: [] };
     const state = (await cnbReadJson(cfg, STATE_FILE)) || { built: {} };
-    const base = process.env.BUILDER_REPO_PUBLIC_URL || 'https://dl.flatpak.cn/repo';
+    const dlBase = process.env.BUILDER_DL_BASE || 'https://dl.flatpak.cn';
     const apps = (index.packages || [])
       .map((p) => ({ p, b: state.built?.[p.key] }))
       .filter(({ b }) => b && (b.status === 'built' || b.status === 'tested'))
@@ -246,7 +246,7 @@ async function publicList(req, res, next) {
         format: p.format,
         built_at: b.built_at || null,
         smoke: b.smoke || null,
-        flatpakref_url: base + '/repo/appstream/' + b.app_id + '.flatpakref',
+        flatpakref_url: dlBase + '/flatpakref/' + b.app_id + '.flatpakref',
         flatpakref_local_url: '/uploads/builder-flatpakref/' + b.app_id + '.flatpakref',
       }));
     res.json({ apps, updated_at: new Date().toISOString() });
