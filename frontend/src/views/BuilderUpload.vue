@@ -110,8 +110,8 @@ async function doUpload() {
     file.value = null;
     note.value = '';
   } catch (e) {
-    const detail = e.response?.data?.error || e.response?.data?.message || e.response?.data?.Message || e.message;
-    message.error(`上传失败: ${detail}`);
+    const detail = builder.parseCosError(e);
+    message.error(`上传失败: ${detail}`, 8);
   } finally {
     uploading.value = false;
   }

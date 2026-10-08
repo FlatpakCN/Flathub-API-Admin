@@ -68,11 +68,18 @@ const builder = {
   },
   // 浏览器直连 PUT（不走后端 axios 实例——无鉴权头、无 base、超时放开）
   directPut(url, file, onProgress) {
+    // Content-Length 由浏览器自动管理（禁手动设置，否则与预签名不符）
     return import('axios').then(({ default: axios }) => axios.put(url, file, {
-      headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(file.size) },
+      headers: { 'Content-Type': 'application/octet-stream' },
       timeout: 0,
       onUploadProgress: (e) => { if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100)); },
     }));
+  },
+  // COS 错误是 XML 体，解析出 <Message>/<Code> 给用户可读信息
+  parseCosError(e) {
+    const raw = typeof e?.response?.data === 'string' ? e.response.data : '';
+    const pick = (tag) => (raw.match(new RegExp('<' + tag + '>([^<]*)</' + tag + '>')) || [])[1];
+    return pick('Message') || pick('Code') || e?.response?.data?.error || e?.response?.data?.message || e?.message;
   },
 
   // 手动上传截图（png，≤6 张）

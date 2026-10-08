@@ -433,7 +433,8 @@ async function presign(req, res, next) {
         Sign: true,
         Method: 'PUT',
         Expires: 3600,
-        Headers: { 'Content-Length': String(size) },
+        // 注意：不要把 Content-Length 放进签名——浏览器 XHR 禁止手动设置该头（自动管理），
+        // 签名含它必然 403 SignatureDoesNotMatch（实测）
       }, (err, data) => (err ? reject(err) : resolve(data.Url)));
     });
     res.json({
