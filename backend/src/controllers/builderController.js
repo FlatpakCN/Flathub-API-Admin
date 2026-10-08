@@ -128,7 +128,7 @@ async function listApps(req, res, next) {
     try {
       state = (await cnbReadJson(cfg, STATE_FILE)) || state;
     } catch (e) {
-      if (e.cnbAuthFailed) return res.status(400).json({ error: 'CNB 访问令牌已过期或无效——请到「应用构建 → 构建配置」更新令牌（当前无法读取构建状态）' });
+      if (e.cnbAuthFailed) return res.status(400).json({ error, message: 'CNB 访问令牌已过期或无效——请到「应用构建 → 构建配置」更新令牌（当前无法读取构建状态）' });
       throw e;
     }
     const enrolled = new Set(
@@ -205,13 +205,13 @@ const FLATPAKREF_KEY = (app_id) => `repo/appstream/${app_id}.flatpakref`;
 async function publicFlatpakref(req, res, next) {
   try {
     const app_id = String(req.params.app_id || '');
-    if (!/^[A-Za-z0-9._-]+$/.test(app_id)) return res.status(400).json({ error: '无效 app_id' });
+    if (!/^[A-Za-z0-9._-]+$/.test(app_id)) return res.status(400).json({ error, message: '无效 app_id' });
     const cfg = await loadBuilderConfig();
     if (!cfg.cos_secret_id || !cfg.bucket_pkgstore) {
-      return res.status(404).json({ error: '构建服务未配置' });
+      return res.status(404).json({ error, message: '构建服务未配置' });
     }
     const text = await cosGetText(cfg, FLATPAKREF_KEY(app_id));
-    if (!text) return res.status(404).json({ error: 'flatpakref 不存在（应用未构建或未发布）' });
+    if (!text) return res.status(404).json({ error, message: 'flatpakref 不存在（应用未构建或未发布）' });
     res.set('Content-Type', 'text/plain; charset=utf-8');
     res.set('Content-Disposition', `attachment; filename="${app_id}.flatpakref"`);
     res.set('Cache-Control', 'public, max-age=300');
@@ -416,13 +416,13 @@ async function presign(req, res, next) {
     const filename = String(req.body?.filename || '');
     const size = Number(req.body?.size || 0);
     if (!filename || !/^[A-Za-z0-9@._+-]+$/.test(filename)) {
-      return res.status(400).json({ error: '文件名仅限字母数字及 ._-+（不支持中文/空格）' });
+      return res.status(400).json({ error, message: '文件名仅限字母数字及 ._-+（不支持中文/空格）' });
     }
     if (!/\.(deb|rpm|appimage)$/i.test(filename)) {
-      return res.status(400).json({ error: '仅支持 .deb / .rpm / .AppImage' });
+      return res.status(400).json({ error, message: '仅支持 .deb / .rpm / .AppImage' });
     }
     if (size <= 0 || size > 2 * 1024 * 1024 * 1024) {
-      return res.status(400).json({ error: '文件大小超出限制（≤2GB）' });
+      return res.status(400).json({ error, message: '文件大小超出限制（≤2GB）' });
     }
     const probe = probeFromFilename(filename);
     const key = `packages/${probe.name}/${probe.version}/${filename}`;
@@ -453,13 +453,13 @@ async function finalizeUpload(req, res, next) {
     const size = Number(req.body?.size || 0);
     const note = String(req.body?.note || '');
     if (!key_path.startsWith('packages/') || key_path.includes('..')) {
-      return res.status(400).json({ error: '非法对象路径' });
+      return res.status(400).json({ error, message: '非法对象路径' });
     }
     // 校验对象确实已上传（HEAD）
     const exists = await new Promise((resolve) => {
       pkgCos(cfg).headObject({ ...pkgBucket(cfg), Key: key_path }, (err) => resolve(!err));
     });
-    if (!exists) return res.status(400).json({ error: 'COS 上未找到该对象（直传未完成？）' });
+    if (!exists) return res.status(400).json({ error, message: 'COS 上未找到该对象（直传未完成？）' });
     const probe = probeFromFilename(filename || key_path.split('/').pop());
     const bkey = `${probe.name}@${probe.version}+${probe.format}+${probe.arch}`;
     const index = (await cosGetJson(cfg, INDEX_FILE)) || { rev: 0, packages: [] };

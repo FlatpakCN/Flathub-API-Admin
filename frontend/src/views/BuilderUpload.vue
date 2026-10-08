@@ -110,7 +110,7 @@ async function doUpload() {
     file.value = null;
     note.value = '';
   } catch (e) {
-    const detail = e.response?.data?.error || e.response?.data?.Message || e.message;
+    const detail = e.response?.data?.error || e.response?.data?.message || e.response?.data?.Message || e.message;
     message.error(`上传失败: ${detail}`);
   } finally {
     uploading.value = false;
