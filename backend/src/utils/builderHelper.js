@@ -116,6 +116,11 @@ function cnbReadJson(cfg, file) {
         { cwd: dir, stdio: 'pipe', timeout: 15000, env });
       resolve(JSON.parse(out.toString('utf-8')));
     } catch (e) {
+      // 令牌失效是最高频故障：明确标记，控制器据此提示
+      const msg = String(e.stderr || e.message || '');
+      if (/Credentials have Expired|Authentication failed|HTTP 401|access denied/i.test(msg)) {
+        e.cnbAuthFailed = true;
+      }
       console.error('[builder] cnbReadJson 失败:', String(e.message).slice(0, 200));
       resolve(null);
     }
