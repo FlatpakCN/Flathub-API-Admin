@@ -1,0 +1,189 @@
+/**
+ * 应用构建控制器 —— pkg2flatpak 流水线的后台管理
+ * 上传包到流水线专用 COS（pkg-store）、触发/重建流水线、查看构建状态与日志
+ * 配置独立管理（builder_config），与镜像存储 cos_config / AI 配置完全隔离
+ */
+const fs = require('fs');
+const path = require('path');
+const {
+  loadBuilderConfig, checkConfig, pkgCos, pkgBucket,
+  cosGetJson, cosPutJson, cosGetText, cnbReadJson, cnbTrigger,
+} = require('../utils/builderHelper');
+const { pool } = require('../config/database');
+
+const STATE_FILE = 'state.json';
+const INDEX_FILE = 'INDEX.json';
+
+// 文件名约定探测（与 pkgctl 同构；真实元数据由流水线内 extract_meta 校正）
+function probeFromFilename(filename) {
+  const base = path.basename(filename);
+  let m = base.match(/^(.+?)[-_]([0-9][^-]*?)[-_.](amd64|x86_64|aarch64|arm64|x86)\.(deb|rpm|AppImage)$/i);
+  if (m) {
+    const archMap = { amd64: 'x86_64', x86: 'x86_64', x86_64: 'x86_64', aarch64: 'aarch64', arm64: 'aarch64' };
+    return { name: m[1].toLowerCase(), version: m[2], arch: archMap[m[3].toLowerCase()], format: m[4].toLowerCase() === 'appimage' ? 'appimage' : m[4].toLowerCase() };
+  }
+  m = base.match(/^(.+?)[-_]v?([0-9][^-]*?)\.(deb|rpm|AppImage)$/i);
+  if (m) {
+    return { name: m[1].toLowerCase(), version: m[2], arch: 'x86_64', format: m[3].toLowerCase() === 'appimage' ? 'appimage' : m[3].toLowerCase() };
+  }
+  const ext = base.toLowerCase().endsWith('.appimage') ? 'appimage'
+    : base.toLowerCase().endsWith('.deb') ? 'deb' : 'rpm';
+  return { name: base.replace(/\.[^.]+$/, '').toLowerCase(), version: '0.0.0', arch: 'x86_64', format: ext };
+}
+
+// GET /builder/config —— 读取配置（密钥脱敏）
+async function getConfig(req, res, next) {
+  try {
+    const cfg = await loadBuilderConfig();
+    const masked = { ...cfg };
+    if (masked.cos_secret_key) masked.cos_secret_key = masked.cos_secret_key.slice(0, 4) + '****';
+    if (masked.cnb_token) masked.cnb_token = masked.cnb_token.slice(0, 4) + '****';
+    res.json({
+      config: masked,
+      ready: !!(cfg.cos_secret_id && cfg.cos_secret_key && cfg.cos_region
+        && cfg.bucket_pkgstore && cfg.cnb_repo && cfg.cnb_token),
+    });
+  } catch (e) { next(e); }
+}
+
+// PUT /builder/config —— 保存到 system_config（builder_config，独立键）
+async function saveConfig(req, res, next) {
+  try {
+    const incoming = req.body || {};
+    const current = await loadBuilderConfig();
+    const merged = { ...current };
+    for (const k of ['cos_secret_id', 'cos_secret_key', 'cos_region', 'bucket_pkgstore',
+      'cnb_repo', 'cnb_token', 'cnb_branch']) {
+      // 脱敏值（含 ****）不覆盖原值
+      if (incoming[k] && !String(incoming[k]).includes('****')) merged[k] = incoming[k];
+    }
+    if (merged.cos_secret_key && merged.cos_secret_key.includes('****')) {
+      return res.status(400).json({ error: '密钥为脱敏占位符且原值缺失，请重新输入完整密钥' });
+    }
+    await pool.query(
+      `INSERT INTO system_config (key, value, remark) VALUES ('builder_config', $1, '应用构建（pkg2flatpak 流水线）独立配置')
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify(merged)]
+    );
+    res.json({ message: '已保存。注意：环境变量 BUILDER_* 优先于本配置' });
+  } catch (e) { next(e); }
+}
+
+// POST /builder/upload —— 上传包 → COS pkg-store → 更新 INDEX → 触发流水线
+async function upload(req, res, next) {
+  try {
+    if (!req.file) return res.status(400).json({ error: '未收到文件' });
+    const cfg = checkConfig(await loadBuilderConfig());
+    const probe = probeFromFilename(req.file.originalname);
+    const key = `${probe.name}@${probe.version}+${probe.format}+${probe.arch}`;
+    const cosPath = `packages/${probe.name}/${probe.version}/${path.basename(req.file.originalname)}`;
+
+    // 大文件分片上传（multer 已落盘到临时目录）
+    await new Promise((resolve, reject) => {
+      pkgCos(cfg).sliceUploadFile({
+        ...pkgBucket(cfg),
+        Key: cosPath,
+        FilePath: req.file.path,
+        SliceSize: 8 * 1024 * 1024,
+        onProgress: (d) => {
+          if (d.percent && Math.floor(d.percent) % 25 === 0) {
+            console.log(`[builder] 上传 ${req.file.originalname}: ${Math.floor(d.percent)}%`);
+          }
+        },
+      }, (err) => (err ? reject(err) : resolve()));
+    });
+    fs.unlink(req.file.path, () => {});
+
+    // INDEX.json 读改写（单管理员场景，简单锁：读→并→写）
+    const index = (await cosGetJson(cfg, INDEX_FILE)) || { rev: 0, packages: [] };
+    index.rev = (index.rev || 0) + 1;
+    index.updated_at = new Date().toISOString();
+    index.packages = (index.packages || []).filter((p) => p.key !== key);
+    index.packages.push({
+      key, name: probe.name, version: probe.version, arch: probe.arch,
+      format: probe.format, sha256: 'pending', size: req.file.size, path: cosPath,
+      uploaded_at: index.updated_at, uploaded_by: req.user?.username || 'admin',
+      note: req.body?.note || '',
+    });
+    await cosPutJson(cfg, INDEX_FILE, index);
+
+    // 触发流水线
+    const trigger = await cnbTrigger(cfg, key, false);
+    res.json({
+      message: trigger.ok ? `上传成功，${trigger.message}` : `上传成功，但触发失败: ${trigger.message}`,
+      key, cos_path: cosPath, size: req.file.size,
+      index_rev: index.rev, trigger_ok: trigger.ok,
+    });
+  } catch (e) { next(e); }
+}
+
+// GET /builder/apps —— INDEX × state 合并视图
+async function listApps(req, res, next) {
+  try {
+    const cfg = await loadBuilderConfig();
+    checkConfig(cfg);
+    const index = (await cosGetJson(cfg, INDEX_FILE)) || { packages: [] };
+    const state = (await cnbReadJson(cfg, STATE_FILE)) || { built: {}, failed: {} };
+    const apps = (index.packages || []).map((p) => {
+      const built = state.built?.[p.key];
+      const failed = state.failed?.[p.key];
+      return {
+        key: p.key, name: p.name, version: p.version, arch: p.arch, format: p.format,
+        path: p.path, size: p.size, uploaded_at: p.uploaded_at, uploaded_by: p.uploaded_by,
+        status: built ? built.status || 'built'
+          : failed ? 'failed' : 'pending',
+        smoke: built?.smoke || null,
+        app_id: built?.app_id || null,
+        manifest: built?.manifest || null,
+        built_at: built?.built_at || null,
+        fail_reason: failed?.reason || null,
+        fail_attempts: failed?.attempts || 0,
+      };
+    });
+    res.json({ apps, index_rev: index.rev || 0 });
+  } catch (e) { next(e); }
+}
+
+// POST /builder/rebuild { key }
+async function rebuild(req, res, next) {
+  try {
+    const cfg = checkConfig(await loadBuilderConfig());
+    const { key } = req.body || {};
+    if (!key || !/^[A-Za-z0-9@._+-]+$/.test(key)) {
+      return res.status(400).json({ error: '无效的 key' });
+    }
+    const r = await cnbTrigger(cfg, key, true);
+    res.status(r.ok ? 200 : 500).json(r);
+  } catch (e) { next(e); }
+}
+
+// GET /builder/logs?key=... —— 构建日志（COS logs/<key>.log）
+async function getLog(req, res, next) {
+  try {
+    const cfg = await loadBuilderConfig();
+    checkConfig(cfg);
+    const key = String(req.query.key || '');
+    if (!/^[A-Za-z0-9@._+-]+$/.test(key)) return res.status(400).json({ error: '无效的 key' });
+    const text = await cosGetText(cfg, `logs/${key}.log`);
+    res.json({ exists: !!text, log: text || '' });
+  } catch (e) { next(e); }
+}
+
+// GET /builder/manifest?key=... —— 已归档 manifest 内容
+async function getManifest(req, res, next) {
+  try {
+    const cfg = await loadBuilderConfig();
+    checkConfig(cfg);
+    const { key } = req.query;
+    const state = (await cnbReadJson(cfg, STATE_FILE)) || {};
+    const mf = state.built?.[key]?.manifest;
+    if (!mf) return res.status(404).json({ error: '该构建尚无归档 manifest' });
+    const content = await cnbReadJson(cfg, mf);
+    if (!content) return res.status(404).json({ error: 'manifest 读取失败' });
+    res.json({ path: mf, manifest: content });
+  } catch (e) { next(e); }
+}
+
+module.exports = {
+  getConfig, saveConfig, upload, listApps, rebuild, getLog, getManifest,
+};

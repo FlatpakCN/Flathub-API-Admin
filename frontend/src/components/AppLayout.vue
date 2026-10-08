@@ -24,6 +24,22 @@
           <template #icon><dashboard-outlined /></template>
           仪表盘
         </a-menu-item>
+        <a-sub-menu key="app-builder">
+          <template #icon><tool-outlined /></template>
+          <template #title>应用构建</template>
+          <a-menu-item key="builder-upload">
+            <template #icon><cloud-upload-outlined /></template>
+            上传构建
+          </a-menu-item>
+          <a-menu-item key="builder-apps">
+            <template #icon><build-outlined /></template>
+            构建管理
+          </a-menu-item>
+          <a-menu-item key="builder-config">
+            <template #icon><setting-outlined /></template>
+            构建配置
+          </a-menu-item>
+        </a-sub-menu>
         <a-sub-menu key="data-management">
           <template #icon><database-outlined /></template>
           <template #title>数据管理</template>
@@ -186,6 +202,7 @@ import {
   RobotOutlined,
   CloudOutlined,
   CloudUploadOutlined,
+  BuildOutlined,
 } from '@ant-design/icons-vue';
 
 const router = useRouter();
@@ -208,6 +225,9 @@ const currentTitle = computed(() => {
 });
 
 const menuRouteMap = {
+  'builder-upload': 'BuilderUpload',
+  'builder-apps': 'BuilderApps',
+  'builder-config': 'BuilderConfig',
   dashboard: 'Dashboard',
   apps: 'AppList',
   'sync-logs': 'SyncLog',
@@ -247,7 +267,11 @@ function syncMenuWithRoute() {
   }
   const key = selectedKeys.value[0];
   if (['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
-    openKeys.value = ['data-management'];
+    if (['builder-upload', 'builder-apps', 'builder-config'].includes(key)) {
+      openKeys.value = ['app-builder'];
+    } else if (['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
+      openKeys.value = ['data-management'];
+    }
   } else if (['comments', 'sensitive-words'].includes(key)) {
     openKeys.value = ['comment-management'];
   } else if (['users', 'roles', 'user-logs', 'permissions', 'operations'].includes(key)) {

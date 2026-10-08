@@ -6,6 +6,7 @@
  * 权限模型：authMiddleware 校验登录身份后，各路由再用 requirePermission(code)
  * 校验角色权限（超管放行）。个人自助接口（me/password/profile/logto 绑定）无需权限码。
  */
+const fs = require('fs');
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
@@ -17,6 +18,7 @@ const adminCtrl = require('../controllers/adminController');
 const authCtrl = require('../controllers/authController');
 const userCtrl = require('../controllers/userController');
 const backupCtrl = require('../controllers/backupController');
+const builderCtrl = require('../controllers/builderController');
 const commentCtrl = require('../controllers/commentController');
 const sensitiveWordCtrl = require('../controllers/sensitiveWordController');
 const userCollectionCtrl = require('../controllers/userCollectionController');
@@ -205,3 +207,27 @@ router.put('/system/config', requirePermission('system:config'), adminCtrl.updat
 router.post('/system/test-cos', requirePermission('system:config'), adminCtrl.testCosConnection);
 
 module.exports = router;
+
+// ========== 应用构建（pkg2flatpak 流水线）==========
+// 上传走磁盘存储（大包分片上传 COS），配置与镜像 COS/AI 配置完全独立（builder_config）
+const builderTmp = path.resolve(__dirname, '../../uploads/builder-tmp');
+fs.mkdirSync(builderTmp, { recursive: true });
+const builderUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, builderTmp),
+    filename: (req, file, cb) => cb(null, `builder_${Date.now()}_${Math.round(Math.random() * 1e6)}${path.extname(file.originalname)}`),
+  }),
+  limits: { fileSize: 2 * 1024 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const ok = /\.(deb|rpm|appimage)$/i.test(file.originalname);
+    cb(ok ? null : new Error('仅支持 .deb / .rpm / .AppImage'), ok);
+  },
+});
+
+router.get('/builder/config', authMiddleware, builderCtrl.getConfig);
+router.put('/builder/config', authMiddleware, requirePermission('system:config'), builderCtrl.saveConfig);
+router.post('/builder/upload', authMiddleware, requirePermission('app:manage'), builderUpload.single('package'), builderCtrl.upload);
+router.get('/builder/apps', authMiddleware, requirePermission('app:list'), builderCtrl.listApps);
+router.post('/builder/rebuild', authMiddleware, requirePermission('app:manage'), builderCtrl.rebuild);
+router.get('/builder/logs', authMiddleware, requirePermission('log:view'), builderCtrl.getLog);
+router.get('/builder/manifest', authMiddleware, requirePermission('app:list'), builderCtrl.getManifest);
