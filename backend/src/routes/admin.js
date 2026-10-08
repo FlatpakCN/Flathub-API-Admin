@@ -235,3 +235,12 @@ router.post('/builder/sync-flatpakref', authMiddleware, requirePermission('app:m
 router.post('/builder/enroll', authMiddleware, requirePermission('app:manage'), builderCtrl.enroll);
 router.get('/builder/app-fields', authMiddleware, requirePermission('app:list'), builderCtrl.getFields);
 router.put('/builder/app-fields', authMiddleware, requirePermission('app:manage'), builderCtrl.saveFields);
+const shotUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, path.resolve(__dirname, '../../uploads/builder-tmp')),
+    filename: (req, file, cb) => cb(null, `shot_${Date.now()}_${Math.round(Math.random() * 1e6)}.png`),
+  }),
+  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, /\.png$/i.test(file.originalname)),
+});
+router.post('/builder/screenshots', authMiddleware, requirePermission('app:manage'), shotUpload.array('screenshots', 6), builderCtrl.uploadScreenshots);

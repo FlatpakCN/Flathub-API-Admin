@@ -291,11 +291,17 @@ async function getFields(req, res, next) {
     const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
     if (!built?.app_id) return res.status(404).json({ error: '未收录' });
     const { rows } = await pool.query(
-      `SELECT o.name_en, o.summary_en, o.description_en, o.categories,
+      `SELECT o.name_en, o.summary_en, o.description_en, o.categories, o.screenshots,
               l.name_zh, l.summary_zh, l.categories_zh
        FROM apps_original o LEFT JOIN apps_localized l ON o.app_id = l.app_id
        WHERE o.app_id = $1`, [built.app_id]);
-    res.json({ app_id: built.app_id, fields: rows[0] || {} });
+    const pipeline_shots = await pipelineScreenshots(cfg, built.app_id);
+    res.json({
+      app_id: built.app_id,
+      fields: rows[0] || {},
+      pipeline_screenshots: pipeline_shots,
+      saved_screenshots: ((rows[0] || {}).screenshots || []).map((x) => x.sizes?.[0]?.src).filter(Boolean),
+    });
   } catch (e) { next(e); }
 }
 
@@ -310,7 +316,65 @@ async function saveFields(req, res, next) {
     const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
     if (!built?.app_id) return res.status(404).json({ error: '该 key 无构建记录' });
     await upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields);
+    if (Array.isArray(fields.screenshots) && fields.screenshots.length) {
+      const shots = fields.screenshots.slice(0, 6).map((src, i) => ({
+        sizes: [{ src, scale: '1x', width: '1280', height: '720' }],
+        caption: fields.screenshot_captions?.[i] || '',
+        default: i === 0,
+      }));
+      await pool.query(
+        `UPDATE apps_original SET screenshots = $1::jsonb, synced_at = NOW() WHERE app_id = $2`,
+        [JSON.stringify(shots), built.app_id]
+      );
+    }
     res.json({ message: `字段已保存（${built.app_id}）` });
+  } catch (e) { next(e); }
+}
+
+function cosHead(cfg, key) {
+  return new Promise((resolve) => {
+    pkgCos(cfg).headObject({ ...pkgBucket(cfg), Key: key }, (err) => resolve(!err));
+  });
+}
+
+async function pipelineScreenshots(cfg, app_id) {
+  const found = [];
+  for (let i = 1; i <= 3; i++) {
+    const key = `screenshots/${app_id}-${i}.png`;
+    if (await cosHead(cfg, key)) {
+      found.push(`https://dl.flatpak.cn/screenshots/${app_id}-${i}.png`);
+    }
+  }
+  return found;
+}
+
+// POST /admin/builder/screenshots（multipart: app_id + files[]）—— 手动上传应用截图到 dl 桶
+async function uploadScreenshots(req, res, next) {
+  try {
+    const cfg = checkConfig(await loadBuilderConfig());
+    const app_id = String(req.body?.app_id || '');
+    if (!/^[A-Za-z0-9._-]+$/.test(app_id)) return res.status(400).json({ error: '无效 app_id' });
+    if (!req.files?.length) return res.status(400).json({ error: '未收到截图文件' });
+    const urls = [];
+    let n = 1;
+    const existing = [];
+    for (let i = 1; i <= 6; i++) {
+      if (await cosHead(cfg, `screenshots/${app_id}-${i}.png`)) existing.push(i);
+    }
+    for (const file of req.files) {
+      while (existing.includes(n)) n++;
+      if (n > 6) break;
+      const Key = `screenshots/${app_id}-${n}.png`;
+      await new Promise((resolve, reject) => {
+        pkgCos(cfg).putObject({ ...pkgBucket(cfg), Key, Body: fs.readFileSync(file.path) },
+          (err) => (err ? reject(err) : resolve()));
+      });
+      fs.unlink(file.path, () => {});
+      urls.push(`https://dl.flatpak.cn/screenshots/${app_id}-${n}.png`);
+      existing.push(n);
+      n++;
+    }
+    res.json({ message: `已上传 ${urls.length} 张截图`, urls });
   } catch (e) { next(e); }
 }
 
@@ -336,6 +400,7 @@ async function publicList(req, res, next) {
         built_at: b.built_at || null,
         smoke: b.smoke || null,
         flatpakref_url: dlBase + '/flatpakref/' + b.app_id + '.flatpakref',
+        screenshots: [1, 2, 3].map((i) => dlBase + '/screenshots/' + b.app_id + '-' + i + '.png'),
         flatpakref_local_url: '/uploads/builder-flatpakref/' + b.app_id + '.flatpakref',
       }));
     res.json({ apps, updated_at: new Date().toISOString() });
@@ -344,5 +409,5 @@ async function publicList(req, res, next) {
 
 module.exports = {
   getConfig, saveConfig, upload, listApps, rebuild, getLog, getManifest,
-  publicList, publicFlatpakref, syncFlatpakref, enroll, getFields, saveFields,
+  publicList, publicFlatpakref, syncFlatpakref, enroll, getFields, saveFields, uploadScreenshots,
 };

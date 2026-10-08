@@ -58,6 +58,17 @@ const builder = {
   saveFields(key, fields) {
     return request.put('/admin/builder/app-fields', { key, fields }, { timeout: 60000 });
   },
+
+  // 手动上传截图（png，≤6 张）
+  uploadScreenshots(appId, files) {
+    const fd = new FormData();
+    fd.append('app_id', appId);
+    files.forEach((f) => fd.append('screenshots', f));
+    return request.post('/admin/builder/screenshots', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 300000,
+    });
+  },
 };
 
 export default builder;
