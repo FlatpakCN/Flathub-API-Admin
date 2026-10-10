@@ -24,6 +24,8 @@ request.interceptors.request.use(
 );
 
 // 响应拦截器 — 401 跳转登录
+// 并发请求同时 401 时只跳转一次（redirecting 标志去重），并带上 redirect 参数回跳原页面
+let redirectingToLogin = false;
 request.interceptors.response.use(
   (response) => {
     const res = response.data;
@@ -34,9 +36,12 @@ request.interceptors.response.use(
     return res;
   },
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !redirectingToLogin) {
+      redirectingToLogin = true;
       localStorage.removeItem('admin_token');
-      window.location.href = '/login';
+      localStorage.removeItem('admin_user');
+      const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.href = `/login?redirect=${redirect}`;
       return Promise.reject(new Error('未授权，请重新登录'));
     }
     const msg = error.response?.data?.message || error.message || '网络错误';

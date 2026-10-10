@@ -55,15 +55,15 @@
                     <a-switch
                       :checked="record._visible"
                       size="small"
-                      @change="(val) => toggleCacheApp(opt.value, index, val)"
+                      @change="(val) => toggleCacheApp(opt.value, record, val)"
                     />
                   </template>
                   <template v-if="column.key === 'actions'">
                     <a-space>
-                      <a-button size="small" :disabled="index === 0" @click="moveCacheApp(opt.value, index, -1)">
+                      <a-button size="small" :disabled="realIndexOf(tabData[opt.value]._cacheApps, record) === 0" @click="moveCacheApp(opt.value, record, -1)">
                         <arrow-up-outlined />
                       </a-button>
-                      <a-button size="small" :disabled="index === tabData[opt.value]._cacheApps.length - 1" @click="moveCacheApp(opt.value, index, 1)">
+                      <a-button size="small" :disabled="realIndexOf(tabData[opt.value]._cacheApps, record) === tabData[opt.value]._cacheApps.length - 1" @click="moveCacheApp(opt.value, record, 1)">
                         <arrow-down-outlined />
                       </a-button>
                     </a-space>
@@ -125,13 +125,13 @@
                   <template v-if="column.key === 'summary'">{{ record.summary_zh || record.summary_en }}</template>
                   <template v-if="column.key === 'actions'">
                     <a-space>
-                      <a-button size="small" :disabled="index === 0" @click="moveCustomApp(opt.value, index, -1)">
+                      <a-button size="small" :disabled="realIndexOf(tabData[opt.value]._customApps, record) === 0" @click="moveCustomApp(opt.value, record, -1)">
                         <arrow-up-outlined />
                       </a-button>
-                      <a-button size="small" :disabled="index === tabData[opt.value]._customApps.length - 1" @click="moveCustomApp(opt.value, index, 1)">
+                      <a-button size="small" :disabled="realIndexOf(tabData[opt.value]._customApps, record) === tabData[opt.value]._customApps.length - 1" @click="moveCustomApp(opt.value, record, 1)">
                         <arrow-down-outlined />
                       </a-button>
-                      <a-popconfirm title="确定移除此应用？" @confirm="removeCustomApp(opt.value, index)">
+                      <a-popconfirm title="确定移除此应用？" @confirm="removeCustomApp(opt.value, record)">
                         <a-button size="small" danger>
                           <delete-outlined />
                         </a-button>
@@ -307,15 +307,25 @@ function loadFromCache(type) {
   message.info('已重置为缓存默认列表，保存后生效');
 }
 
+// 表格 #bodyCell 的 index 是「过滤 + 分页后」的下标，直接用它操作全量数组会改错行；
+// 统一按 record.app_id 在全量数组中定位真实下标
+function realIndexOf(list, record) {
+  return (list || []).findIndex(a => a.app_id === record?.app_id);
+}
+
 // 原数据：显示/隐藏切换
-function toggleCacheApp(type, index, visible) {
-  tabData[type]._cacheApps[index]._visible = visible;
+function toggleCacheApp(type, record, visible) {
+  const idx = realIndexOf(tabData[type]._cacheApps, record);
+  if (idx === -1) return;
+  tabData[type]._cacheApps[idx]._visible = visible;
   tabData[type]._customized = true;
 }
 
 // 原数据：移动排序
-function moveCacheApp(type, index, delta) {
+function moveCacheApp(type, record, delta) {
   const item = tabData[type]._cacheApps;
+  const index = realIndexOf(item, record);
+  if (index === -1) return;
   const newIndex = index + delta;
   if (newIndex < 0 || newIndex >= item.length) return;
   const temp = item[index];
@@ -373,14 +383,18 @@ function handleAddCustomApp(type, appId) {
 }
 
 // 本地化：移除
-function removeCustomApp(type, index) {
-  tabData[type]._customApps.splice(index, 1);
+function removeCustomApp(type, record) {
+  const idx = realIndexOf(tabData[type]._customApps, record);
+  if (idx === -1) return;
+  tabData[type]._customApps.splice(idx, 1);
   tabData[type]._customized = true;
 }
 
 // 本地化：移动排序
-function moveCustomApp(type, index, delta) {
+function moveCustomApp(type, record, delta) {
   const item = tabData[type]._customApps;
+  const index = realIndexOf(item, record);
+  if (index === -1) return;
   const newIndex = index + delta;
   if (newIndex < 0 || newIndex >= item.length) return;
   const temp = item[index];
@@ -398,12 +412,11 @@ async function handleSave(type) {
       ...item._customApps.map(a => a.app_id),
     ];
 
-    // 判断是否与缓存默认一致
-    const cacheIdSet = new Set((item.cache_apps || []).map(a => a.app_id));
+    // 判断是否与缓存默认一致（逐位比较：仅调整顺序也算自定义，否则重排会被静默丢弃）
     const cacheIds = (item.cache_apps || []).map(a => a.app_id);
     const isDefault = item._customApps.length === 0
       && allAppIds.length === cacheIds.length
-      && allAppIds.every(id => cacheIdSet.has(id));
+      && allAppIds.every((id, i) => id === cacheIds[i]);
 
     const saveItem = {
       collection_type: type,

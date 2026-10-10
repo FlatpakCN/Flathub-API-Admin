@@ -215,8 +215,8 @@
                 <a-descriptions-item label="链接">
                   <div v-if="original.urls && Object.values(original.urls).some(v => v)" style="display: flex; flex-wrap: wrap; gap: 4px;">
                     <a v-for="(url, key) in original.urls" :key="key"
-                      v-show="url"
-                      :href="url" target="_blank"
+                      v-show="url && safeHttpUrl(url)"
+                      :href="safeHttpUrl(url)" target="_blank" rel="noopener noreferrer"
                       style="font-size: 12px;"
                     >
                       <a-tag color="blue">{{ urlLabel(key) }}</a-tag>
@@ -281,10 +281,15 @@ import { ref, reactive, computed, onMounted } from 'vue';
 import DOMPurify from 'dompurify';
 import { useRoute, useRouter } from 'vue-router';
 import admin from '../api/admin';
-import { message } from 'ant-design-vue';
+import { message, Upload } from 'ant-design-vue';
 import { ArrowLeftOutlined, LoadingOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons-vue';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
+
+// 第三方元数据里的链接可能是 javascript:/data: 协议，渲染前做 http(s) 白名单
+function safeHttpUrl(url) {
+  return /^https?:\/\//i.test(String(url || '')) ? url : '';
+}
 
 const route = useRoute();
 const router = useRouter();

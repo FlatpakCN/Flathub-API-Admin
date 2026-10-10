@@ -359,7 +359,9 @@ function handleDownloadBackup(filename) {
     message.error('未登录，请重新登录');
     return;
   }
-  const url = `/api/admin/backup/download/${encodeURIComponent(filename)}?token=${encodeURIComponent(token)}`;
+  // 生产环境前端与 API 不同域，必须用 axios 同款的 API 基址拼 URL（相对路径会 404）
+  const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+  const url = `${base}/api/admin/backup/download/${encodeURIComponent(filename)}?token=${encodeURIComponent(token)}`;
   const link = document.createElement('a');
   link.href = url;
   link.setAttribute('download', filename);

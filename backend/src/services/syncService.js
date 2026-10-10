@@ -134,6 +134,10 @@ async function upsertAppOriginal(appId, detail) {
       is_mobile_friendly = EXCLUDED.is_mobile_friendly,
       is_eol = EXCLUDED.is_eol,
       synced_at = NOW()
+    -- 自建应用（_origin='builder'）完全跳过官方同步覆盖：
+    -- 否则同 app_id 的自建应用会被 Flathub 数据冲掉英文字段并丢失 _origin 收录标记，
+    -- 从 /builder/apps 公开列表静默消失
+    WHERE apps_original.metadata->>'_origin' IS DISTINCT FROM 'builder'
   `, [
     appId,
     detail.name || '',
@@ -210,14 +214,14 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '' OR metadata->>'_localLogo' LIKE '/uploads/%'`
+          `SELECT app_id FROM apps_original WHERE (metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '' OR metadata->>'_localLogo' LIKE '/uploads/%') AND metadata->>'_origin' IS DISTINCT FROM 'builder'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE jsonb_typeof(metadata->'_localScreenshots') IS DISTINCT FROM 'array' OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%'`
+          `SELECT app_id FROM apps_original WHERE (jsonb_typeof(metadata->'_localScreenshots') IS DISTINCT FROM 'array' OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%') AND metadata->>'_origin' IS DISTINCT FROM 'builder'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
@@ -310,6 +314,7 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
             UPDATE apps_original SET
               metadata = metadata || $1::jsonb
             WHERE app_id = $2
+              AND metadata->>'_origin' IS DISTINCT FROM 'builder'
           `, [JSON.stringify({ _localLogo: localLogo, _localScreenshots: ssResults }), appId]);
         }
       }
@@ -475,14 +480,14 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '' OR metadata->>'_localLogo' LIKE '/uploads/%'`
+          `SELECT app_id FROM apps_original WHERE (metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '' OR metadata->>'_localLogo' LIKE '/uploads/%') AND metadata->>'_origin' IS DISTINCT FROM 'builder'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE jsonb_typeof(metadata->'_localScreenshots') IS DISTINCT FROM 'array' OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%'`
+          `SELECT app_id FROM apps_original WHERE (jsonb_typeof(metadata->'_localScreenshots') IS DISTINCT FROM 'array' OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%') AND metadata->>'_origin' IS DISTINCT FROM 'builder'`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
@@ -735,10 +740,13 @@ async function updateExistingAppsSync(concurrency) {
   emit('info', `║        并发线程数: ${String(poolSize).padEnd(21)}║`);
   emit('info', '╚══════════════════════════════════════════════╝');
 
-  // 1. 取已入库应用（不拉 Flathub 全量列表，不引入新应用）
+  // 1. 取已入库应用（不拉 Flathub 全量列表，不引入新应用）；
+  //    排除自建应用（_origin='builder'）：它们不在 Flathub 官方源，遍历只会产生 404 失败噪音
   let appIds;
   try {
-    const { rows } = await pool.query('SELECT app_id FROM apps_original ORDER BY app_id');
+    const { rows } = await pool.query(
+      `SELECT app_id FROM apps_original WHERE metadata->>'_origin' IS DISTINCT FROM 'builder' ORDER BY app_id`
+    );
     appIds = rows.map(r => r.app_id);
   } catch (err) {
     emit('error', `✘ 查询已入库应用失败: ${err.message}`);

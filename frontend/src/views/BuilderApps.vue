@@ -258,7 +258,8 @@ async function showManifest(record) {
     const { data } = await builder.getManifest(record.key);
     mfText.value = JSON.stringify(data.manifest, null, 2);
   } catch (e) {
-    message.error(e.response?.data?.error || 'manifest 读取失败');
+    // 拦截器 reject 的是 Error(message)，没有 e.response——直接读 e.message 才能拿到后端提示
+    message.error(e.message || 'manifest 读取失败');
     mfOpen.value = false;
   } finally {
     mfLoading.value = false;

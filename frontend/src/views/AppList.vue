@@ -333,7 +333,7 @@ const columns = [
   { title: '汉化状态', key: 'localized_status', width: 100 },
   { title: '推荐', key: 'is_recommended', width: 80, align: 'center' },
   { title: '隐藏', key: 'is_hidden', width: 80, align: 'center' },
-  { title: '同步时间', key: 'synced_at', sorter: true, width: 180 },
+  { title: '同步时间', dataIndex: 'synced_at', key: 'synced_at', sorter: true, width: 180 },
   { title: '操作', key: 'action' },
 ];
 
@@ -358,6 +358,8 @@ function loadData() {
 
 function handleSearch() {
   currentPage.value = 1;
+  // 筛选后列表变化，清空行选择：避免批量重置/隐藏作用于已不可见的行
+  selectedRowKeys.value = [];
   loadData();
 }
 
@@ -370,6 +372,7 @@ function handleReset() {
   filterLogo.value = undefined;
   filterScreenshot.value = undefined;
   currentPage.value = 1;
+  selectedRowKeys.value = [];
   loadData();
 }
 

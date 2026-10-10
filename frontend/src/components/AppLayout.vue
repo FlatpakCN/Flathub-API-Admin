@@ -266,12 +266,11 @@ function syncMenuWithRoute() {
     selectedKeys.value = [];
   }
   const key = selectedKeys.value[0];
-  if (['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
-    if (['builder-upload', 'builder-apps', 'builder-config'].includes(key)) {
-      openKeys.value = ['app-builder'];
-    } else if (['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
-      openKeys.value = ['data-management'];
-    }
+  // 各分支并列判断：外层再包一层同集合的 if 会把 builder 分支变成不可达死代码
+  if (['builder-upload', 'builder-apps', 'builder-config'].includes(key)) {
+    openKeys.value = ['app-builder'];
+  } else if (['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
+    openKeys.value = ['data-management'];
   } else if (['comments', 'sensitive-words'].includes(key)) {
     openKeys.value = ['comment-management'];
   } else if (['users', 'roles', 'user-logs', 'permissions', 'operations'].includes(key)) {
