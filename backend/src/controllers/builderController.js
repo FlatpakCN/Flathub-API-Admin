@@ -582,32 +582,40 @@ async function publicList(req, res, next) {
       if (publicListCache.data) return ok(res, publicListCache.data);
       return ok(res, { apps: [] });
     }
-    // 仅发布已收录应用（收录 = apps_original 中 metadata._origin='builder'）；未收录的构建不对外展示
-    const enrolled = new Set(
-      (await pool.query(
-        `SELECT app_id FROM apps_original WHERE metadata->>'_origin' = 'builder'`
-      ).catch((e) => {
-        console.error('[builder/publicList] 查询已收录应用失败:', e.message);
-        return { rows: [] };
-      })).rows.map((r) => r.app_id)
-    );
+    // 仅发布已收录应用（收录 = apps_original 中 metadata._origin='builder'）；未收录的构建不对外展示。
+    // 同时取库里保存的名称/简介（管理员在「收录/字段」弹窗里填的）：
+    // INDEX.json 的 p.name 只是安装包文件名（如 naps2），展示必须以库里字段优先，缺失再回退包名
+    const enrolledRows = (await pool.query(
+      `SELECT o.app_id, o.name_en, o.summary_en, l.name_zh, l.summary_zh
+         FROM apps_original o
+         LEFT JOIN apps_localized l ON o.app_id = l.app_id
+        WHERE o.metadata->>'_origin' = 'builder'`
+    ).catch((e) => {
+      console.error('[builder/publicList] 查询已收录应用失败:', e.message);
+      return { rows: [] };
+    })).rows;
+    const enrolled = new Map(enrolledRows.map((r) => [r.app_id, r]));
     const dlBase = process.env.BUILDER_DL_BASE || 'https://dl.flatpak.cn';
     const apps = (index.packages || [])
       .map((p) => ({ p, b: state.built?.[p.key] }))
       .filter(({ b }) => b && (b.status === 'built' || b.status === 'tested'))
       .filter(({ b }) => enrolled.has(b.app_id))
-      .map(({ p, b }) => ({
-        app_id: b.app_id,
-        name: p.name,
-        version: p.version,
-        arch: p.arch,
-        format: p.format,
-        built_at: b.built_at || null,
-        smoke: b.smoke || null,
-        flatpakref_url: dlBase + '/flatpakref/' + b.app_id + '.flatpakref',
-        screenshots: [1, 2, 3].map((i) => dlBase + '/screenshots/' + b.app_id + '-' + i + '.png'),
-        flatpakref_local_url: '/uploads/builder-flatpakref/' + b.app_id + '.flatpakref',
-      }));
+      .map(({ p, b }) => {
+        const e = enrolled.get(b.app_id) || {};
+        return {
+          app_id: b.app_id,
+          name: e.name_zh || e.name_en || p.name,
+          summary: e.summary_zh || e.summary_en || '',
+          version: p.version,
+          arch: p.arch,
+          format: p.format,
+          built_at: b.built_at || null,
+          smoke: b.smoke || null,
+          flatpakref_url: dlBase + '/flatpakref/' + b.app_id + '.flatpakref',
+          screenshots: [1, 2, 3].map((i) => dlBase + '/screenshots/' + b.app_id + '-' + i + '.png'),
+          flatpakref_local_url: '/uploads/builder-flatpakref/' + b.app_id + '.flatpakref',
+        };
+      });
     const payload = { apps, updated_at: new Date().toISOString() };
     publicListCache = { data: payload, expiresAt: Date.now() + PUBLIC_LIST_TTL_MS };
     ok(res, payload);
