@@ -8,6 +8,7 @@ const config = require('../config');
 const { success, fail } = require('../utils/response');
 const { isLogtoEnabled, getAppIds, verifyLogtoToken, findOrCreateLogtoUser } = require('../middleware/logtoAuth');
 const { issueToken, postLoginBookkeeping } = require('./authHelpers');
+const { getUserPermissionCodes } = require('../middleware/permission');
 
 const authController = {
   /** 登录 */
@@ -47,7 +48,15 @@ const authController = {
       // 更新最后登录时间
       await postLoginBookkeeping(req, user, '用户登录');
 
-      success(res, { token, user: { id: user.id, username: user.username, displayName: user.display_name, isSuperAdmin: user.is_super_admin, roleId: user.role_id } }, '登录成功');
+      // permissions 供前端按权限过滤菜单/路由（超管为 ['*']）
+      const permissions = await getUserPermissionCodes({ isSuperAdmin: user.is_super_admin, roleId: user.role_id });
+      success(res, {
+        token,
+        user: {
+          id: user.id, username: user.username, displayName: user.display_name,
+          isSuperAdmin: user.is_super_admin, roleId: user.role_id, permissions,
+        },
+      }, '登录成功');
     } catch (err) {
       next(err);
     }
@@ -86,9 +95,13 @@ const authController = {
       const token = issueToken(user);
       await postLoginBookkeeping(req, user, `Logto 登录（${action === 'created' ? '自动建号' : action === 'linked' ? '邮箱绑定' : '已有绑定'}）`);
 
+      const permissions = await getUserPermissionCodes({ isSuperAdmin: user.is_super_admin, roleId: user.role_id });
       success(res, {
         token,
-        user: { id: user.id, username: user.username, displayName: user.display_name, isSuperAdmin: user.is_super_admin, roleId: user.role_id },
+        user: {
+          id: user.id, username: user.username, displayName: user.display_name,
+          isSuperAdmin: user.is_super_admin, roleId: user.role_id, permissions,
+        },
       }, '登录成功');
     } catch (err) {
       if (['ERR_JWT_EXPIRED', 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED', 'ERR_JWT_CLAIM_VALIDATION_FAILED', 'ERR_JWT_INVALID'].includes(err.code)) {
@@ -152,7 +165,10 @@ const authController = {
         return fail(res, '用户不存在', 404, 404);
       }
 
-      success(res, rows[0]);
+      // 附带权限码列表，前端刷新页面后也能按权限渲染菜单
+      const me = rows[0];
+      me.permissions = await getUserPermissionCodes({ isSuperAdmin: me.is_super_admin, roleId: me.role_id });
+      success(res, me);
     } catch (err) {
       next(err);
     }

@@ -38,4 +38,23 @@ function requirePermission(code) {
   };
 }
 
-module.exports = { requirePermission };
+/**
+ * 查询用户全部权限码（登录//me 响应里带上，供前端按权限过滤菜单与路由）
+ * 超管返回 ['*']；未分配角色返回 []。
+ * @param {{ isSuperAdmin?: boolean, roleId?: number|null }} user
+ * @returns {Promise<string[]>}
+ */
+async function getUserPermissionCodes(user) {
+  if (!user) return [];
+  if (user.isSuperAdmin) return ['*'];
+  if (!user.roleId) return [];
+  const { rows } = await pool.query(
+    `SELECT p.code FROM role_permissions rp
+     JOIN permissions p ON p.id = rp.permission_id
+     WHERE rp.role_id = $1`,
+    [user.roleId]
+  );
+  return rows.map((r) => r.code);
+}
+
+module.exports = { requirePermission, getUserPermissionCodes };

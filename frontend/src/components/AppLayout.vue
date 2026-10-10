@@ -20,110 +20,110 @@
           mode="inline"
           @click="handleMenuClick"
         >
-        <a-menu-item key="dashboard">
+        <a-menu-item key="dashboard" v-if="canSee('dashboard')">
           <template #icon><dashboard-outlined /></template>
           仪表盘
         </a-menu-item>
-        <a-sub-menu key="app-builder">
+        <a-sub-menu key="app-builder" v-if="hasAnyVisible(['builder-upload', 'builder-apps', 'builder-config'])">
           <template #icon><tool-outlined /></template>
           <template #title>应用构建</template>
-          <a-menu-item key="builder-upload">
+          <a-menu-item key="builder-upload" v-if="canSee('builder-upload')">
             <template #icon><cloud-upload-outlined /></template>
             上传构建
           </a-menu-item>
-          <a-menu-item key="builder-apps">
+          <a-menu-item key="builder-apps" v-if="canSee('builder-apps')">
             <template #icon><build-outlined /></template>
             构建管理
           </a-menu-item>
-          <a-menu-item key="builder-config">
+          <a-menu-item key="builder-config" v-if="canSee('builder-config')">
             <template #icon><setting-outlined /></template>
             构建配置
           </a-menu-item>
         </a-sub-menu>
-        <a-sub-menu key="data-management">
+        <a-sub-menu key="data-management" v-if="hasAnyVisible(['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'])">
           <template #icon><database-outlined /></template>
           <template #title>数据管理</template>
-          <a-menu-item key="apps">
+          <a-menu-item key="apps" v-if="canSee('apps')">
             <template #icon><appstore-outlined /></template>
             应用管理
           </a-menu-item>
-          <a-menu-item key="collection">
+          <a-menu-item key="collection" v-if="canSee('collection')">
             <template #icon><tags-outlined /></template>
             收藏集
           </a-menu-item>
-          <a-menu-item key="user-collections">
+          <a-menu-item key="user-collections" v-if="canSee('user-collections')">
             <template #icon><appstore-outlined /></template>
             应用集管理
           </a-menu-item>
-          <a-menu-item key="data-view">
+          <a-menu-item key="data-view" v-if="canSee('data-view')">
             <template #icon><database-outlined /></template>
             数据浏览
           </a-menu-item>
-          <a-menu-item key="app-picks">
+          <a-menu-item key="app-picks" v-if="canSee('app-picks')">
             <template #icon><star-outlined /></template>
             精选应用
           </a-menu-item>
-          <a-menu-item key="sync-logs">
+          <a-menu-item key="sync-logs" v-if="canSee('sync-logs')">
             <template #icon><file-text-outlined /></template>
             同步日志
           </a-menu-item>
-          <a-menu-item key="translate-logs">
+          <a-menu-item key="translate-logs" v-if="canSee('translate-logs')">
             <template #icon><robot-outlined /></template>
             翻译日志
           </a-menu-item>
         </a-sub-menu>
-        <a-sub-menu key="comment-management">
+        <a-sub-menu key="comment-management" v-if="hasAnyVisible(['comments', 'sensitive-words'])">
           <template #icon><comment-outlined /></template>
           <template #title>评论管理</template>
-          <a-menu-item key="comments">
+          <a-menu-item key="comments" v-if="canSee('comments')">
             <template #icon><comment-outlined /></template>
             评论
           </a-menu-item>
-          <a-menu-item key="sensitive-words">
+          <a-menu-item key="sensitive-words" v-if="canSee('sensitive-words')">
             <template #icon><stop-outlined /></template>
             敏感词
           </a-menu-item>
         </a-sub-menu>
-        <a-sub-menu key="user-management">
+        <a-sub-menu key="user-management" v-if="hasAnyVisible(['users', 'roles', 'user-logs', 'permissions', 'operations'])">
           <template #icon><user-outlined /></template>
           <template #title>用户管理</template>
-          <a-menu-item key="users">
+          <a-menu-item key="users" v-if="canSee('users')">
             <template #icon><user-outlined /></template>
             账号管理
           </a-menu-item>
-          <a-menu-item key="roles">
+          <a-menu-item key="roles" v-if="canSee('roles')">
             <template #icon><team-outlined /></template>
             角色管理
           </a-menu-item>
-          <a-menu-item key="user-logs">
+          <a-menu-item key="user-logs" v-if="canSee('user-logs')">
             <template #icon><file-text-outlined /></template>
             操作日志
           </a-menu-item>
-          <a-menu-item key="permissions">
+          <a-menu-item key="permissions" v-if="canSee('permissions')">
             <template #icon><safety-outlined /></template>
             权限管理
           </a-menu-item>
-          <a-menu-item key="operations">
+          <a-menu-item key="operations" v-if="canSee('operations')">
             <template #icon><tool-outlined /></template>
             操作管理
           </a-menu-item>
         </a-sub-menu>
-        <a-sub-menu key="config">
+        <a-sub-menu key="config" v-if="hasAnyVisible(['config-basic', 'config-ai', 'config-storage', 'config-backup'])">
           <template #icon><setting-outlined /></template>
           <template #title>系统配置</template>
-          <a-menu-item key="config-basic">
+          <a-menu-item key="config-basic" v-if="canSee('config-basic')">
             <template #icon><setting-outlined /></template>
             基本设置
           </a-menu-item>
-          <a-menu-item key="config-ai">
+          <a-menu-item key="config-ai" v-if="canSee('config-ai')">
             <template #icon><robot-outlined /></template>
             AI 配置
           </a-menu-item>
-          <a-menu-item key="config-storage">
+          <a-menu-item key="config-storage" v-if="canSee('config-storage')">
             <template #icon><cloud-outlined /></template>
             存储配置
           </a-menu-item>
-          <a-menu-item key="config-backup">
+          <a-menu-item key="config-backup" v-if="canSee('config-backup')">
             <template #icon><cloud-upload-outlined /></template>
             数据备份
           </a-menu-item>
@@ -254,6 +254,28 @@ function handleMenuClick({ key }) {
   const name = menuRouteMap[key];
   if (name) router.push({ name });
 }
+
+// ===== 按权限过滤菜单 =====
+// user.permissions 由登录接口返回（超管为 ['*']）；菜单项的权限码取自路由 meta.permission。
+// 旧会话（无 permissions 字段）不隐藏任何菜单——下次登录后按新数据过滤，避免升级后"菜单全没了"
+function currentUserPermissions() {
+  try {
+    const user = JSON.parse(localStorage.getItem('admin_user') || 'null');
+    if (!user || !Array.isArray(user.permissions)) return null;
+    return user.isSuperAdmin ? ['*'] : user.permissions;
+  } catch {
+    return null;
+  }
+}
+const myPermissions = currentUserPermissions();
+function canSee(menuKey) {
+  const routeName = menuRouteMap[menuKey];
+  if (!routeName || myPermissions == null) return true;
+  const required = router.getRoutes().find((r) => r.name === routeName)?.meta?.permission;
+  if (!required) return true;
+  return myPermissions.includes('*') || myPermissions.includes(required);
+}
+const hasAnyVisible = (keys) => keys.some((k) => canSee(k));
 
 // 同步路由 → 菜单高亮 & 子菜单展开
 function syncMenuWithRoute() {
