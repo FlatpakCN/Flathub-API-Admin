@@ -651,6 +651,10 @@ async function seedData() {
   // ---------- 超级管理员 ----------
   const existingAdmin = await pool.query("SELECT id FROM users WHERE username = 'admin'");
   if (existingAdmin.rows.length === 0) {
+    // 生产环境禁止用默认弱密码建超管（对齐 JWT_SECRET 的启动检查）；开发环境仅告警
+    if (config.SUPER_ADMIN_PASSWORD === 'admin123' && process.env.NODE_ENV === 'production') {
+      throw new Error('生产环境禁止使用默认超管密码，请通过环境变量 SUPER_ADMIN_PASSWORD 指定强密码后重启');
+    }
     const hash = await bcrypt.hash(config.SUPER_ADMIN_PASSWORD, 10);
     await pool.query(`
       INSERT INTO users (username, password_hash, display_name, is_super_admin, status)

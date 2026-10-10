@@ -6,7 +6,27 @@
  */
 const jwt = require('jsonwebtoken');
 const config = require('../config');
+const pool = require('../config/database');
 const { isLogtoEnabled, getAppIds, verifyLogtoToken, findUserByLogtoSub } = require('./logtoAuth');
+
+// 本地 JWT 只在签发时校验身份；为让「禁用账号」及时生效（token 有效期最长 7 天），
+// 每次请求复查账号状态。结果缓存 60s，避免每个管理请求都多一次 DB 查询。
+const userStatusCache = new Map(); // user id -> { status, expiresAt }
+async function getUserStatus(id) {
+  const now = Date.now();
+  const hit = userStatusCache.get(id);
+  if (hit && hit.expiresAt > now) return hit.status;
+  try {
+    const { rows } = await pool.query('SELECT status FROM users WHERE id = $1', [id]);
+    const status = rows[0] ? rows[0].status : null;
+    userStatusCache.set(id, { status, expiresAt: now + 60 * 1000 });
+    return status;
+  } catch (e) {
+    // DB 抖动时放行（fail-open）：能走到这里的请求后续也要查库，硬拒只会把故障放大成全后台不可用
+    console.error('[auth] 复查账号状态失败（放行）:', e.message);
+    return 'active';
+  }
+}
 
 async function authMiddleware(req, res, next) {
   // 优先从 query 参数读取 token（支持浏览器直接下载等场景）
@@ -23,6 +43,14 @@ async function authMiddleware(req, res, next) {
   }
   try {
     const decoded = jwt.verify(token, config.JWT_SECRET);
+    // 复查账号状态：被封禁/删除的账号即使持有未过期 JWT 也不放行
+    const status = await getUserStatus(decoded.id);
+    if (!status) {
+      return res.status(401).json({ code: 401, message: '未授权：账号不存在' });
+    }
+    if (status !== 'active') {
+      return res.status(403).json({ code: 403, message: '账号已被禁用，请联系管理员' });
+    }
     req.user = {
       id: decoded.id,
       username: decoded.username,

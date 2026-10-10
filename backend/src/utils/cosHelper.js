@@ -4,6 +4,7 @@
  * 配置来源优先级：环境变量（流水线密钥文件注入）→ 数据库 system_config（后台配置）
  */
 const path = require('path');
+const dns = require('dns').promises;
 const pool = require('../config/database');
 
 // COS SDK 实例缓存（按需初始化）
@@ -110,6 +111,43 @@ async function uploadBuffer(cosKey, buffer, options = {}) {
   });
 }
 
+// 私网/保留 IP 判定：阻止 SSRF 访问内网服务与云 metadata 端点（169.254.169.254）
+function isPrivateIp(ip) {
+  const normalized = ip.toLowerCase().replace(/^::ffff:/, ''); // IPv4-mapped IPv6
+  if (normalized.includes(':')) { // IPv6
+    return normalized === '::' || normalized === '::1'
+      || /^f[cd][0-9a-f]{2}:/.test(normalized)   // fc00::/7 唯一本地
+      || /^fe[89ab][0-9a-f]:/.test(normalized);  // fe80::/10 链路本地
+  }
+  const m = normalized.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m) return true; // 无法解析的格式按私网处理（拒绝）
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 0 || a === 10 || a === 127 || a >= 224                       // 本机/内网/组播保留
+    || (a === 100 && b >= 64 && b <= 127)                                    // 100.64/10 CGNAT
+    || (a === 169 && b === 254)                                              // 链路本地（含云 metadata）
+    || (a === 172 && b >= 16 && b <= 31)                                     // 172.16/12
+    || (a === 192 && b === 168);                                             // 192.168/16
+}
+
+/**
+ * 校验外部 URL 可安全抓取：仅 http(s)、域名可解析、解析结果不含私网/保留地址。
+ * 抛错 = 拒绝。注：校验后 fetch 会再次解析 DNS，严格防 DNS rebinding 需锁 IP 直连，此处按常规防护处理。
+ */
+async function assertPublicHttpUrl(urlStr) {
+  const u = new URL(urlStr); // 非法 URL 直接抛错
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+    throw new Error('仅支持 http(s) 协议');
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (/^localhost$/i.test(host)) throw new Error('不允许访问 localhost');
+  const isIpLiteral = /^(\d+\.){3}\d+$/.test(host) || host.includes(':');
+  const addrs = isIpLiteral
+    ? [host]
+    : (await dns.lookup(host, { all: true, verbatim: true })).map((r) => r.address);
+  if (!addrs.length) throw new Error('域名无法解析');
+  if (addrs.some(isPrivateIp)) throw new Error('不允许访问内网/保留地址');
+}
+
 /**
  * 从 URL 下载文件并上传到 COS
  * @param {string} sourceUrl - 源文件 URL（如 Flathub CDN）
@@ -119,13 +157,34 @@ async function uploadBuffer(cosKey, buffer, options = {}) {
 async function downloadAndUpload(sourceUrl, cosKey) {
   if (!sourceUrl) return null;
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30000);
-    const response = await fetch(sourceUrl, { signal: controller.signal });
-    clearTimeout(timeoutId);
-    if (!response.ok) return null;
+    // 手动跟随重定向（最多 3 跳），每一跳都重新做 SSRF 校验——fetch 默认自动跟随会绕过校验
+    let currentUrl = sourceUrl;
+    let response = null;
+    for (let hop = 0; hop < 4; hop++) {
+      await assertPublicHttpUrl(currentUrl);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      try {
+        response = await fetch(currentUrl, { signal: controller.signal, redirect: 'manual' });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+      if (response.status >= 300 && response.status < 400) {
+        const loc = response.headers.get('location');
+        if (!loc) return null;
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+      break;
+    }
+    if (!response || !response.ok) return null;
 
+    // 大小上限 10MB：防止把大文件/无限流读进内存
+    const MAX_BYTES = 10 * 1024 * 1024;
+    const len = Number(response.headers.get('content-length') || 0);
+    if (len > MAX_BYTES) return null;
     const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > MAX_BYTES) return null;
     return await uploadBuffer(cosKey, buffer);
   } catch {
     return null;

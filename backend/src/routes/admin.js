@@ -36,9 +36,10 @@ const upload = multer({
 });
 
 // ========== 认证（无需中间件） ==========
-// 登录接口防暴力破解：同 IP 15 分钟最多 20 次
+// 登录接口防暴力破解：按「用户名 + 客户端 IP」双维度限流，15 分钟最多 20 次。
+// 不能直接信任 X-Forwarded-For 头（客户端可伪造绕过）；req.ip 由 trust proxy 配置解析。
 router.post('/auth/login',
-  rateLimit(15 * 60 * 1000, 20, (req) => `login:${req.headers['x-forwarded-for'] || req.ip}`),
+  rateLimit(15 * 60 * 1000, 20, (req) => `login:${String(req.body?.username || '').toLowerCase()}@${req.ip || 'unknown'}`),
   authCtrl.login
 );
 

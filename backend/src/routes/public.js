@@ -198,8 +198,9 @@ router.get('/app-picks/apps-of-the-week/:date', publicCtrl.getAppsOfWeek);
 router.get('/app-picks/app-of-the-week', publicCtrl.getAppsOfWeek);
 router.get('/app-picks/app-of-the-week/:date', publicCtrl.getAppsOfWeek);
 
-module.exports = router;
-
 // ========== 应用构建公开接口（apps.flatpak.cn 前台消费）==========
-router.get('/builder/apps', builderCtrl.publicList);
-router.get('/builder/flatpakref/:app_id', builderCtrl.publicFlatpakref);
+// 这两个接口每个请求都要读 COS + 同步执行 git 操作（阻塞事件循环），必须限流防滥用
+router.get('/builder/apps', rateLimit(60 * 1000, 30), builderCtrl.publicList);
+router.get('/builder/flatpakref/:app_id', rateLimit(60 * 1000, 60), builderCtrl.publicFlatpakref);
+
+module.exports = router;

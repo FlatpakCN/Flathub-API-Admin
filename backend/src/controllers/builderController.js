@@ -492,8 +492,16 @@ async function finalizeUpload(req, res, next) {
 }
 
 // GET /api/v2/builder/apps —— 公开：tested 应用列表（供 apps.flatpak.cn 前台展示）
+// 结果缓存 60s：本接口每个请求都要读 COS + 同步执行 git 操作（阻塞事件循环），
+// 不缓存时高频刷新可拖垮整个服务；CNB 故障时优先回退上次缓存（宁可旧数据不可空列表）
+const PUBLIC_LIST_TTL_MS = 60 * 1000;
+let publicListCache = { data: null, expiresAt: 0 };
+
 async function publicList(req, res, next) {
   try {
+    if (publicListCache.data && publicListCache.expiresAt > Date.now()) {
+      return ok(res, publicListCache.data);
+    }
     const cfg = await loadBuilderConfig();
     if (!cfg.cos_secret_id || !cfg.bucket_pkgstore || !cfg.cnb_repo) {
       return ok(res, { apps: [] });
@@ -503,13 +511,19 @@ async function publicList(req, res, next) {
     try {
       state = (await cnbReadJson(cfg, STATE_FILE)) || state;
     } catch (e) {
-      console.error('[builder/publicList] 读取 state 失败（令牌过期？）:', e.cnbAuthFailed ? 'CNB 令牌失效' : e.message);
+      console.error('[builder/publicList] 读取 state 失败:',
+        e.cnbAuthFailed ? 'CNB 令牌失效（请到后台构建配置更新）' : e.message);
+      if (publicListCache.data) return ok(res, publicListCache.data);
+      return ok(res, { apps: [] });
     }
     // 仅发布已收录应用（收录 = apps_original 中 metadata._origin='builder'）；未收录的构建不对外展示
     const enrolled = new Set(
       (await pool.query(
         `SELECT app_id FROM apps_original WHERE metadata->>'_origin' = 'builder'`
-      ).catch(() => ({ rows: [] }))).rows.map((r) => r.app_id)
+      ).catch((e) => {
+        console.error('[builder/publicList] 查询已收录应用失败:', e.message);
+        return { rows: [] };
+      })).rows.map((r) => r.app_id)
     );
     const dlBase = process.env.BUILDER_DL_BASE || 'https://dl.flatpak.cn';
     const apps = (index.packages || [])
@@ -528,7 +542,9 @@ async function publicList(req, res, next) {
         screenshots: [1, 2, 3].map((i) => dlBase + '/screenshots/' + b.app_id + '-' + i + '.png'),
         flatpakref_local_url: '/uploads/builder-flatpakref/' + b.app_id + '.flatpakref',
       }));
-    ok(res, { apps, updated_at: new Date().toISOString() });
+    const payload = { apps, updated_at: new Date().toISOString() };
+    publicListCache = { data: payload, expiresAt: Date.now() + PUBLIC_LIST_TTL_MS };
+    ok(res, payload);
   } catch (e) { next(e); }
 }
 

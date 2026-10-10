@@ -94,9 +94,11 @@ function cnbAuthUrl(cfg) {
 /** 读取仓库内 JSON 文件（git 传输，带令牌）
  * 注：CNB 的 /-/raw/ HTTP 端点不支持 Git 令牌认证（一律 400/404），
  *     故用浅克隆缓存 + git fetch + git show 读取——与 cnbTrigger 同一认证通道
+ * 失败时 reject（错误对象带 cnbAuthFailed=true 表示令牌失效），调用方可据此给出明确提示；
+ * 不要 resolve(null) 静默吞错——那会让"令牌过期"伪装成"没有数据"。
  */
 function cnbReadJson(cfg, file) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     try {
       const branch = cfg.cnb_branch || 'main';
       const h = require('crypto').createHash('md5').update(cfg.cnb_repo).digest('hex').slice(0, 12);
@@ -116,13 +118,13 @@ function cnbReadJson(cfg, file) {
         { cwd: dir, stdio: 'pipe', timeout: 15000, env });
       resolve(JSON.parse(out.toString('utf-8')));
     } catch (e) {
-      // 令牌失效是最高频故障：明确标记，控制器据此提示
+      // 令牌失效是最高频故障：明确标记，控制器/全局错误处理据此提示
       const msg = String(e.stderr || e.message || '');
       if (/Credentials have Expired|Authentication failed|HTTP 401|access denied/i.test(msg)) {
         e.cnbAuthFailed = true;
       }
       console.error('[builder] cnbReadJson 失败:', String(e.message).slice(0, 200));
-      resolve(null);
+      reject(e);
     }
   });
 }
@@ -136,16 +138,17 @@ async function cnbTrigger(cfg, key, force = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-trigger-'));
   const fname = `${key.replace(/[^A-Za-z0-9@._+-]/g, '_')}.json`;
   try {
+    // execSync 阻塞事件循环，必须带超时：git 挂在慢速连接上会拖死整个服务
     execSync(`git clone --depth 1 -b ${branch} ${JSON.stringify(cnbAuthUrl(cfg))} .`,
-      { cwd: dir, stdio: 'pipe' });
+      { cwd: dir, stdio: 'pipe', timeout: 60000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
     fs.mkdirSync(path.join(dir, 'pending'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'pending', fname), JSON.stringify({
       key, force, triggered_by: 'flathub-admin', triggered_at: new Date().toISOString(),
     }));
-    execSync('git add pending', { cwd: dir, stdio: 'pipe' });
+    execSync('git add pending', { cwd: dir, stdio: 'pipe', timeout: 15000 });
     execSync(`git -c user.name=flathub-admin -c user.email=admin@local commit -m ${JSON.stringify(`trigger: build ${key}${force ? ' (force)' : ''}`)}`,
-      { cwd: dir, stdio: 'pipe' });
-    execSync(`git push origin HEAD:${branch}`, { cwd: dir, stdio: 'pipe' });
+      { cwd: dir, stdio: 'pipe', timeout: 15000 });
+    execSync(`git push origin HEAD:${branch}`, { cwd: dir, stdio: 'pipe', timeout: 60000 });
     return { ok: true, message: `已触发流水线（pending/${fname}）` };
   } catch (e) {
     return { ok: false, message: `触发失败: ${String(e.stderr || e.message).slice(0, 300)}` };

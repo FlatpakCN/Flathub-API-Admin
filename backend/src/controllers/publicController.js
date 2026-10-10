@@ -660,13 +660,13 @@ async function getCategoryApps(req, res) {
         SELECT 1 FROM jsonb_array_elements_text(
           CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END
         ) AS cat
-        WHERE cat ILIKE $1
+        WHERE cat ILIKE $1 ESCAPE '\\'
       )
     `;
 
     const countResult = await pool.query(
       `SELECT COUNT(*) AS total FROM apps_original o LEFT JOIN apps_localized l ON o.app_id = l.app_id WHERE ${baseCondition}`,
-      [`%${category}%`]
+      [likePattern(category)]
     );
     const totalHits = parseInt(countResult.rows[0].total);
 
@@ -682,7 +682,7 @@ async function getCategoryApps(req, res) {
       WHERE ${baseCondition}
       ORDER BY o.name_en ASC
       LIMIT $2 OFFSET $3
-    `, [`%${category}%`, hitsPerPage, offset]);
+    `, [likePattern(category), hitsPerPage, offset]);
 
     const hits = dataResult.rows.map(row => {
       const categories = parseJson(row.categories) || [];
@@ -750,6 +750,11 @@ async function getRankedApps(req, res) {
 /**
  * 搜索应用列表（支持多条件筛选，返回本地化后的应用摘要列表）
  */
+// ILIKE 模糊匹配模板：转义 % _ \ 通配符（否则 keyword="%%" 变全表扫、含 \ 的词语义错乱）
+function likePattern(text) {
+  return `%${String(text).replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+}
+
 async function searchApps(req, res) {
   try {
     const {
@@ -778,29 +783,29 @@ async function searchApps(req, res) {
 
     // 关键词搜索（名称/摘要）
     if (keyword) {
-      conditions.push(`(o.name_en ILIKE $${idx} OR o.summary_en ILIKE $${idx} OR l.name_zh ILIKE $${idx} OR l.summary_zh ILIKE $${idx})`);
-      values.push(`%${keyword}%`);
+      conditions.push(`(o.name_en ILIKE $${idx} ESCAPE '\\' OR o.summary_en ILIKE $${idx} ESCAPE '\\' OR l.name_zh ILIKE $${idx} ESCAPE '\\' OR l.summary_zh ILIKE $${idx} ESCAPE '\\')`);
+      values.push(likePattern(keyword));
       idx++;
     }
 
     // 分类筛选（jsonb_typeof 防御脏数据，同 getCategoryApps）
     if (category) {
-      conditions.push(`EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END) AS cat WHERE cat ILIKE $${idx})`);
-      values.push(`%${category}%`);
+      conditions.push(`EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END) AS cat WHERE cat ILIKE $${idx} ESCAPE '\\')`);
+      values.push(likePattern(category));
       idx++;
     }
 
-    // 关键词标签筛选
+    // 关键词标签筛选（jsonb_typeof 防御脏数据：keywords 历史迁移存在非数组值，会令整个搜索 500）
     if (keyword_tag) {
-      conditions.push(`EXISTS (SELECT 1 FROM jsonb_array_elements_text(o.keywords) AS kw WHERE kw ILIKE $${idx})`);
-      values.push(`%${keyword_tag}%`);
+      conditions.push(`EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(o.keywords) = 'array' THEN o.keywords ELSE '[]'::jsonb END) AS kw WHERE kw ILIKE $${idx} ESCAPE '\\')`);
+      values.push(likePattern(keyword_tag));
       idx++;
     }
 
     // 开发者筛选
     if (developer) {
-      conditions.push(`o.developer_name ILIKE $${idx}`);
-      values.push(`%${developer}%`);
+      conditions.push(`o.developer_name ILIKE $${idx} ESCAPE '\\'`);
+      values.push(likePattern(developer));
       idx++;
     }
 
@@ -813,8 +818,8 @@ async function searchApps(req, res) {
 
     // 许可证筛选
     if (license) {
-      conditions.push(`o.project_license ILIKE $${idx}`);
-      values.push(`%${license}%`);
+      conditions.push(`o.project_license ILIKE $${idx} ESCAPE '\\'`);
+      values.push(likePattern(license));
       idx++;
     }
 

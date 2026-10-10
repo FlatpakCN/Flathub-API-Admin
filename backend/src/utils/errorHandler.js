@@ -28,8 +28,13 @@ function globalErrorHandler(err, req, res, _next) {
     return fail(res, err.message, err.status, err.code);
   }
 
-  // PostgreSQL 错误
-  if (err.code && err.code.startsWith('23')) {
+  // CNB 令牌失效（builderHelper 标记）：给出可操作的提示而非笼统 500
+  if (err.cnbAuthFailed) {
+    return fail(res, 'CNB 访问令牌已过期/失效，请到「应用构建 → 构建配置」更新令牌', 502, 502);
+  }
+
+  // PostgreSQL 错误（err.code 可能是非字符串，某些库用数字码）
+  if (typeof err.code === 'string' && err.code.startsWith('23')) {
     return fail(res, '数据约束冲突', 400, 400);
   }
 

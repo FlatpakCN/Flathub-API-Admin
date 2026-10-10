@@ -24,8 +24,31 @@ const server = http.createServer(app);
 
 // 中间件
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } })); // 安全头
-// 跨域：允许携带 Cookie（跨站会话 /api/v2/auth/session 需要）
-app.use(cors({ origin: true, credentials: true }));
+
+// 反向代理部署（nginx / EdgeOne 回源）：让 req.ip 取真实客户端 IP（限流与登录日志依赖）。
+// 数字 = 可信代理层数，若链路是「CDN → nginx → 本服务」请改为 2，否则 XFF 可被伪造。
+app.set('trust proxy', 1);
+
+// 跨域：白名单放行（*.flatpak.cn 子域 + 本地开发），允许携带 Cookie（跨站会话 /api/v2/auth/session 需要）。
+// 不能用 origin: true（反射任意 Origin + credentials 会令 CORS 完全失效）；
+// 额外域名通过环境变量 CORS_ORIGINS 追加（逗号分隔）。
+const EXTRA_CORS_ORIGINS = (process.env.CORS_ORIGINS || '')
+  .split(',').map((s) => s.trim()).filter(Boolean);
+app.use(cors({
+  origin(origin, callback) {
+    // 无 Origin 头（服务端调用 / curl / 同源请求）不涉及 CORS，直接放行
+    if (!origin) return callback(null, true);
+    let hostname = '';
+    try { hostname = new URL(origin).hostname; } catch { return callback(null, false); }
+    const allowed = EXTRA_CORS_ORIGINS.includes(origin)
+      || /\.flatpak\.cn$/i.test(hostname)
+      || /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(hostname);
+    // callback(null, false)：不抛 500，只是不下发 CORS 头（浏览器自行拦截）
+    callback(null, allowed);
+  },
+  credentials: true,
+}));
+
 app.use(cookieParser());                             // Cookie 解析
 app.use(express.json({ limit: '10mb' }));            // JSON 解析（限制 10MB）
 app.use(express.urlencoded({ extended: true }));

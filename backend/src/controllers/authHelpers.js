@@ -22,7 +22,8 @@ function issueToken(user) {
 
 /** 登录成功后的公共动作：更新登录信息 + 写操作日志 */
 async function postLoginBookkeeping(req, user, detail) {
-  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+  // req.ip 由 trust proxy 配置解析（直接读 XFF 头可被伪造）
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
   await pool.query(
     'UPDATE users SET last_login_at = NOW(), last_login_ip = $1 WHERE id = $2',
     [ip, user.id]
