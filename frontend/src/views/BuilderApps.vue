@@ -162,7 +162,7 @@ async function saveFields() {
       data.urls?.forEach((u) => { if (!fld.value.screenshots.includes(u)) fld.value.screenshots.push(u); });
       shotFiles.value = [];
     }
-    await builder.saveFields(fldRecord.value.key, { fields: fld.value });
+    await builder.saveFields(fldRecord.value.key, fld.value);
     message.success(fldRecord.value.enrolled ? '字段已保存' : '已收录到应用库');
     fldOpen.value = false;
     load();

@@ -262,6 +262,12 @@ async function upsertBuilderApp(cfg, b, fields = {}) {
     _build_smoke: b.smoke || null,
     _localLogo: `https://dl.flatpak.cn/icons/${b.app_id}.png`,
   };
+  // normalizeCategories 返回 null 表示"不动已有值"，须传 SQL NULL 让 COALESCE 生效；
+  // JSON.stringify(null) 会变成 jsonb 'null'（非 SQL NULL），反而覆盖旧分类
+  const categoriesJson = (() => {
+    const cats = normalizeCategories(fields.categories);
+    return cats ? JSON.stringify(cats) : null;
+  })();
   await pool.query(
     `INSERT INTO apps_original
        (app_id, name_en, summary_en, description_en, categories, metadata, type)
@@ -275,7 +281,7 @@ async function upsertBuilderApp(cfg, b, fields = {}) {
        synced_at = NOW()`,
     [b.app_id, fields.name_en || null, fields.summary_en || null,
      fields.description_en || null,
-     JSON.stringify(normalizeCategories(fields.categories)),
+     categoriesJson,
      JSON.stringify(meta)]
   );
   await pool.query(
@@ -286,7 +292,7 @@ async function upsertBuilderApp(cfg, b, fields = {}) {
        summary_zh    = COALESCE(EXCLUDED.summary_zh, apps_localized.summary_zh),
        categories_zh = COALESCE(EXCLUDED.categories_zh, apps_localized.categories_zh)`,
     [b.app_id, fields.name_zh || null, fields.summary_zh || null,
-     JSON.stringify(normalizeCategories(fields.categories))]
+     categoriesJson]
   );
 }
 
