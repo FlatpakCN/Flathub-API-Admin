@@ -14,6 +14,7 @@ const path = require('path');
 const authMiddleware = require('../middleware/auth');
 const { requirePermission } = require('../middleware/permission');
 const { rateLimit } = require('../middleware/rateLimit');
+const { AppError } = require('../utils/errorHandler');
 const adminCtrl = require('../controllers/adminController');
 const authCtrl = require('../controllers/authController');
 const userCtrl = require('../controllers/userController');
@@ -221,7 +222,8 @@ const builderUpload = multer({
   limits: { fileSize: 2 * 1024 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const ok = /\.(deb|rpm|appimage)$/i.test(file.originalname);
-    cb(ok ? null : new Error('仅支持 .deb / .rpm / .AppImage'), ok);
+    // AppError 才能被 globalErrorHandler 按自定义状态码处理（普通 Error 会兜底成 500"服务器内部错误"）
+    cb(ok ? null : new AppError('仅支持 .deb / .rpm / .AppImage 包文件', 400, 400), ok);
   },
 });
 
@@ -242,7 +244,8 @@ const shotUpload = multer({
     filename: (req, file, cb) => cb(null, `shot_${Date.now()}_${Math.round(Math.random() * 1e6)}.png`),
   }),
   limits: { fileSize: 20 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => cb(null, /\.png$/i.test(file.originalname)),
+  fileFilter: (req, file, cb) => cb(/\.png$/i.test(file.originalname)
+    ? null : new AppError('截图仅支持 PNG 格式', 400, 400), /\.png$/i.test(file.originalname)),
 });
 router.post('/builder/screenshots', authMiddleware, requirePermission('app:manage'), shotUpload.array('screenshots', 6), builderCtrl.uploadScreenshots);
 // COS 预签名直传（大包流量不过服务器）

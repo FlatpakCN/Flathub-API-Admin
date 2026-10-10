@@ -146,11 +146,31 @@ async function buildAppDetail(appId) {
 }
 
 /**
+ * 访问统计防刷：同一 IP 对同一应用每日只计一次（进程内去重，单实例部署足够；
+ * 目的在于挡住脚本连点刷"热门/飙升"排行，精确防刷需 Redis 级共享存储）。
+ * Map 按日重建，条目量 = 当日独立 (ip, appId) 组合数，有界。
+ */
+const viewDedupByDay = new Map(); // 'yyyy-mm-dd' -> Set('ip|appId')
+
+/**
  * 记录一次应用详情 API 访问（按日计数，fire-and-forget，失败不影响响应）
  * @param {string} appId - 应用 ID
+ * @param {string} [ip]  - 客户端 IP（用于每日去重；空串则不去重）
  */
-function recordAppView(appId) {
+function recordAppView(appId, ip = '') {
   if (!appId) return;
+  if (ip) {
+    const day = new Date().toISOString().slice(0, 10);
+    let set = viewDedupByDay.get(day);
+    if (!set) {
+      viewDedupByDay.clear(); // 换日：丢弃前一天的整套去重记录
+      set = new Set();
+      viewDedupByDay.set(day, set);
+    }
+    const key = `${ip}|${appId}`;
+    if (set.has(key)) return;
+    set.add(key);
+  }
   pool.query(`
     INSERT INTO app_view_daily (app_id, view_date, count)
     VALUES ($1, CURRENT_DATE, 1)

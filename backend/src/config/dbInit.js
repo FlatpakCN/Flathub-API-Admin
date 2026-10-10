@@ -225,6 +225,24 @@ async function initDatabase() {
     if (!e.message.includes('does not exist')) console.error('[DBInit] 回填自建应用截图失败:', e.message);
   }
 
+  // 2h. 迁移：搜索性能——pg_trgm 扩展 + GIN trigram 索引（幂等）
+  // /api/v2/search 与 /api/v2/collection/category/:cat 的 ILIKE '%kw%' 无索引时是全表顺序扫描
+  // （数千应用 × 每请求两查询），公开接口可被低成本打满 CPU；gin_trgm_ops 原生支持 ILIKE。
+  try {
+    await pool.query(`CREATE EXTENSION IF NOT EXISTS pg_trgm`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_apps_original_name_en_trgm
+      ON apps_original USING gin (name_en gin_trgm_ops)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_apps_original_summary_en_trgm
+      ON apps_original USING gin (summary_en gin_trgm_ops)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_apps_localized_name_zh_trgm
+      ON apps_localized USING gin (name_zh gin_trgm_ops)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_apps_localized_summary_zh_trgm
+      ON apps_localized USING gin (summary_zh gin_trgm_ops)`);
+  } catch (e) {
+    // CREATE EXTENSION 可能因权限不足失败（需数据库 owner/超管）：打印手动执行语句，不阻断启动
+    console.error('[DBInit] 创建 pg_trgm 搜索索引失败（权限不足时可手动执行）:', e.message);
+  }
+
   // 3. 同步日志表
   await pool.query(`
     CREATE TABLE IF NOT EXISTS sync_logs (

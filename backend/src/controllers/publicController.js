@@ -213,7 +213,7 @@ async function getAppDetail(req, res) {
     // 保证计数只反映真实的详情页访问
     const countView = !['0', 'false'].includes(String(req.query.countView));
     if (countView) {
-      recordAppView(app_id);
+      recordAppView(app_id, req.ip || '');
     }
 
     return success(res, detail);

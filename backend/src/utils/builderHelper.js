@@ -9,7 +9,7 @@
  *   bucket_dl                                     dl.flatpak.cn 源站桶（自建应用图标/截图，公有读；缺省用默认桶）
  *   cnb_repo / cnb_token / cnb_branch             触发流水线的 git 仓库与令牌
  */
-const { execSync, exec } = require('child_process');
+const { execFileSync, exec } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -104,18 +104,18 @@ function cnbReadJson(cfg, file) {
       const h = require('crypto').createHash('md5').update(cfg.cnb_repo).digest('hex').slice(0, 12);
       const dir = path.join(os.tmpdir(), `cnb-read-${h}`);
       const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+      const run = (args, timeout) =>
+        execFileSync('git', args, { cwd: dir, stdio: 'pipe', timeout, env });
       if (fs.existsSync(path.join(dir, '.git'))) {
         try {
-          execSync(`git fetch origin ${branch}`, { cwd: dir, stdio: 'pipe', timeout: 30000, env });
+          run(['fetch', 'origin', branch], 30000);
         } catch { /* 网络失败时退回本地缓存（上一次 fetch 的 origin/<branch>） */ }
       } else {
         fs.rmSync(dir, { recursive: true, force: true });
         fs.mkdirSync(dir, { recursive: true });
-        execSync(`git clone --depth 1 -b ${branch} ${JSON.stringify(cnbAuthUrl(cfg))} .`,
-          { cwd: dir, stdio: 'pipe', timeout: 60000, env });
+        run(['clone', '--depth', '1', '-b', branch, cnbAuthUrl(cfg), '.'], 60000);
       }
-      const out = execSync(`git show origin/${branch}:${JSON.stringify(file)}`,
-        { cwd: dir, stdio: 'pipe', timeout: 15000, env });
+      const out = run(['show', `origin/${branch}:${file}`], 15000);
       resolve(JSON.parse(out.toString('utf-8')));
     } catch (e) {
       // 令牌失效是最高频故障：明确标记，控制器/全局错误处理据此提示
@@ -137,18 +137,19 @@ async function cnbTrigger(cfg, key, force = false) {
   const branch = cfg.cnb_branch || 'main';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-trigger-'));
   const fname = `${key.replace(/[^A-Za-z0-9@._+-]/g, '_')}.json`;
+  // 全部走 execFileSync 数组传参：不经 shell，key/branch/repo 含特殊字符也只是普通参数（无注入面）
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  const run = (args, timeout) => execFileSync('git', args, { cwd: dir, stdio: 'pipe', timeout, env });
   try {
-    // execSync 阻塞事件循环，必须带超时：git 挂在慢速连接上会拖死整个服务
-    execSync(`git clone --depth 1 -b ${branch} ${JSON.stringify(cnbAuthUrl(cfg))} .`,
-      { cwd: dir, stdio: 'pipe', timeout: 60000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    run(['clone', '--depth', '1', '-b', branch, cnbAuthUrl(cfg), '.'], 60000);
     fs.mkdirSync(path.join(dir, 'pending'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'pending', fname), JSON.stringify({
       key, force, triggered_by: 'flathub-admin', triggered_at: new Date().toISOString(),
     }));
-    execSync('git add pending', { cwd: dir, stdio: 'pipe', timeout: 15000 });
-    execSync(`git -c user.name=flathub-admin -c user.email=admin@local commit -m ${JSON.stringify(`trigger: build ${key}${force ? ' (force)' : ''}`)}`,
-      { cwd: dir, stdio: 'pipe', timeout: 15000 });
-    execSync(`git push origin HEAD:${branch}`, { cwd: dir, stdio: 'pipe', timeout: 60000 });
+    run(['add', 'pending'], 15000);
+    run(['-c', 'user.name=flathub-admin', '-c', 'user.email=admin@local',
+      'commit', '-m', `trigger: build ${key}${force ? ' (force)' : ''}`], 15000);
+    run(['push', 'origin', `HEAD:${branch}`], 60000);
     return { ok: true, message: `已触发流水线（pending/${fname}）` };
   } catch (e) {
     return { ok: false, message: `触发失败: ${String(e.stderr || e.message).slice(0, 300)}` };

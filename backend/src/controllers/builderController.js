@@ -70,6 +70,33 @@ async function saveConfig(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// ── INDEX.json 读-改-写互斥 ──
+// upload（中转）与 finalize（直传）并发更新 INDEX.json 时，后写者会用旧快照覆盖前写者
+// （丢条目、rev 回跳）。进程内串行化即可（单实例部署）。
+let indexWriteChain = Promise.resolve();
+function withIndexWrite(task) {
+  const run = indexWriteChain.then(task, task);
+  indexWriteChain = run.then(() => {}, () => {});
+  return run;
+}
+
+// ── 事务包装：收录/字段保存要写 apps_original + apps_localized（+ screenshots）多条语句，
+// 半途失败会留下"半收录"状态（有行无本地化/字段存了截图没存），必须原子提交
+async function withTransaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 // POST /builder/upload —— 上传包 → COS pkg-store → 更新 INDEX → 触发流水线
 async function upload(req, res, next) {
   try {
@@ -77,36 +104,48 @@ async function upload(req, res, next) {
     const cfg = checkConfig(await loadBuilderConfig());
     const probe = probeFromFilename(req.file.originalname);
     const key = `${probe.name}@${probe.version}+${probe.format}+${probe.arch}`;
+    // 与 presign/下游接口同一套字符白名单：probeFromFilename 放行任意字符，
+    // 含中文/空格的文件名会生成下游 rebuild/enroll/saveFields 全都拒收的 key（传得上来、永远管不了）
+    if (!/^[A-Za-z0-9@._+-]+$/.test(key)) {
+      fs.unlink(req.file.path, () => {});
+      return fail(res, '文件名仅限字母数字及 ._-+@（不支持中文/空格）', 400, 400);
+    }
     const cosPath = `packages/${probe.name}/${probe.version}/${path.basename(req.file.originalname)}`;
 
-    // 大文件分片上传（multer 已落盘到临时目录）
-    await new Promise((resolve, reject) => {
-      pkgCos(cfg).sliceUploadFile({
-        ...pkgBucket(cfg),
-        Key: cosPath,
-        FilePath: req.file.path,
-        SliceSize: 8 * 1024 * 1024,
-        onProgress: (d) => {
-          if (d.percent && Math.floor(d.percent) % 25 === 0) {
-            console.log(`[builder] 上传 ${req.file.originalname}: ${Math.floor(d.percent)}%`);
-          }
-        },
-      }, (err) => (err ? reject(err) : resolve()));
-    });
-    fs.unlink(req.file.path, () => {});
+    try {
+      // 大文件分片上传（multer 已落盘到临时目录）
+      await new Promise((resolve, reject) => {
+        pkgCos(cfg).sliceUploadFile({
+          ...pkgBucket(cfg),
+          Key: cosPath,
+          FilePath: req.file.path,
+          SliceSize: 8 * 1024 * 1024,
+          onProgress: (d) => {
+            if (d.percent && Math.floor(d.percent) % 25 === 0) {
+              console.log(`[builder] 上传 ${req.file.originalname}: ${Math.floor(d.percent)}%`);
+            }
+          },
+        }, (err) => (err ? reject(err) : resolve()));
+      });
+    } finally {
+      // 失败路径也要清掉临时文件（单文件可达 2GB，泄漏会耗尽磁盘）
+      fs.unlink(req.file.path, () => {});
+    }
 
-    // INDEX.json 读改写（单管理员场景，简单锁：读→并→写）
-    const index = (await cosGetJson(cfg, INDEX_FILE)) || { rev: 0, packages: [] };
-    index.rev = (index.rev || 0) + 1;
-    index.updated_at = new Date().toISOString();
-    index.packages = (index.packages || []).filter((p) => p.key !== key);
-    index.packages.push({
-      key, name: probe.name, version: probe.version, arch: probe.arch,
-      format: probe.format, sha256: 'pending', size: req.file.size, path: cosPath,
-      uploaded_at: index.updated_at, uploaded_by: req.user?.username || 'admin',
-      note: req.body?.note || '',
+    const index = await withIndexWrite(async () => {
+      const idx = (await cosGetJson(cfg, INDEX_FILE)) || { rev: 0, packages: [] };
+      idx.rev = (idx.rev || 0) + 1;
+      idx.updated_at = new Date().toISOString();
+      idx.packages = (idx.packages || []).filter((p) => p.key !== key);
+      idx.packages.push({
+        key, name: probe.name, version: probe.version, arch: probe.arch,
+        format: probe.format, sha256: 'pending', size: req.file.size, path: cosPath,
+        uploaded_at: idx.updated_at, uploaded_by: req.user?.username || 'admin',
+        note: req.body?.note || '',
+      });
+      await cosPutJson(cfg, INDEX_FILE, idx);
+      return idx;
     });
-    await cosPutJson(cfg, INDEX_FILE, index);
 
     // 触发流水线
     const trigger = await cnbTrigger(cfg, key, false);
@@ -134,7 +173,10 @@ async function listApps(req, res, next) {
     const enrolled = new Set(
       (await pool.query(
         `SELECT app_id, metadata->>'_origin' AS origin FROM apps_original WHERE metadata->>'_origin' = 'builder'`
-      ).catch(() => ({ rows: [] }))).rows.map((r) => r.app_id)
+      ).catch((e) => {
+        console.error('[builder/listApps] 查询已收录应用失败:', e.message);
+        return { rows: [] };
+      })).rows.map((r) => r.app_id)
     );
     const apps = (index.packages || []).map((p) => {
       const built = state.built?.[p.key];
@@ -233,6 +275,8 @@ async function syncFlatpakref(req, res, next) {
     const synced = [];
     for (const [key, v] of Object.entries(state.built || {})) {
       if (!v.app_id || !['built', 'tested'].includes(v.status)) continue;
+      // app_id 来自流水线产物，落盘前仍按路径段白名单防御（对照 publicFlatpakref）
+      if (!/^[A-Za-z0-9._-]+$/.test(v.app_id)) continue;
       const text = await cosGetText(cfg, FLATPAKREF_KEY(v.app_id));
       if (!text) continue;
       fs.writeFileSync(path.join(FLATPAKREF_DIR, `${v.app_id}.flatpakref`), text);
@@ -255,7 +299,8 @@ function normalizeCategories(c) {
   return null;
 }
 
-async function upsertBuilderApp(cfg, b, fields = {}) {
+// db 默认用连接池；事务场景（enroll/saveFields）传入 withTransaction 的 client 复用同一连接
+async function upsertBuilderApp(cfg, b, fields = {}, db = pool) {
   const meta = {
     _origin: 'builder',
     _build_key: b.build_key || null,
@@ -268,7 +313,7 @@ async function upsertBuilderApp(cfg, b, fields = {}) {
     const cats = normalizeCategories(fields.categories);
     return cats ? JSON.stringify(cats) : null;
   })();
-  await pool.query(
+  await db.query(
     `INSERT INTO apps_original
        (app_id, name_en, summary_en, description_en, categories, metadata, type)
      VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, 'desktop-application')
@@ -284,7 +329,7 @@ async function upsertBuilderApp(cfg, b, fields = {}) {
      categoriesJson,
      JSON.stringify(meta)]
   );
-  await pool.query(
+  await db.query(
     `INSERT INTO apps_localized (app_id, name_zh, summary_zh, categories_zh)
      VALUES ($1, $2, $3, $4::jsonb)
      ON CONFLICT (app_id) DO UPDATE SET
@@ -305,7 +350,8 @@ async function enroll(req, res, next) {
     const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
     if (!built?.app_id) return fail(res, '该构建尚未产出 manifest（status=manifest/tested 才可收录）', 404, 404);
     const fields = fieldsRaw && typeof fieldsRaw === 'object' ? fieldsRaw : {};
-    await upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields);
+    await withTransaction((client) =>
+      upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields, client));
     success(res, { app_id: built.app_id }, `已收录 ${built.app_id} 到应用库`);
   } catch (e) { next(e); }
 }
@@ -314,7 +360,7 @@ async function enroll(req, res, next) {
 async function getFields(req, res, next) {
   try {
     const key = String(req.query.key || '');
-    const cfg = await loadBuilderConfig();
+    const cfg = checkConfig(await loadBuilderConfig());
     const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
     if (!built?.app_id) return fail(res, '未收录', 404, 404);
     const { rows } = await pool.query(
@@ -342,28 +388,37 @@ async function saveFields(req, res, next) {
     if (!key || !/^[A-Za-z0-9@._+-]+$/.test(key)) return fail(res, '无效的 key', 400, 400);
     const built = (await cnbReadJson(cfg, STATE_FILE))?.built?.[key];
     if (!built?.app_id) return fail(res, '该 key 无构建记录', 404, 404);
-    await upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields);
-    // screenshots 为弹窗提交的完整列表（已存 + 流水线 + 新传）；空数组 = 清空
-    if (Array.isArray(fields.screenshots)) {
-      const shots = fields.screenshots
-        .filter((src) => typeof src === 'string' && src)
-        .slice(0, 6)
-        .map((src, i) => ({
-          sizes: [{ src, scale: '1x', width: '1280', height: '720' }],
-          caption: fields.screenshot_captions?.[i] || '',
+    // screenshots 为弹窗提交的完整列表（已存 + 流水线 + 新传）；空数组 = 清空。
+    // captions 与 screenshots 下标对齐：先按原下标配对再过滤空项，
+    // 否则过滤后取 captions[i] 会整体前移错配到别的截图
+    const shotsInput = Array.isArray(fields.screenshots)
+      ? fields.screenshots
+          .map((src, i) => ({ src, caption: fields.screenshot_captions?.[i] || '' }))
+          .filter((x) => typeof x.src === 'string' && x.src)
+          .slice(0, 6)
+      : null;
+    // 与 upsertBuilderApp 同一事务：字段与截图要么都保存、都不保存，
+    // 避免出现"中文已存但截图没存"的半状态
+    await withTransaction(async (client) => {
+      await upsertBuilderApp(cfg, { app_id: built.app_id, build_key: key, smoke: built.smoke }, fields, client);
+      if (shotsInput) {
+        const shots = shotsInput.map((x, i) => ({
+          sizes: [{ src: x.src, scale: '1x', width: '1280', height: '720' }],
+          caption: x.caption,
           default: i === 0,
         }));
-      // 详情接口（appService.buildAppDetail）只读 metadata._localScreenshots，
-      // screenshots 列仅供弹窗回填 —— 两处必须同步写入
-      await pool.query(
-        `UPDATE apps_original
-            SET screenshots = $1::jsonb,
-                metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
-                synced_at = NOW()
-          WHERE app_id = $3`,
-        [JSON.stringify(shots), JSON.stringify({ _localScreenshots: shots }), built.app_id]
-      );
-    }
+        // 详情接口（appService.buildAppDetail）只读 metadata._localScreenshots，
+        // screenshots 列仅供弹窗回填 —— 两处必须同步写入
+        await client.query(
+          `UPDATE apps_original
+              SET screenshots = $1::jsonb,
+                  metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
+                  synced_at = NOW()
+            WHERE app_id = $3`,
+          [JSON.stringify(shots), JSON.stringify({ _localScreenshots: shots }), built.app_id]
+        );
+      }
+    });
     success(res, null, `字段已保存（${built.app_id}）`);
   } catch (e) { next(e); }
 }
@@ -400,18 +455,22 @@ async function uploadScreenshots(req, res, next) {
     for (let i = 1; i <= 6; i++) {
       if (await cosHead(cfg, `screenshots/${app_id}-${i}.png`)) existing.push(i);
     }
-    for (const file of req.files) {
-      while (existing.includes(n)) n++;
-      if (n > 6) break;
-      const Key = `screenshots/${app_id}-${n}.png`;
-      await new Promise((resolve, reject) => {
-        pkgCos(cfg).putObject({ ...dlBucket(cfg), Key, Body: fs.readFileSync(file.path), ACL: 'public-read' },
-          (err) => (err ? reject(err) : resolve()));
-      });
-      fs.unlink(file.path, () => {});
-      urls.push(`https://dl.flatpak.cn/screenshots/${app_id}-${n}.png`);
-      existing.push(n);
-      n++;
+    try {
+      for (const file of req.files) {
+        while (existing.includes(n)) n++;
+        if (n > 6) break;
+        const Key = `screenshots/${app_id}-${n}.png`;
+        await new Promise((resolve, reject) => {
+          pkgCos(cfg).putObject({ ...dlBucket(cfg), Key, Body: fs.readFileSync(file.path), ACL: 'public-read' },
+            (err) => (err ? reject(err) : resolve()));
+        });
+        urls.push(`https://dl.flatpak.cn/screenshots/${app_id}-${n}.png`);
+        existing.push(n);
+        n++;
+      }
+    } finally {
+      // 任意文件上传失败也要清掉全部临时文件（成功路径本就删除，失败泄漏难察觉）
+      for (const file of req.files) fs.unlink(file.path, () => {});
     }
     success(res, { urls }, `已上传 ${urls.length} 张截图`);
   } catch (e) { next(e); }
@@ -472,17 +531,24 @@ async function finalizeUpload(req, res, next) {
     if (!exists) return res.status(400).json({ code: 400, message: 'COS 上未找到该对象（直传未完成？）' });
     const probe = probeFromFilename(filename || key_path.split('/').pop());
     const bkey = `${probe.name}@${probe.version}+${probe.format}+${probe.arch}`;
-    const index = (await cosGetJson(cfg, INDEX_FILE)) || { rev: 0, packages: [] };
-    index.rev = (index.rev || 0) + 1;
-    index.updated_at = new Date().toISOString();
-    index.packages = (index.packages || []).filter((p) => p.key !== bkey);
-    index.packages.push({
-      key: bkey, name: probe.name, version: probe.version, arch: probe.arch,
-      format: probe.format, sha256: 'pending', size, path: key_path,
-      uploaded_at: index.updated_at, uploaded_by: req.user?.username || 'admin',
-      note,
+    // 与 upload 同一套 key 白名单 + 同一把 INDEX 写锁（两条上传路径同一终态）
+    if (!/^[A-Za-z0-9@._+-]+$/.test(bkey)) {
+      return res.status(400).json({ code: 400, message: '文件名仅限字母数字及 ._-+@（不支持中文/空格）' });
+    }
+    const index = await withIndexWrite(async () => {
+      const idx = (await cosGetJson(cfg, INDEX_FILE)) || { rev: 0, packages: [] };
+      idx.rev = (idx.rev || 0) + 1;
+      idx.updated_at = new Date().toISOString();
+      idx.packages = (idx.packages || []).filter((p) => p.key !== bkey);
+      idx.packages.push({
+        key: bkey, name: probe.name, version: probe.version, arch: probe.arch,
+        format: probe.format, sha256: 'pending', size, path: key_path,
+        uploaded_at: idx.updated_at, uploaded_by: req.user?.username || 'admin',
+        note,
+      });
+      await cosPutJson(cfg, INDEX_FILE, idx);
+      return idx;
     });
-    await cosPutJson(cfg, INDEX_FILE, index);
     const trigger = await cnbTrigger(cfg, bkey, false);
     ok(res, {
       message: trigger.ok ? `直传完成，${trigger.message}` : `直传完成，但触发失败: ${trigger.message}`,

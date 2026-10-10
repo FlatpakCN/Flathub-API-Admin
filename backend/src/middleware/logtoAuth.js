@@ -362,10 +362,15 @@ async function findOrCreateLogtoUser(payload, accountToken) {
     return { user, action: 'matched' };
   }
 
-  // 尝试用已验证的邮箱绑定已有账号
+  // 尝试用已验证的邮箱绑定已有账号。
+  // 安全边界：仅绑定"无后台权限"的普通账号（无角色且非超管）——
+  // 带 role_id / is_super_admin 的是后台管理身份，若按邮箱自动绑定，
+  // 任何人在 Logto 租户注册同名已验证邮箱即可静默接管后台账号
   if (payload.email && payload.email_verified === true) {
     const { rows } = await pool.query(
-      'SELECT id, username, email FROM users WHERE lower(email) = lower($1)',
+      `SELECT id, username, email, role_id, is_super_admin FROM users
+       WHERE lower(email) = lower($1)
+         AND is_super_admin = false AND role_id IS NULL`,
       [payload.email]
     );
     const byEmail = rows[0];

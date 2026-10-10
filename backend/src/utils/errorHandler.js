@@ -33,6 +33,15 @@ function globalErrorHandler(err, req, res, _next) {
     return fail(res, 'CNB 访问令牌已过期/失效，请到「应用构建 → 构建配置」更新令牌', 502, 502);
   }
 
+  // multer 上传错误：大小超限 → 413，其余（字段名错误等）→ 400。
+  // fileFilter 抛的 AppError 已在上面处理，不会走到这里
+  if (err.name === 'MulterError') {
+    if (err.code === 'LIMIT_FILE_SIZE_EXCEEDED') {
+      return fail(res, '文件大小超出限制', 413, 413);
+    }
+    return fail(res, `上传失败：${err.message}`, 400, 400);
+  }
+
   // PostgreSQL 错误（err.code 可能是非字符串，某些库用数字码）
   if (typeof err.code === 'string' && err.code.startsWith('23')) {
     return fail(res, '数据约束冲突', 400, 400);
