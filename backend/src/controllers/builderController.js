@@ -583,10 +583,11 @@ async function publicList(req, res, next) {
       return ok(res, { apps: [] });
     }
     // 仅发布已收录应用（收录 = apps_original 中 metadata._origin='builder'）；未收录的构建不对外展示。
-    // 同时取库里保存的名称/简介（管理员在「收录/字段」弹窗里填的）：
-    // INDEX.json 的 p.name 只是安装包文件名（如 naps2），展示必须以库里字段优先，缺失再回退包名
+    // 同时取库里保存的名称/简介/开发者/分类/推荐（管理员在「收录/字段」弹窗里填的），
+    // 令自建卡片与普通应用卡片信息一致；INDEX.json 的 p.name 只是安装包文件名，仅作缺省回退
     const enrolledRows = (await pool.query(
-      `SELECT o.app_id, o.name_en, o.summary_en, l.name_zh, l.summary_zh
+      `SELECT o.app_id, o.name_en, o.summary_en, o.developer_name, o.categories,
+              l.name_zh, l.summary_zh, l.categories_zh, l.is_recommended
          FROM apps_original o
          LEFT JOIN apps_localized l ON o.app_id = l.app_id
         WHERE o.metadata->>'_origin' = 'builder'`
@@ -606,6 +607,9 @@ async function publicList(req, res, next) {
           app_id: b.app_id,
           name: e.name_zh || e.name_en || p.name,
           summary: e.summary_zh || e.summary_en || '',
+          developer_name: e.developer_name || '',
+          categories: e.categories_zh || e.categories || [],
+          is_recommended: !!e.is_recommended,
           version: p.version,
           arch: p.arch,
           format: p.format,
