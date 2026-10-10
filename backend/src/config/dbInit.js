@@ -225,22 +225,41 @@ async function initDatabase() {
     if (!e.message.includes('does not exist')) console.error('[DBInit] 回填自建应用截图失败:', e.message);
   }
 
-  // 2h. 迁移：搜索性能——pg_trgm 扩展 + GIN trigram 索引（幂等）
+  // 2h. 迁移：搜索性能——pg_trgm 扩展 + GIN trigram 索引（全自动、幂等，重启即生效）
   // /api/v2/search 与 /api/v2/collection/category/:cat 的 ILIKE '%kw%' 无索引时是全表顺序扫描
   // （数千应用 × 每请求两查询），公开接口可被低成本打满 CPU；gin_trgm_ops 原生支持 ILIKE。
+  // pg_trgm 自 PG 13 起是 trusted 扩展，普通建库用户即可自动安装；
+  // 更老版本/无权限时跳过（不阻断启动），下次重启自动重试，人工补救只需超管执行一次
+  // CREATE EXTENSION pg_trgm; 再重启本服务即可补齐索引。
   try {
-    await pool.query(`CREATE EXTENSION IF NOT EXISTS pg_trgm`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_apps_original_name_en_trgm
-      ON apps_original USING gin (name_en gin_trgm_ops)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_apps_original_summary_en_trgm
-      ON apps_original USING gin (summary_en gin_trgm_ops)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_apps_localized_name_zh_trgm
-      ON apps_localized USING gin (name_zh gin_trgm_ops)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_apps_localized_summary_zh_trgm
-      ON apps_localized USING gin (summary_zh gin_trgm_ops)`);
+    const ext = await pool.query(`SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'`);
+    if (ext.rowCount === 0) {
+      await pool.query(`CREATE EXTENSION IF NOT EXISTS pg_trgm`);
+      console.log('[DBInit] 已自动安装 pg_trgm 扩展');
+    }
+    // 扩展就绪后逐条建索引：单条失败不影响其余（表可能尚在、锁冲突等），且下次重启幂等补齐
+    const trgmIndexes = [
+      ['idx_apps_original_name_en_trgm',
+        `CREATE INDEX IF NOT EXISTS idx_apps_original_name_en_trgm ON apps_original USING gin (name_en gin_trgm_ops)`],
+      ['idx_apps_original_summary_en_trgm',
+        `CREATE INDEX IF NOT EXISTS idx_apps_original_summary_en_trgm ON apps_original USING gin (summary_en gin_trgm_ops)`],
+      ['idx_apps_localized_name_zh_trgm',
+        `CREATE INDEX IF NOT EXISTS idx_apps_localized_name_zh_trgm ON apps_localized USING gin (name_zh gin_trgm_ops)`],
+      ['idx_apps_localized_summary_zh_trgm',
+        `CREATE INDEX IF NOT EXISTS idx_apps_localized_summary_zh_trgm ON apps_localized USING gin (summary_zh gin_trgm_ops)`],
+    ];
+    for (const [name, sql] of trgmIndexes) {
+      try {
+        await pool.query(sql);
+      } catch (e) {
+        console.error(`[DBInit] 创建搜索索引 ${name} 失败（下次启动自动重试）:`, e.message);
+      }
+    }
+    console.log('[DBInit] pg_trgm 搜索索引已就绪');
   } catch (e) {
-    // CREATE EXTENSION 可能因权限不足失败（需数据库 owner/超管）：打印手动执行语句，不阻断启动
-    console.error('[DBInit] 创建 pg_trgm 搜索索引失败（权限不足时可手动执行）:', e.message);
+    console.warn('[DBInit] pg_trgm 扩展安装失败，本轮跳过搜索索引（不影响启动）:',
+      e.message,
+      '| 如 PG < 13 或当前用户无 CREATE 权限，请数据库超管执行 CREATE EXTENSION pg_trgm; 后重启本服务');
   }
 
   // 3. 同步日志表
