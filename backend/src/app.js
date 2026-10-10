@@ -29,7 +29,8 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } })); // �
 // 数字 = 可信代理层数，若链路是「CDN → nginx → 本服务」请改为 2，否则 XFF 可被伪造。
 app.set('trust proxy', 1);
 
-// 跨域：白名单放行（*.flatpak.cn 子域 + 本地开发），允许携带 Cookie（跨站会话 /api/v2/auth/session 需要）。
+// 跨域：白名单放行（*.flatpak.cn 子域 + 管理后台域名 flatpak.jumbotron.cn + 本地开发），
+// 允许携带 Cookie（跨站会话 /api/v2/auth/session 需要）。
 // 不能用 origin: true（反射任意 Origin + credentials 会令 CORS 完全失效）；
 // 额外域名通过环境变量 CORS_ORIGINS 追加（逗号分隔）。
 const EXTRA_CORS_ORIGINS = (process.env.CORS_ORIGINS || '')
@@ -42,6 +43,7 @@ app.use(cors({
     try { hostname = new URL(origin).hostname; } catch { return callback(null, false); }
     const allowed = EXTRA_CORS_ORIGINS.includes(origin)
       || /\.flatpak\.cn$/i.test(hostname)
+      || /^flatpak\.jumbotron\.cn$/i.test(hostname)   // 管理后台部署域名（与 COS 桶 CORS 配置一致）
       || /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(hostname);
     // callback(null, false)：不抛 500，只是不下发 CORS 头（浏览器自行拦截）
     callback(null, allowed);
