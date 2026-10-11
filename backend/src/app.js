@@ -42,8 +42,8 @@ app.use(cors({
     let hostname = '';
     try { hostname = new URL(origin).hostname; } catch { return callback(null, false); }
     const allowed = EXTRA_CORS_ORIGINS.includes(origin)
-      || /\.flatpak\.cn$/i.test(hostname)
-      || /^flatpak\.jumbotron\.cn$/i.test(hostname)   // 管理后台部署域名（与 COS 桶 CORS 配置一致）
+      || /^(.+\.)?flatpak\.cn$/i.test(hostname)     // 主域 flatpak.cn 及全部子域（裸域不带子域前缀，不能只匹配子域）
+      || /^flatpak\.jumbotron\.cn$/i.test(hostname) // 管理后台部署域名（与 COS 桶 CORS 配置一致）
       || /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(hostname);
     // callback(null, false)：不抛 500，只是不下发 CORS 头（浏览器自行拦截）
     callback(null, allowed);
