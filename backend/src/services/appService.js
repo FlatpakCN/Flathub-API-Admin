@@ -47,8 +47,11 @@ async function buildAppDetail(appId) {
   if (result.rows.length === 0) return null;
   const row = result.rows[0];
 
-  // 隐藏应用不对外展示
+  // 隐藏应用不对外展示；自建应用（builder）已从站点彻底下线，详情直链同样 404
   if (row.is_hidden) return null;
+  if (row.metadata && (typeof row.metadata === 'object')
+    && row.metadata._origin === 'builder') return null;
+  if (typeof row.metadata === 'string' && row.metadata.includes('"_origin":"builder"')) return null;
 
   // 解析 JSONB 字段
   const categories = typeof row.categories === 'string'

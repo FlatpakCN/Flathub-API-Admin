@@ -234,20 +234,6 @@ router.get('/builder/apps', authMiddleware, requirePermission('app:list'), build
 router.post('/builder/rebuild', authMiddleware, requirePermission('app:manage'), builderCtrl.rebuild);
 router.get('/builder/logs', authMiddleware, requirePermission('log:view'), builderCtrl.getLog);
 router.get('/builder/manifest', authMiddleware, requirePermission('app:list'), builderCtrl.getManifest);
-router.post('/builder/sync-flatpakref', authMiddleware, requirePermission('app:manage'), builderCtrl.syncFlatpakref);
-router.post('/builder/enroll', authMiddleware, requirePermission('app:manage'), builderCtrl.enroll);
-router.get('/builder/app-fields', authMiddleware, requirePermission('app:list'), builderCtrl.getFields);
-router.put('/builder/app-fields', authMiddleware, requirePermission('app:manage'), builderCtrl.saveFields);
-const shotUpload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => cb(null, path.resolve(__dirname, '../../uploads/builder-tmp')),
-    filename: (req, file, cb) => cb(null, `shot_${Date.now()}_${Math.round(Math.random() * 1e6)}.png`),
-  }),
-  limits: { fileSize: 20 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => cb(/\.png$/i.test(file.originalname)
-    ? null : new AppError('截图仅支持 PNG 格式', 400, 400), /\.png$/i.test(file.originalname)),
-});
-router.post('/builder/screenshots', authMiddleware, requirePermission('app:manage'), shotUpload.array('screenshots', 6), builderCtrl.uploadScreenshots);
 // COS 预签名直传（大包流量不过服务器）
 router.post('/builder/presign', authMiddleware, requirePermission('app:manage'), builderCtrl.presign);
 router.post('/builder/finalize', authMiddleware, requirePermission('app:manage'), builderCtrl.finalizeUpload);

@@ -46,19 +46,6 @@ const builder = {
     return request.get(`/admin/builder/manifest`, { params: { key }, timeout: 60000 });
   },
 
-  // 收录到应用库（幂等）
-  enroll(key, fields) {
-    return request.post('/admin/builder/enroll', { key, fields }, { timeout: 60000 });
-  },
-
-  // 字段读写
-  getFields(key) {
-    return request.get('/admin/builder/app-fields', { params: { key }, timeout: 60000 });
-  },
-  saveFields(key, fields) {
-    return request.put('/admin/builder/app-fields', { key, fields }, { timeout: 60000 });
-  },
-
   // COS 预签名直传（浏览器直连 COS，服务器零流量）
   presign(filename, size) {
     return request.post('/admin/builder/presign', { filename, size }, { timeout: 30000 });
@@ -80,17 +67,6 @@ const builder = {
     const raw = typeof e?.response?.data === 'string' ? e.response.data : '';
     const pick = (tag) => (raw.match(new RegExp('<' + tag + '>([^<]*)</' + tag + '>')) || [])[1];
     return pick('Message') || pick('Code') || e?.response?.data?.error || e?.response?.data?.message || e?.message;
-  },
-
-  // 手动上传截图（png，≤6 张）
-  uploadScreenshots(appId, files) {
-    const fd = new FormData();
-    fd.append('app_id', appId);
-    files.forEach((f) => fd.append('screenshots', f));
-    return request.post('/admin/builder/screenshots', fd, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 300000,
-    });
   },
 };
 
