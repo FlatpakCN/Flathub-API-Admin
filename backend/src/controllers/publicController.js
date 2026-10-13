@@ -78,6 +78,8 @@ async function listApps(req, res) {
     let idx = 1;
 
     conditions.push('(l.is_hidden IS NULL OR l.is_hidden = false)');
+    // 自建应用（builder）不进入公开目录列表：仅保留详情直链与 /builder/apps 专属入口
+    conditions.push(`o.metadata->>'_origin' IS DISTINCT FROM 'builder'`);
 
     if (appType && appType !== 'apps') {
       conditions.push(`o.type = $${idx}`);
@@ -656,6 +658,7 @@ async function getCategoryApps(req, res) {
     // 避免 jsonb_array_elements_text 展开标量报错拖垮全部分类页
     const baseCondition = `
       (l.is_hidden IS NULL OR l.is_hidden = false)
+      AND o.metadata->>'_origin' IS DISTINCT FROM 'builder'
       AND EXISTS (
         SELECT 1 FROM jsonb_array_elements_text(
           CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END
@@ -778,8 +781,9 @@ async function searchApps(req, res) {
     let values = [];
     let idx = 1;
 
-    // 排除隐藏应用
+    // 排除隐藏应用；自建应用（builder）不参与公开搜索
     conditions.push('(l.is_hidden IS NULL OR l.is_hidden = false)');
+    conditions.push(`o.metadata->>'_origin' IS DISTINCT FROM 'builder'`);
 
     // 关键词搜索（名称/摘要）
     if (keyword) {
