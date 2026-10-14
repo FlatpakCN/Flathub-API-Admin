@@ -201,6 +201,7 @@ async function getAppViewRanking({ days = null, limit = 10 } = {}) {
     LEFT JOIN apps_original o ON o.app_id = v.app_id
     LEFT JOIN apps_localized l ON l.app_id = v.app_id
     WHERE COALESCE(l.is_hidden, false) = false
+      AND COALESCE(o.metadata->>'_origin', '') <> 'builder'
       ${windowClause}
     GROUP BY v.app_id, o.name_en, l.name_zh
     ORDER BY views DESC

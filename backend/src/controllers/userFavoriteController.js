@@ -33,6 +33,7 @@ async function list(req, res) {
                 o.metadata->>'_localLogo' AS local_logo,
                 l.is_recommended,
                 o.app_id IS NOT NULL AS target_exists,
+                o.metadata->>'_origin' AS origin,
                 COALESCE(l.is_hidden, false) AS is_hidden
          FROM user_favorites f
          LEFT JOIN apps_original o ON o.app_id = f.target_id
@@ -41,9 +42,9 @@ async function list(req, res) {
          ORDER BY f.created_at DESC`,
         [req.user.id]
       );
-      // 目标已被删除 / 隐藏时直接跳过（与公共应用集口径一致）
+      // 目标已被删除 / 隐藏 / 自建应用下线时直接跳过（与公共目录口径一致）
       const list = rows
-        .filter((row) => row.target_exists && !row.is_hidden)
+        .filter((row) => row.target_exists && !row.is_hidden && row.origin !== 'builder')
         .map((row) => ({
           app_id: row.app_id,
           name: row.name,
@@ -102,11 +103,12 @@ async function add(req, res) {
     }
 
     if (type === 'app') {
-      // 应用需存在且未隐藏，避免收藏垃圾 ID 后点进去 404
+      // 应用需存在且未隐藏（自建应用已下线同样不可收藏），避免收藏垃圾 ID 后点进去 404
       const exists = await pool.query(
         `SELECT 1 FROM apps_original o
          LEFT JOIN apps_localized l ON l.app_id = o.app_id
-         WHERE o.app_id = $1 AND COALESCE(l.is_hidden, false) = false`,
+         WHERE o.app_id = $1 AND COALESCE(l.is_hidden, false) = false
+           AND COALESCE(o.metadata->>'_origin', '') <> 'builder'`,
         [id]
       );
       if (exists.rows.length === 0) {

@@ -264,6 +264,7 @@ async function listApps(req, res) {
               COALESCE(l.summary_zh, o.summary_en, '') AS summary,
               o.developer_name,
               o.metadata->>'_localLogo' AS local_logo,
+              o.metadata->>'_origin' AS origin,
               COALESCE(l.is_hidden, false) AS is_hidden,
               l.is_recommended
        FROM user_collection_apps a
@@ -273,9 +274,9 @@ async function listApps(req, res) {
        ORDER BY a.added_at DESC`,
       [collection.id]
     );
-    // 已隐藏应用直接跳过：与公共应用集"列表不可见"的口径一致
+    // 已隐藏应用与自建应用直接跳过：与公共目录"列表不可见"的口径一致
     const list = rows
-      .filter((row) => !row.is_hidden)
+      .filter((row) => !row.is_hidden && row.origin !== 'builder')
       .map((row) => ({
         app_id: row.app_id,
         name: row.name,
@@ -317,11 +318,12 @@ async function addApp(req, res) {
     if (!appId || appId.length > 255) {
       return fail(res, '应用 ID 无效', 400, 400);
     }
-    // 应用需存在且未隐藏，避免收藏垃圾 ID 后列表点进去 404
+    // 应用需存在且未隐藏（自建应用同样不可加入应用集），避免收藏垃圾 ID 后列表点进去 404
     const exists = await pool.query(
       `SELECT 1 FROM apps_original o
        LEFT JOIN apps_localized l ON l.app_id = o.app_id
-       WHERE o.app_id = $1 AND COALESCE(l.is_hidden, false) = false`,
+       WHERE o.app_id = $1 AND COALESCE(l.is_hidden, false) = false
+         AND COALESCE(o.metadata->>'_origin', '') <> 'builder'`,
       [appId]
     );
     if (exists.rows.length === 0) {
