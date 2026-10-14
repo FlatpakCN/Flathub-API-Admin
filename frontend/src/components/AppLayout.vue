@@ -24,22 +24,6 @@
           <template #icon><dashboard-outlined /></template>
           仪表盘
         </a-menu-item>
-        <a-sub-menu key="app-builder" v-if="hasAnyVisible(['builder-upload', 'builder-apps', 'builder-config'])">
-          <template #icon><tool-outlined /></template>
-          <template #title>应用构建</template>
-          <a-menu-item key="builder-upload" v-if="canSee('builder-upload')">
-            <template #icon><cloud-upload-outlined /></template>
-            上传构建
-          </a-menu-item>
-          <a-menu-item key="builder-apps" v-if="canSee('builder-apps')">
-            <template #icon><build-outlined /></template>
-            构建管理
-          </a-menu-item>
-          <a-menu-item key="builder-config" v-if="canSee('builder-config')">
-            <template #icon><setting-outlined /></template>
-            构建配置
-          </a-menu-item>
-        </a-sub-menu>
         <a-sub-menu key="data-management" v-if="hasAnyVisible(['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'])">
           <template #icon><database-outlined /></template>
           <template #title>数据管理</template>
@@ -225,9 +209,6 @@ const currentTitle = computed(() => {
 });
 
 const menuRouteMap = {
-  'builder-upload': 'BuilderUpload',
-  'builder-apps': 'BuilderApps',
-  'builder-config': 'BuilderConfig',
   dashboard: 'Dashboard',
   apps: 'AppList',
   'sync-logs': 'SyncLog',
@@ -288,10 +269,7 @@ function syncMenuWithRoute() {
     selectedKeys.value = [];
   }
   const key = selectedKeys.value[0];
-  // 各分支并列判断：外层再包一层同集合的 if 会把 builder 分支变成不可达死代码
-  if (['builder-upload', 'builder-apps', 'builder-config'].includes(key)) {
-    openKeys.value = ['app-builder'];
-  } else if (['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
+  if (['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
     openKeys.value = ['data-management'];
   } else if (['comments', 'sensitive-words'].includes(key)) {
     openKeys.value = ['comment-management'];

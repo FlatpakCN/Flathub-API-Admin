@@ -78,7 +78,7 @@ async function listApps(req, res) {
     let idx = 1;
 
     conditions.push('(l.is_hidden IS NULL OR l.is_hidden = false)');
-    // 自建应用（builder）不进入公开目录列表：仅保留详情直链与 /builder/apps 专属入口
+    // 自建应用（builder，历史构建产物）不进入公开目录列表
     conditions.push(`o.metadata->>'_origin' IS DISTINCT FROM 'builder'`);
 
     if (appType && appType !== 'apps') {

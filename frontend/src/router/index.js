@@ -43,24 +43,6 @@ const routes = [
         meta: { title: '编辑', hidden: true, permission: 'app:list' },
       },
       {
-        path: 'builder-upload',
-        name: 'BuilderUpload',
-        component: () => import('../views/BuilderUpload.vue'),
-        meta: { title: '上传构建', permission: 'app:manage' },
-      },
-      {
-        path: 'builder-apps',
-        name: 'BuilderApps',
-        component: () => import('../views/BuilderApps.vue'),
-        meta: { title: '构建管理', permission: 'app:list' },
-      },
-      {
-        path: 'builder-config',
-        name: 'BuilderConfig',
-        component: () => import('../views/BuilderConfig.vue'),
-        meta: { title: '构建配置', permission: 'system:config' },
-      },
-    {
         path: 'sync-logs',
         name: 'SyncLog',
         component: () => import('../views/SyncLog.vue'),

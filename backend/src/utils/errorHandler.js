@@ -28,11 +28,6 @@ function globalErrorHandler(err, req, res, _next) {
     return fail(res, err.message, err.status, err.code);
   }
 
-  // CNB 令牌失效（builderHelper 标记）：给出可操作的提示而非笼统 500
-  if (err.cnbAuthFailed) {
-    return fail(res, 'CNB 访问令牌已过期/失效，请到「应用构建 → 构建配置」更新令牌', 502, 502);
-  }
-
   // multer 上传错误：大小超限 → 413，其余（字段名错误等）→ 400。
   // fileFilter 抛的 AppError 已在上面处理，不会走到这里
   if (err.name === 'MulterError') {
