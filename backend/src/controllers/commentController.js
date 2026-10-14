@@ -34,6 +34,8 @@ function formatAuthor(row) {
     username: row.author_username,
     displayName: row.author_display_name || row.author_username,
     avatar: row.author_avatar || null,
+    // 管理员标识：超管或拥有任意后台角色的账号，前端在昵称后显示徽标
+    isAdmin: row.author_is_super_admin === true || row.author_role_id != null,
   };
 }
 
@@ -60,7 +62,8 @@ async function listPublic(req, res) {
     const offset = (page - 1) * pageSize;
     const { rows: topRows } = await pool.query(
       `SELECT c.id, c.user_id, c.content, c.is_pinned, c.created_at,
-              u.username AS author_username, u.display_name AS author_display_name, u.avatar AS author_avatar
+              u.username AS author_username, u.display_name AS author_display_name, u.avatar AS author_avatar,
+              u.is_super_admin AS author_is_super_admin, u.role_id AS author_role_id
        FROM comments c
        JOIN users u ON u.id = c.user_id
        WHERE c.target_type = $1 AND c.target_key = $2 AND c.parent_id IS NULL AND c.status = 'visible'
@@ -83,7 +86,8 @@ async function listPublic(req, res) {
       const ids = list.map((c) => c.id);
       const { rows: replyRows } = await pool.query(
         `SELECT c.id, c.parent_id, c.user_id, c.content, c.created_at,
-                u.username AS author_username, u.display_name AS author_display_name, u.avatar AS author_avatar
+                u.username AS author_username, u.display_name AS author_display_name, u.avatar AS author_avatar,
+                u.is_super_admin AS author_is_super_admin, u.role_id AS author_role_id
          FROM comments c
          JOIN users u ON u.id = c.user_id
          WHERE c.parent_id = ANY($1) AND c.status = 'visible'
