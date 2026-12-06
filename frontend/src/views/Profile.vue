@@ -52,6 +52,7 @@
 <script setup>
 import { reactive, ref, onMounted } from 'vue';
 import { message } from 'ant-design-vue';
+import { updateAdminUser } from '../store/adminSession';
 import admin from '../api/admin';
 
 const infoForm = reactive({ username: '', displayName: '', email: '' });
@@ -90,14 +91,7 @@ onMounted(async () => {
   }
 });
 
-/** 同步 localStorage 中的用户信息（顶栏显示名） */
-function syncLocalUser(patch) {
-  try {
-    const stored = JSON.parse(localStorage.getItem('admin_user') || '{}');
-    localStorage.setItem('admin_user', JSON.stringify({ ...stored, ...patch }));
-    window.dispatchEvent(new Event('user-updated'));
-  } catch { /* ignore */ }
-}
+
 
 async function saveProfile() {
   savingInfo.value = true;
@@ -109,7 +103,7 @@ async function saveProfile() {
     if (res.data) {
       infoForm.displayName = res.data.display_name || '';
       infoForm.email = res.data.email || '';
-      syncLocalUser({ displayName: res.data.display_name || '' });
+      updateAdminUser({ display_name: res.data.display_name || '' });
     }
     message.success('个人资料更新成功');
   } catch (err) {

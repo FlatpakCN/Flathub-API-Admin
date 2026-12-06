@@ -102,7 +102,9 @@ async function restoreBackup(task, archive, storage) {
   const params = { Bucket: storage.bucket, Region: storage.region, Key: tasks.backupKey(task.task_data.filename) };
   const head = await storage.cos.headObject(params);
   if (Number(head.headers['content-length']) > tasks.MAX_BACKUP_BYTES) throw new Error('备份文件超出大小限制');
-  await storage.cos.getObject({ ...params, IfMatch: head.headers.etag, Output: fs.createWriteStream(archive) });
+  const etag = head.headers.etag;
+  if (task.task_data.etag && task.task_data.etag !== etag) throw new Error('备份文件已变更，请重新提交恢复');
+  await storage.cos.getObject({ ...params, IfMatch: etag, Output: fs.createWriteStream(archive) });
   await tasks.updateTask(task.id, 'running', 30, '正在校验备份...');
   const urls = new Map();
   const data = await readBackupArchive(fs.createReadStream(archive), {
@@ -133,9 +135,14 @@ async function runNextBackup() {
     );
     if (!lock.acquired) return false;
     try {
-      const { rows: [task] } = await connection.query(
-        "SELECT * FROM backup_tasks WHERE status IN ('pending', 'running') ORDER BY created_at, id LIMIT 1"
-      );
+      const task = await pool.transaction(async (db) => {
+        const { rows: [current] } = await db.query(
+          "SELECT * FROM backup_tasks WHERE status IN ('pending', 'running') ORDER BY created_at, id LIMIT 1 FOR UPDATE"
+        );
+        if (!current) return null;
+        await tasks.updateTask(current.id, 'running', current.progress, '正在执行任务...', null, db);
+        return current;
+      });
       if (!task) return false;
       let tmp;
       try {

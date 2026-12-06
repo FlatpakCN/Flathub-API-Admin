@@ -116,8 +116,8 @@ SYNC_CONCURRENCY: 4
 # SYNC_MEDIA: 1   # 1=强制下载媒体；0=强制跳过；不设置=自动（COS 配置齐备才下载）
 # TRANSLATE_MAX_MINUTES: 330   # 翻译任务最长运行分钟数（--max-minutes 未指定时的默认值）
 
-# 说明：AI 翻译（DeepSeek）配置不在本文件定义，直接读取数据库 system_config
-# （后台「系统配置 → AI 配置」页面保存，HTTP 服务与流水线共用同一份配置）。
+# 使用部署密钥时，DEEPSEEK_API_KEY 和可选的 DEEPSEEK_API_BASE 可在此设置。
+# 如读取在后台加密保存的凭据，需配置与 EdgeOne 相同的 CONFIG_ENCRYPTION_KEY。
 ```
 
 > 注意：一旦密钥文件声明了任意 `allow_*` 字段，CNB 会**忽略触发者角色**，完全按 `allow_*`
@@ -279,6 +279,8 @@ LOGO/截图缺失或仍指向 `/uploads/` 本地路径的应用，重新下载�
 
 `backend/src/services/syncService.js` 作为同步内核保留，只由流水线脚本 `syncNow.js` 调用。
 需要手动同步时用分支详情页按钮，或在服务器上直接执行第八节的命令。
+元数据子项全部失败时，流水线退出码为 `1`。部分失败会记录受影响的缓存项，失败项保留上次成功数据。
+五分钟队列有独立的备份和翻译执行单元。
 
 ## 八、本地手动运行（调试）
 

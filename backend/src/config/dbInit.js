@@ -4,9 +4,37 @@ const config = require('./index');
 const pool = require('./database');
 
 async function initDatabase() {
-  const schema = await fs.readFile(path.join(__dirname, '../../migrations/mysql/001_initial.sql'), 'utf8');
-  for (const statement of schema.split(';').map((sql) => sql.trim()).filter(Boolean)) {
-    await pool.query(statement);
+  const directory = path.join(__dirname, '../../migrations/mysql');
+  const migrations = (await fs.readdir(directory)).filter((name) => /^\d{3}_[a-z0-9_]+\.sql$/.test(name)).sort();
+  const db = await pool.connect();
+  try {
+    const { rows: [lock] } = await db.query(
+      "SELECT GET_LOCK(CONCAT('fhub-migrate-', MD5(DATABASE())), 30) AS acquired"
+    );
+    if (!lock.acquired) throw new Error('数据库迁移正在执行');
+    try {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          filename VARCHAR(255) PRIMARY KEY,
+          applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+        ) ENGINE=InnoDB
+      `);
+      const { rows } = await db.query('SELECT filename FROM schema_migrations');
+      const applied = new Set(rows.map(({ filename }) => filename));
+      for (const filename of migrations) {
+        if (applied.has(filename)) continue;
+        const source = await fs.readFile(path.join(directory, filename), 'utf8');
+        // MySQL 5.7 commits DDL implicitly. Migration statements must be safe to rerun.
+        for (const statement of source.split(';').map((sql) => sql.trim()).filter(Boolean)) {
+          await db.query(statement);
+        }
+        await db.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [filename]);
+      }
+    } finally {
+      await db.query("SELECT RELEASE_LOCK(CONCAT('fhub-migrate-', MD5(DATABASE())))");
+    }
+  } finally {
+    db.release();
   }
 }
 

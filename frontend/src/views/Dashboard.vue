@@ -52,8 +52,8 @@
           <sync-outlined /> 最近同步
         </template>
         <div class="stat-value" v-if="stats.lastSync">
-          <a-tag :color="stats.lastSync.status === 'success' ? 'green' : 'red'">
-            {{ stats.lastSync.status === 'success' ? '成功' : '失败' }}
+          <a-tag :color="syncStatuses[stats.lastSync.status]?.color">
+            {{ syncStatuses[stats.lastSync.status]?.text || stats.lastSync.status }}
           </a-tag>
         </div>
         <div class="stat-value" v-else>-</div>
@@ -151,6 +151,12 @@ import {
 
 const appStore = useAppStore();
 
+const syncStatuses = {
+  success: { color: 'green', text: '成功' },
+  partial: { color: 'orange', text: '部分失败' },
+  failed: { color: 'red', text: '失败' },
+  cancelled: { color: 'default', text: '已取消' },
+};
 const stats = computed(() => appStore.stats);
 
 const pickCards = computed(() => [

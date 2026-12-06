@@ -367,19 +367,18 @@ async function findOrCreateLogtoUser(payload, accountToken) {
   // 带 role_id / is_super_admin 的是后台管理身份，若按邮箱自动绑定，
   // 任何人在 Logto 租户注册同名已验证邮箱即可静默接管后台账号
   if (payload.email && payload.email_verified === true) {
-    const { rows } = await pool.query(
-      `SELECT id, username, email, role_id, is_super_admin FROM users
-       WHERE lower(email) = lower($1)
-         AND is_super_admin = false AND role_id IS NULL`,
-      [payload.email]
-    );
-    const byEmail = rows[0];
-    if (byEmail) {
-      await pool.query(
-        'UPDATE users SET logto_sub = $1, updated_at = NOW() WHERE id = $2',
-        [sub, byEmail.id]
-      );
-      const user = { ...byEmail, logto_sub: sub };
+    const user = await pool.transaction(async (db) => {
+      const { rows } = await db.query(`
+        SELECT id, username, display_name, email, avatar, role_id, is_super_admin, status
+        FROM users WHERE lower(email) = lower($1) AND status = 'active'
+          AND is_super_admin = false AND role_id IS NULL AND logto_sub IS NULL
+        LIMIT 2 FOR UPDATE
+      `, [payload.email]);
+      if (rows.length !== 1) return null;
+      await db.query('UPDATE users SET logto_sub = $1, updated_at = NOW() WHERE id = $2', [sub, rows[0].id]);
+      return { ...rows[0], logto_sub: sub };
+    });
+    if (user) {
       await syncLogtoProfile(payload, user, accountToken);
       return { user, action: 'linked' };
     }

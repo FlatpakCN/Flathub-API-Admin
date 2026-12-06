@@ -4,6 +4,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
 const config = require('./config');
+const pool = require('./config/database');
 const { notFoundHandler, globalErrorHandler } = require('./utils/errorHandler');
 
 if (process.env.NODE_ENV === 'production' &&
@@ -91,6 +92,24 @@ app.use('/api/admin', adminRoutes);   // 管理员后台 API
 // 健康检查
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+let databaseCheck;
+app.get('/ready', async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  databaseCheck ??= pool.query('SELECT 1').finally(() => { databaseCheck = undefined; });
+  let timeout;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('数据库就绪检查超时')), 1500);
+    });
+    await Promise.race([databaseCheck, deadline]);
+    res.json({ status: 'ok' });
+  } catch {
+    res.status(503).json({ status: 'unavailable' });
+  } finally {
+    clearTimeout(timeout);
+  }
 });
 
 // ========== 错误处理 ==========

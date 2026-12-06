@@ -42,7 +42,7 @@
           </template>
           <template v-if="column.key === 'action'">
             <a-space v-if="record.name !== '超级管理员'">
-              <a-button type="link" size="small" @click.stop="openPermissionModal(record)">权限</a-button>
+              <a-button v-if="adminUser?.isSuperAdmin" type="link" size="small" @click.stop="openPermissionModal(record)">权限</a-button>
               <a-button type="link" size="small" @click.stop="openEditModal(record)">编辑</a-button>
               <a-popconfirm
                 title="确定要删除此角色吗？"
@@ -154,6 +154,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue';
+import { adminUser } from '../store/adminSession';
 import admin from '../api/admin';
 import { message } from 'ant-design-vue';
 import { PlusOutlined } from '@ant-design/icons-vue';

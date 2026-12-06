@@ -29,8 +29,8 @@
       >
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'status'">
-            <a-tag :color="record.status === 'success' ? 'green' : 'red'">
-              {{ record.status === 'success' ? '成功' : '失败' }}
+            <a-tag :color="statuses[record.status]?.color">
+              {{ statuses[record.status]?.text || record.status }}
             </a-tag>
           </template>
           <template v-if="column.key === 'duration'">
@@ -55,6 +55,12 @@ import { ref, onMounted } from 'vue';
 import admin from '../api/admin';
 import { FileTextOutlined, ReloadOutlined } from '@ant-design/icons-vue';
 
+const statuses = {
+  success: { color: 'green', text: '成功' },
+  partial: { color: 'orange', text: '部分失败' },
+  failed: { color: 'red', text: '失败' },
+  cancelled: { color: 'default', text: '已取消' },
+};
 const loading = ref(false);
 const logs = ref([]);
 const total = ref(0);
@@ -64,7 +70,7 @@ const pageSize = ref(20);
 const columns = [
   { title: 'ID', dataIndex: 'id', key: 'id', width: 60 },
   { title: '任务', dataIndex: 'task_name', key: 'task_name', width: 120 },
-  { title: '状态', key: 'status', width: 80 },
+  { title: '状态', key: 'status', width: 110 },
   { title: '信息', key: 'message', ellipsis: true },
   { title: '耗时', key: 'duration', width: 80 },
   { title: '执行时间', key: 'created_at', width: 180 },

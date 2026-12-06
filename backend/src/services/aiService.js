@@ -2,22 +2,7 @@
  * AI 智能翻译服务
  * 使用 DeepSeek API 对应用元数据进行汉化（名称、摘要、描述）
  */
-const pool = require('../config/database');
-
-/**
- * 从 system_config 表读取 DeepSeek 配置
- * 后台"系统配置 → AI 配置"页面保存，HTTP 服务与流水线脚本共用同一份配置
- */
-async function getDeepSeekConfig() {
-  const { rows } = await pool.query(
-    `SELECT \`key\`, value FROM system_config WHERE \`key\` LIKE 'deepseek_%'`
-  );
-  const config = {};
-  for (const row of rows) {
-    config[row.key] = row.value;
-  }
-  return config;
-}
+const { loadDeepSeekConfig } = require('../config/serviceSettings');
 
 /**
  * 从 AI 返回内容中提取 JSON 字符串
@@ -58,7 +43,7 @@ function assertNotTruncated(data) {
 async function translateAppData(appData, retryCount = 0) {
   const MAX_RETRIES = 3;
 
-  const config = await getDeepSeekConfig();
+  const config = await loadDeepSeekConfig();
   const apiKey = config.deepseek_api_key;
   const apiBase = config.deepseek_api_base || 'https://api.deepseek.com';
   const model = config.deepseek_model || 'deepseek-chat';
@@ -87,6 +72,7 @@ App ID: ${appData.app_id}
 
   const response = await fetch(url, {
     method: 'POST',
+    redirect: 'error',
     signal: AbortSignal.timeout(20000),
     headers: {
       'Content-Type': 'application/json',
@@ -145,7 +131,7 @@ App ID: ${appData.app_id}
 async function translateBatchAppData(appsArray, retryCount = 0) {
   const MAX_RETRIES = 3;
 
-  const config = await getDeepSeekConfig();
+  const config = await loadDeepSeekConfig();
   const apiKey = config.deepseek_api_key;
   const apiBase = config.deepseek_api_base || 'https://api.deepseek.com';
   const model = config.deepseek_model || 'deepseek-chat';
@@ -174,6 +160,7 @@ async function translateBatchAppData(appsArray, retryCount = 0) {
 
   const response = await fetch(url, {
     method: 'POST',
+    redirect: 'error',
     signal: AbortSignal.timeout(20000),
     headers: {
       'Content-Type': 'application/json',

@@ -45,6 +45,7 @@ import { ref, reactive } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { UserOutlined, LockOutlined, WarningOutlined } from '@ant-design/icons-vue';
 import request from '../api/public';
+import { startAdminSession } from '../store/adminSession';
 
 const router = useRouter();
 const route = useRoute();
@@ -53,6 +54,7 @@ const loading = ref(false);
 const error = ref('');
 
 async function handleLogin() {
+  if (loading.value) return;
   if (!form.username.trim() || !form.password) {
     error.value = '请输入用户名和密码';
     return;
@@ -65,16 +67,12 @@ async function handleLogin() {
     const res = await request.post('/admin/auth/login', {
       username: form.username.trim(),
       password: form.password,
-    });
+    }, { skipAdminAuth: true });
     const { token, user } = res.data;
-    // 持久化 token 和用户信息
-    localStorage.setItem('admin_token', token);
-    localStorage.setItem('admin_user', JSON.stringify(user));
-    // 设置 axios 默认头
-    request.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-    // 跳转
-    const redirect = route.query.redirect || '/dashboard';
-    router.push(redirect);
+    startAdminSession(token, user);
+    const redirect = route.query.redirect;
+    const internal = typeof redirect === 'string' && /^\/(?![\/\\])/.test(redirect);
+    await router.replace(internal && router.resolve(redirect).matched.length ? redirect : '/dashboard');
   } catch (err) {
     error.value = err.message || '登录失败，请检查用户名和密码';
   } finally {
@@ -82,13 +80,6 @@ async function handleLogin() {
   }
 }
 
-// 页面加载时若已有 token 则尝试跳转
-(function init() {
-  const saved = localStorage.getItem('admin_token');
-  if (saved) {
-    request.defaults.headers.common['Authorization'] = `Bearer ${saved}`;
-  }
-})();
 </script>
 
 <style scoped>
@@ -100,8 +91,8 @@ async function handleLogin() {
   background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
 }
 .login-card {
-  width: 400px;
-  padding: 40px;
+  width: min(400px, calc(100% - 32px));
+  padding: clamp(20px, 6vw, 40px);
   background: #fff;
   border-radius: 12px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);

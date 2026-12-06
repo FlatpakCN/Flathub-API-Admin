@@ -4,6 +4,7 @@
  * （数据同步由 CNB 流水线执行，后台不再提供同步管理页）
  */
 import { createRouter, createWebHistory } from 'vue-router';
+import { hasAdminPermission, refreshAdminSession } from '../store/adminSession';
 
 const routes = [
   {
@@ -172,40 +173,22 @@ const router = createRouter({
   routes,
 });
 
-/** 当前登录用户的权限码集合（登录响应 user.permissions；超管为 ['*']）。
- *  旧会话（无 permissions 字段）按无限制放行——权限数据下次登录后补齐，不做硬性拦截 */
-function currentUserPermissions() {
-  try {
-    const user = JSON.parse(localStorage.getItem('admin_user') || 'null');
-    if (!user) return null;
-    if (!Array.isArray(user.permissions)) return null;
-    return user.isSuperAdmin ? ['*'] : user.permissions;
-  } catch {
-    return null;
-  }
-}
-
-function hasRoutePermission(to) {
-  const required = to.meta?.permission;
-  if (!required) return true;
-  const permissions = currentUserPermissions();
-  if (permissions == null) return true; // 无权限数据（旧会话）不拦截
-  return permissions.includes('*') || permissions.includes(required);
-}
-
-// ===== 路由守卫：未登录 → 跳转登录；无权限 → 403 =====
-router.beforeEach((to, from, next) => {
-  // 登录页和健康检查类路径不需登录
-  if (to.name === 'Login') return next();
+router.beforeEach(async (to) => {
+  if (to.name === 'Login') return true;
 
   const token = localStorage.getItem('admin_token');
-  if (!token) {
-    return next({ name: 'Login', query: { redirect: to.fullPath } });
+  if (!token) return { name: 'Login', query: { redirect: to.fullPath } };
+  try {
+    await refreshAdminSession(token);
+  } catch (error) {
+    if (error.status === 401 || !localStorage.getItem('admin_token')) return false;
+    if (error.status === 403 && to.name !== 'Forbidden') return { name: 'Forbidden' };
   }
-  if (!hasRoutePermission(to)) {
-    return next({ name: 'Forbidden', query: { from: to.fullPath } });
+  const permission = to.meta.permission;
+  if (permission && !hasAdminPermission(permission)) {
+    return { name: 'Forbidden', query: { from: to.fullPath } };
   }
-  next();
+  return true;
 });
 
 export default router;

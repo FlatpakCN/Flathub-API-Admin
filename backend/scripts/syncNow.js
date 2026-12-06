@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 无头同步脚本：由 CNB 流水线定时任务调用（也可在服务器上手动运行）
- * 不启动 HTTP 服务，直接连接 PostgreSQL 执行同步，适用于：
+ * 不启动 HTTP 服务，直接连接 MySQL 执行同步，适用于：
  *   - CNB 流水线定时任务（.cnb.yml 中 "crontab: ..." 事件）
  *   - CNB 流水线手动按钮（web_trigger 事件）
  *   - 服务器 crontab 等外部调度
@@ -262,12 +262,17 @@ async function main() {
   await printMediaStats();
 
   // 4. 判定退出码：任一阶段全部失败视为流水线失败
-  const failed = results.some(r => r.aborted || (r.failed > 0 && r.success === 0));
+  const failed = results.some((result) => result.aborted ||
+    (result.failed > 0 && result.success === 0) || (result.meta?.failed > 0 && result.meta.success === 0));
   if (failed) {
-    console.error('[Sync] ✘ 同步失败（全部应用同步失败或已被中止），流水线将标记为失败');
+    console.error('[Sync] ✘ 同步失败（应用或元数据阶段全部失败，或任务已中止），流水线将标记为失败');
     return 1;
   }
-  console.log('[Sync] ✔ 同步成功');
+  if (results.some((result) => result.failed > 0 || result.meta?.failed > 0)) {
+    console.warn('[Sync] ⚠ 同步部分失败，请查看失败项目和最后成功时间');
+  } else {
+    console.log('[Sync] ✔ 同步成功');
+  }
   return 0;
 }
 

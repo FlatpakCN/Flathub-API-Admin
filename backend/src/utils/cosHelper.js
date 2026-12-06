@@ -5,47 +5,11 @@
  */
 const path = require('path');
 const dns = require('dns').promises;
-const pool = require('../config/database');
+const { loadCosConfig } = require('../config/serviceSettings');
 
 // COS SDK 实例缓存（按需初始化）
 let cosInstance = null;
 let currentConfig = {};
-
-/**
- * 从环境变量加载 COS 配置（流水线场景：密钥文件 Flathub-Sync.yml 注入）
- * 支持：COS_SECRET_ID / COS_SECRET_KEY / COS_BUCKET / COS_REGION / COS_URL
- */
-function loadCosConfigFromEnv() {
-  const hasAny = ['COS_SECRET_ID', 'COS_SECRET_KEY', 'COS_BUCKET', 'COS_REGION', 'COS_URL']
-    .some(key => process.env[key]);
-  if (!hasAny) return null;
-  return {
-    secret_id: process.env.COS_SECRET_ID || '',
-    secret_key: process.env.COS_SECRET_KEY || '',
-    bucket: process.env.COS_BUCKET || '',
-    region: process.env.COS_REGION || '',
-    cos_url: process.env.COS_URL || '',
-  };
-}
-
-/**
- * 加载 COS 配置：环境变量优先，其次数据库 system_config
- * @returns {Promise<object|null>} 配置对象（可能缺字段，调用方需校验四项必填），无配置返回 null
- */
-async function loadCosConfig() {
-  const envConfig = loadCosConfigFromEnv();
-  if (envConfig) return envConfig;
-
-  const result = await pool.query(
-    `SELECT value FROM system_config WHERE \`key\` = 'cos_config'`
-  );
-  if (result.rows.length === 0) return null;
-  try {
-    return JSON.parse(result.rows[0].value);
-  } catch {
-    return null;
-  }
-}
 
 /**
  * 初始化 COS SDK 实例

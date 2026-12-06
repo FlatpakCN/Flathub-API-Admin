@@ -32,7 +32,7 @@ async function main() {
     "import api from './_app.cjs';",
     'const app = express();',
     'app.disable("x-powered-by");',
-    'const serverPath = /^\\/(?:api|health|uploads|assets)(?:\\/|$)/;',
+    'const serverPath = /^\\/(?:api|health|ready|uploads|assets)(?:\\/|$)/;',
     'const apiOnlyHosts = new Set(' + JSON.stringify(API_ONLY_HOSTS) + ');',
     'for (const host of (process.env.API_ONLY_HOSTS || "").split(",")) {',
     '  if (host.trim()) apiOnlyHosts.add(host.trim().toLowerCase());',

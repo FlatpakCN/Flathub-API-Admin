@@ -270,6 +270,8 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 | `DB_USER` | 必填 | 云函数运行使用的数据库账号。 |
 | `DB_PASSWORD` | 必填 | 数据库账号密码。 |
 | `JWT_SECRET` | 必填 | 后台 JWT 和会话签名密钥。迁移时可沿用旧站密钥以延续已有登录，首次部署可用 `openssl rand -hex 32` 生成。 |
+| `CONFIG_ENCRYPTION_KEY` | 通过后台保存 DeepSeek 或 COS 密钥时 | 通过 `openssl rand -base64 32` 生成。EdgeOne 和读取同一数据库配置的 CNB 作业使用相同的值。 |
+| `DEEPSEEK_API_KEY`、`DEEPSEEK_API_BASE` | 由部署环境管理 DeepSeek 凭据时 | 密钥优先于数据库配置。设置环境密钥时，若未提供服务地址，则使用官方默认地址。 |
 | `DB_SSL` | 公网连接 | 填 `true` 启用 TLS，生产构建默认开启。 |
 | `DB_SSL_CA_BASE64` | 数据库使用专用 CA 时 | 将腾讯云提供的 CA PEM 转成单行 Base64。 |
 | `DB_SSL_VERIFY_IDENTITY` | 有特殊证书要求时 | 默认 `true` 校验主机名。确认数据库证书只支持 CA 校验时可填 `false`，证书链仍会校验。 |
@@ -324,9 +326,15 @@ LOGTO_M2M_APP_SECRET=
 | `PORT` | 可选的本地 Express 监听端口，默认 `3000`。 |
 | `SOURCE_DB_*`、`SUPER_ADMIN_PASSWORD` | 数据迁移或首次建库命令的执行环境。 |
 | `SYNC_CONCURRENCY`、`FLATHUB_API_BASE`、`FLATHUB_API_KEY`、`EO_SECRET` | CNB 同步或发布流水线的配置与私有密钥。CNB 作业使用的 `DB_*` 和 COS 凭据也在 CNB 单独配置。 |
-| DeepSeek API 地址、密钥和模型 | 后台「系统配置 → AI 配置」，由应用保存到数据库。 |
+| DeepSeek 模型及后台管理的服务地址 | 后台「系统配置 → AI 配置」。已有数据库密钥可供升级期间读取，超级管理员重新保存新密钥后以加密形式落库。 |
 
 [数据库迁移与割接步骤](EDGEONE_MYSQL_MIGRATION.md#8-当前实施与部署)
+
+后台角色分配、角色授权和对已有后台账号的管理由超级管理员执行。管理接口使用 `Authorization: Bearer …`，备份文件通过授权后签发的短期 COS 链接下载。
+
+发布前在目标数据库运行 `npm --prefix backend run migrate`。版本化 SQL 位于 `backend/migrations/mysql`，使用三位数字前缀，执行记录存放在 `schema_migrations`。MySQL 5.7 的 DDL 会隐式提交，新增脚本应支持失败后重跑。发布后用 `/health` 确认 HTTP 服务，用 `/ready` 验证数据库就绪。
+
+后台的应用归档覆盖原始应用、本地化、元数据、应用集和精选对应的五张表。恢复会替换归档中的部分数据，正式恢复前应暂停相关同步和人工写入，并先在隔离库验证归档和实际覆盖范围。整站恢复应使用经过演练的 MySQL 备份。演练时抽查用户、评论、收藏、通知及应用数据，并记录恢复时间和可恢复的数据时间点。
 
 ## ⏰ 使用 CNB 流水线自动同步元数据
 

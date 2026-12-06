@@ -23,8 +23,8 @@ async function createRestoreTask(req, res, next) {
     const { filename } = req.body;
     if (!filename) return fail(res, '请指定要恢复的备份文件', 400);
     if (!tasks.validFilename(filename)) return fail(res, '非法的备份文件名', 403);
-    await tasks.headBackup(filename);
-    const taskId = await tasks.createTaskRecord('restore', { filename });
+    const object = await tasks.headBackup(filename);
+    const taskId = await tasks.createTaskRecord('restore', { filename, etag: object.headers?.etag });
     return success(res, { taskId, type: 'restore' }, '恢复任务已提交');
   } catch (error) {
     if (error.statusCode === 404) return fail(res, '备份文件不存在', 404);
@@ -52,7 +52,9 @@ async function getBackupTask(req, res, next) {
 
 async function deleteBackupTask(req, res, next) {
   try {
-    await tasks.deleteTask(req.params.id);
+    if (!(await tasks.deleteTask(req.params.id))) {
+      return fail(res, '任务正在执行，完成后可删除记录', 409, 409);
+    }
     return success(res, null, '任务记录已删除');
   } catch (error) {
     return next(error);

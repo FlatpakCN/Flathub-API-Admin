@@ -1,6 +1,8 @@
 <template>
   <div class="config-backup">
-    <a-card title="数据备份与恢复" :bordered="false">
+    <a-card title="应用数据备份与恢复" :bordered="false">
+      <a-alert type="info" show-icon style="margin-bottom: 16px"
+        message="归档覆盖应用目录和本地化数据。用户、评论、收藏和通知需通过整库备份恢复。" />
       <a-row :gutter="[12, 12]" align="middle" style="margin-bottom: 16px">
         <a-col>
           <a-button
@@ -143,6 +145,9 @@ import { message } from 'ant-design-vue';
 // ===== 任务面板 =====
 const backupTasks = ref([]);
 let taskPollTimer = null;
+let taskRequest;
+let mounted = false;
+let taskListLoaded = false;
 
 function statusColor(status) {
   const map = { pending: 'default', running: 'processing', completed: 'success', failed: 'error' };
@@ -159,50 +164,38 @@ function statusLabel(item) {
   return statusMap[item.status] || item.status;
 }
 
-async function loadBackupTasks() {
-  try {
-    const res = await admin.listBackupTasks();
-    if (res?.code === 0) {
-      backupTasks.value = res.data || [];
-
-      // 检查是否有正在执行的任务
-      const hasActive = backupTasks.value.some(t => t.status === 'running' || t.status === 'pending');
-      if (hasActive) {
-        startTaskPolling();
-      } else {
-        stopTaskPolling();
-      }
+function loadBackupTasks() {
+  if (!mounted) return Promise.resolve();
+  if (taskRequest) return taskRequest;
+  const hadActive = backupTasks.value.some(isActiveTask);
+  taskRequest = admin.listBackupTasks().then(({ data }) => {
+    if (!mounted) return;
+    const knownCompleted = new Set(backupTasks.value.filter(isFinishedBackup).map(({ id }) => id));
+    backupTasks.value = data || [];
+    const newBackup = backupTasks.value.some((task) => isFinishedBackup(task) && !knownCompleted.has(task.id));
+    const shouldReloadBackups = taskListLoaded && newBackup;
+    taskListLoaded = true;
+    if (shouldReloadBackups) return loadBackups();
+  }).catch((error) => {
+    if (mounted && !hadActive) message.error('获取任务列表失败：' + error.message);
+  }).finally(() => {
+    taskRequest = undefined;
+    if (mounted && !taskPollTimer && backupTasks.value.some(isActiveTask)) {
+      taskPollTimer = setTimeout(() => {
+        taskPollTimer = null;
+        loadBackupTasks();
+      }, 2000);
     }
-  } catch (err) {
-    console.error('获取任务列表失败:', err.message);
-  }
+  });
+  return taskRequest;
 }
 
-function startTaskPolling() {
-  if (taskPollTimer) return;
-  taskPollTimer = setInterval(async () => {
-    await loadBackupTasks();
-
-    // 检查是否所有任务都结束了
-    const hasActive = backupTasks.value.some(t => t.status === 'running' || t.status === 'pending');
-    if (!hasActive) {
-      stopTaskPolling();
-      // 如果有新完成的备份任务，刷新文件列表
-      const hasNewCompleted = backupTasks.value.some(
-        t => t.type === 'backup' && t.status === 'completed'
-      );
-      if (hasNewCompleted) {
-        await loadBackups();
-      }
-    }
-  }, 2000);
+function isActiveTask(task) {
+  return task.status === 'running' || task.status === 'pending';
 }
 
-function stopTaskPolling() {
-  if (taskPollTimer) {
-    clearInterval(taskPollTimer);
-    taskPollTimer = null;
-  }
+function isFinishedBackup(task) {
+  return task.type === 'backup' && task.status === 'completed';
 }
 
 async function handleDeleteTask(id) {
@@ -212,17 +205,19 @@ async function handleDeleteTask(id) {
       backupTasks.value = backupTasks.value.filter(t => t.id !== id);
     }
   } catch (err) {
-    console.error('删除任务失败:', err.message);
+    message.error('删除任务失败：' + err.message);
   }
 }
 
 onMounted(() => {
+  mounted = true;
   loadBackups();
   loadBackupTasks();
 });
 
 onUnmounted(() => {
-  stopTaskPolling();
+  mounted = false;
+  clearTimeout(taskPollTimer);
 });
 
 // ===== 备份功能 =====
@@ -261,6 +256,7 @@ async function handleCreateBackup() {
     if (res?.code === 0) {
       message.success('备份任务已提交，正在后台执行...');
       // 添加到任务列表并开始轮询
+      await taskRequest;
       await loadBackupTasks();
     } else {
       message.error(res?.message || '备份任务提交失败');
@@ -328,6 +324,7 @@ async function handleRestoreBackup(filename) {
     const res = await admin.restoreBackup(filename);
     if (res?.code === 0) {
       message.success('恢复任务已提交，正在后台执行...');
+      await taskRequest;
       await loadBackupTasks();
     } else {
       message.error(res?.message || '数据恢复任务提交失败');

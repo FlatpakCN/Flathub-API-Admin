@@ -26,7 +26,7 @@
           <a-button type="primary" @click="handleSearch">查询</a-button>
           <a-button @click="handleReset">重置</a-button>
         </a-space>
-        <a-button type="primary" @click="openCreateModal">
+        <a-button v-if="hasAdminPermission('user:create')" type="primary" @click="openCreateModal">
           <template #icon><plus-outlined /></template>
           新建账号
         </a-button>
@@ -63,7 +63,7 @@
           </template>
           <!-- 角色 -->
           <template v-if="column.key === 'role_name'">
-            <a-tag v-if="record.username === 'admin'" color="gold">超级管理员</a-tag>
+            <a-tag v-if="record.is_super_admin" color="gold">超级管理员</a-tag>
             <a-tag v-else-if="record.role_name" color="blue">{{ record.role_name }}</a-tag>
             <span v-else class="muted">-</span>
           </template>
@@ -77,18 +77,18 @@
           </template>
           <!-- 操作 -->
           <template v-if="column.key === 'action'">
-            <a-space>
-              <a-button type="link" size="small" @click="openEditModal(record)">编辑</a-button>
-              <template v-if="record.username !== 'admin'">
-                <a-button v-if="record.status === 'active'"
+            <a-space v-if="canManageAccount(record)">
+              <a-button v-if="hasAdminPermission('user:edit')" type="link" size="small" @click="openEditModal(record)">编辑</a-button>
+              <template v-if="record.id !== adminUser?.id">
+                <a-button v-if="record.status === 'active' && hasAdminPermission('user:edit')"
                           type="link" size="small" danger @click="confirmToggleStatus(record, 'disabled')">
                   禁用
                 </a-button>
-                <a-button v-else type="link" size="small" @click="confirmToggleStatus(record, 'active')">
+                <a-button v-else-if="record.status !== 'active' && hasAdminPermission('user:edit')" type="link" size="small" @click="confirmToggleStatus(record, 'active')">
                   启用
                 </a-button>
                 <a-popconfirm
-                  v-if="record.logto_sub"
+                  v-if="record.logto_sub && hasAdminPermission('user:edit')"
                   title="解除绑定后，该用户将无法再用 Jumbotron 账号登录，确定吗？"
                   ok-text="确认解绑"
                   cancel-text="取消"
@@ -97,6 +97,7 @@
                   <a-button type="link" size="small">解绑</a-button>
                 </a-popconfirm>
                 <a-popconfirm
+                  v-if="hasAdminPermission('user:delete')"
                   title="确定要删除此账号吗？"
                   ok-text="确认删除"
                   cancel-text="取消"
@@ -146,7 +147,7 @@
         </a-row>
         <a-row :gutter="16">
           <a-col :span="12">
-            <a-form-item label="角色" name="roleId">
+            <a-form-item v-if="adminUser?.isSuperAdmin" label="角色" name="roleId">
               <a-select
                 v-model:value="form.roleId"
                 placeholder="选择角色"
@@ -163,7 +164,7 @@
             <a-form-item label="状态" name="status">
               <a-radio-group v-model:value="form.status">
                 <a-radio value="active">启用</a-radio>
-                <a-radio value="disabled">禁用</a-radio>
+                <a-radio value="disabled" :disabled="editingId === adminUser?.id">禁用</a-radio>
               </a-radio-group>
             </a-form-item>
           </a-col>
@@ -176,6 +177,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import admin from '../api/admin';
+import { adminUser, hasAdminPermission } from '../store/adminSession';
 import { message } from 'ant-design-vue';
 import { PlusOutlined } from '@ant-design/icons-vue';
 
@@ -194,6 +196,11 @@ const modalVisible = ref(false);
 const modalLoading = ref(false);
 const isEditing = ref(false);
 const editingId = ref(null);
+const originalRoleId = ref(null);
+
+function canManageAccount(account) {
+  return adminUser.value?.isSuperAdmin || (!account.is_super_admin && account.role_id == null);
+}
 const formRef = ref(null);
 
 const defaultForm = {
@@ -261,7 +268,9 @@ async function loadRoles() {
   try {
     const res = await admin.listRoles();
     roles.value = res.data || [];
-  } catch (_) { /* ignore */ }
+  } catch (error) {
+    message.error('加载角色失败：' + error.message);
+  }
 }
 
 function handleSearch() {
@@ -298,6 +307,7 @@ function openCreateModal() {
 async function openEditModal(record) {
   isEditing.value = true;
   editingId.value = record.id;
+  originalRoleId.value = record.role_id;
   form.value = {
     username: record.username,
     password: '',
@@ -324,11 +334,10 @@ async function handleModalOk() {
   try {
     if (isEditing.value) {
       const payload = {};
-      if (form.value.displayName) payload.displayName = form.value.displayName;
-      if (form.value.email) payload.email = form.value.email;
-      if (form.value.roleId !== undefined && form.value.roleId !== null) {
-        payload.roleId = form.value.roleId;
-      }
+      payload.displayName = form.value.displayName;
+      payload.email = form.value.email;
+      const roleId = form.value.roleId ?? null;
+      if (adminUser.value?.isSuperAdmin && roleId !== originalRoleId.value) payload.roleId = roleId;
       if (form.value.status) payload.status = form.value.status;
       if (form.value.password) payload.password = form.value.password;
       await admin.updateUser(editingId.value, payload);
@@ -339,7 +348,7 @@ async function handleModalOk() {
         password: form.value.password,
         displayName: form.value.displayName || undefined,
         email: form.value.email || undefined,
-        roleId: form.value.roleId || undefined,
+        roleId: adminUser.value?.isSuperAdmin ? form.value.roleId ?? undefined : undefined,
         status: form.value.status,
       });
       message.success('账号创建成功');
@@ -389,7 +398,7 @@ function confirmToggleStatus(record, newStatus) {
 
 onMounted(() => {
   loadUsers();
-  loadRoles();
+  if (adminUser.value?.isSuperAdmin) loadRoles();
 });
 </script>
 

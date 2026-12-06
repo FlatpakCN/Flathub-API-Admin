@@ -1,8 +1,15 @@
 const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { randomBytes, createHash } = require('node:crypto');
 const { once } = require('node:events');
+const { createServer } = require('node:http');
+const { readFile } = require('node:fs/promises');
+const { resolve } = require('node:path');
 const { test } = require('node:test');
 
-test('HTTP contracts on MySQL 5.7', { skip: process.env.RUN_MYSQL_INTEGRATION !== '1' }, async () => {
+const integration = { skip: process.env.RUN_MYSQL_INTEGRATION !== '1' };
+
+test('HTTP contracts on MySQL 5.7', integration, async (context) => {
   const db = require('../src/config/database');
   const { initDatabase, seedData } = require('../src/config/dbInit');
   const config = require('../src/config');
@@ -12,6 +19,9 @@ test('HTTP contracts on MySQL 5.7', { skip: process.env.RUN_MYSQL_INTEGRATION !=
     const { rows: [version] } = await db.query('SELECT VERSION() AS version');
     assert.match(version.version, /^5\.7\./);
     await initDatabase();
+    await initDatabase();
+    const { rows: applied } = await db.query('SELECT filename FROM schema_migrations ORDER BY filename');
+    assert.equal(applied[0].filename, '001_initial.sql');
     await seedData();
     const app = require('../src/app');
     server = app.listen(0, '127.0.0.1');
@@ -47,6 +57,9 @@ test('HTTP contracts on MySQL 5.7', { skip: process.env.RUN_MYSQL_INTEGRATION !=
     }
     const { status } = await api('/health');
     assert.equal(status, 'ok');
+    const readiness = await fetch(base + '/ready');
+    assert.equal(readiness.status, 200);
+    assert.equal((await readiness.json()).status, 'ok');
     const login = await api('/api/admin/auth/login', { username: 'admin', password: config.SUPER_ADMIN_PASSWORD });
     token = login.token;
     assert.ok(token);
@@ -77,6 +90,33 @@ test('HTTP contracts on MySQL 5.7', { skip: process.env.RUN_MYSQL_INTEGRATION !=
     const saved = await api('/api/admin/system/config', { deepseek_model: 'fixture-model' }, 'PUT');
     assert.equal(saved.deepseek_model, 'fixture-model');
     assert.equal(Object.hasOwn(saved, 'builder_config'), false);
+    assert.equal(saved.deepseek_api_key_configured, false);
+    assert.equal(Object.hasOwn(saved, 'cos_config'), false);
+    process.env.CONFIG_ENCRYPTION_KEY ||= randomBytes(32).toString('base64');
+    const fixtureKey = 'fixture-' + randomBytes(12).toString('hex');
+    const changed = await api('/api/admin/system/config', { deepseek_api_key: fixtureKey }, 'PUT');
+    assert.equal(changed.deepseek_api_key_configured, true);
+    assert.equal(Object.hasOwn(changed, 'deepseek_api_key'), false);
+    const { rows: [stored] } = await db.query("SELECT value FROM system_config WHERE `key` = 'deepseek_api_key'");
+    assert.match(stored.value, /^enc:v1:/);
+    const { loadDeepSeekConfig, loadCosConfig } = require('../src/config/serviceSettings');
+    assert.equal((await loadDeepSeekConfig()).deepseek_api_key, fixtureKey);
+    const cosSecretId = 'fixture-cos-id';
+    const cosSecretKey = 'fixture-cos-key';
+    const storage = await api('/api/admin/system/config', {
+      cos_bucket: 'fixture-1250000000', cos_region: 'ap-test',
+      cos_secret_id: cosSecretId, cos_secret_key: cosSecretKey,
+    }, 'PUT');
+    assert.equal(storage.cos_secret_id_configured, true);
+    assert.equal(storage.cos_secret_key_configured, true);
+    assert.equal(Object.hasOwn(storage, 'cos_secret_key'), false);
+    await api('/api/admin/system/config', { cos_url: 'https://media.example.test' }, 'PUT');
+    const effectiveCos = await loadCosConfig();
+    assert.equal(effectiveCos.secret_id, cosSecretId);
+    assert.equal(effectiveCos.secret_key, cosSecretKey);
+    assert.equal(effectiveCos.cos_url, 'https://media.example.test');
+    const { rows: [canonical] } = await db.query("SELECT value FROM system_config WHERE `key` = 'cos_config'");
+    assert.match(JSON.parse(canonical.value).secret_key, /^enc:v1:/);
 
     await db.query(`
       INSERT INTO apps_localized (app_id, is_recommended) VALUES ($1, true), ($2, true)
@@ -129,17 +169,96 @@ test('HTTP contracts on MySQL 5.7', { skip: process.env.RUN_MYSQL_INTEGRATION !=
     await api('/api/admin/comments/' + comment.id, undefined, 'DELETE');
     const role = await api('/api/admin/roles', { name: 'Migration smoke ' + Date.now() });
     await api('/api/admin/roles/' + role.id, { name: role.name, description: 'test' }, 'PUT');
+    const account = await api('/api/admin/users', {
+      username: 'migration-test-' + randomBytes(6).toString('hex'),
+      password: randomBytes(16).toString('hex'),
+      roleId: role.id,
+    });
+    assert.equal(account.role_id, role.id);
+    assert.equal((await api('/api/admin/users/' + account.id, { roleId: null }, 'PUT')).role_id, null);
+    await api('/api/admin/users/' + account.id, undefined, 'DELETE');
     await api('/api/admin/roles/' + role.id, undefined, 'DELETE');
 
     const backup = await api('/api/admin/backup/task', {}, 'POST');
     assert.equal((await api('/api/admin/backup/task/' + backup.taskId)).status, 'pending');
     await api('/api/admin/backup/task/' + backup.taskId, undefined, 'DELETE');
+    const cosUploads = require('../src/utils/cosUploads');
+    const archiveObjects = new Map();
+    const fakeCos = {
+      async uploadFile({ Key, FilePath }) {
+        archiveObjects.set(Key, await readFile(FilePath));
+      },
+      async headObject({ Key }) {
+        const archive = archiveObjects.get(Key);
+        assert.ok(archive);
+        return { headers: { 'content-length': archive.length, etag: createHash('sha256').update(archive).digest('hex') } };
+      },
+      async getObject({ Key, IfMatch, Output }) {
+        assert.equal(IfMatch, (await this.headObject({ Key })).headers.etag);
+        Output.end(archiveObjects.get(Key));
+        await once(Output, 'close');
+      },
+    };
+    context.mock.method(cosUploads, 'getBackupCos', async () => ({ cos: fakeCos, bucket: 'private-test', region: 'test' }));
+    const backupTasks = require('../src/services/backupTaskManager');
+    const { runNextBackup } = require('../src/services/backupWorker');
+    const exportId = await backupTasks.createTaskRecord('backup');
+    assert.equal(await runNextBackup(), true);
+    const exported = await backupTasks.getTask(exportId);
+    assert.equal(exported.status, 'completed');
+    await db.query('UPDATE apps_original SET name_en = $1 WHERE app_id = $2', ['Changed after backup', appId]);
+    const restoreId = await backupTasks.createTaskRecord('restore', { filename: exported.result.filename });
+    assert.equal(await runNextBackup(), true);
+    assert.equal((await backupTasks.getTask(restoreId)).status, 'completed');
+    const { rows: [restored] } = await db.query('SELECT name_en FROM apps_original WHERE app_id = $1', [appId]);
+    assert.equal(restored.name_en, 'Migration % Name');
     const translation = await api('/api/admin/apps/batch-ai-translate', { app_ids: [appId] });
     assert.equal((await api('/api/admin/apps/ai-translate-status/' + translation.jobId)).status, 'pending');
     await api('/api/admin/apps/ai-translate-cancel', { jobId: translation.jobId });
     assert.equal((await api('/api/admin/apps/ai-translate-status/' + translation.jobId)).status, 'cancelled');
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
+    await db.end();
+  }
+});
+
+test('Meta sync records failure, partial success, and recovery', integration, async () => {
+  const db = require('../src/config/database');
+  const config = require('../src/config');
+  assert.match(config.DB_NAME, /^flathub_test(?:_\w+)?$/);
+  const { initDatabase } = require('../src/config/dbInit');
+  await initDatabase();
+
+  let scenario = 'failed';
+  const upstream = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const ok = scenario === 'success' || (scenario === 'partial' && url.pathname === '/collection/category');
+    const value = url.pathname.includes('/app-of-the-day/') ? { app_id: 'org.example.Meta' }
+      : url.pathname.includes('/apps-of-the-week/') ? { apps: [] }
+        : ['/collection/category', '/collection/keywords', '/collection/developer'].includes(url.pathname)
+          ? {} : { hits: [] };
+    res.writeHead(ok ? 200 : 503, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(value));
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  try {
+    for (const [current, expectedExitCode] of [['failed', 1], ['partial', 0], ['success', 0]]) {
+      scenario = current;
+      const child = spawn(process.execPath, [resolve(__dirname, '../scripts/syncNow.js'), 'meta'], {
+        env: { ...process.env, FLATHUB_API_BASE: 'http://127.0.0.1:' + upstream.address().port },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      child.stdout.on('data', (chunk) => { output += chunk; });
+      child.stderr.on('data', (chunk) => { output += chunk; });
+      const [code] = await once(child, 'close');
+      assert.equal(code, expectedExitCode, output);
+      const { rows: [latest] } = await db.query("SELECT status FROM sync_logs WHERE task_name = 'meta_sync' ORDER BY id DESC LIMIT 1");
+      assert.equal(latest.status, current, output);
+    }
+  } finally {
+    await new Promise((done) => upstream.close(done));
     await db.end();
   }
 });

@@ -162,9 +162,9 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { adminUser as currentUser, endAdminSession, hasAdminPermission } from '../store/adminSession';
+import { ref, computed, onMounted, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import { useAppStore } from '../store/app';
 import {
   DashboardOutlined,
   DatabaseOutlined,
@@ -191,17 +191,9 @@ import {
 
 const router = useRouter();
 const route = useRoute();
-const appStore = useAppStore();
 const collapsed = ref(false);
 const selectedKeys = ref(['dashboard']);
 const openKeys = ref([]);
-
-// 当前登录用户
-const currentUser = ref(null);
-try {
-  const stored = localStorage.getItem('admin_user');
-  if (stored) currentUser.value = JSON.parse(stored);
-} catch { /* ignore */ }
 
 const currentTitle = computed(() => {
   const matched = route.matched[route.matched.length - 1];
@@ -236,25 +228,10 @@ function handleMenuClick({ key }) {
   if (name) router.push({ name });
 }
 
-// ===== 按权限过滤菜单 =====
-// user.permissions 由登录接口返回（超管为 ['*']）；菜单项的权限码取自路由 meta.permission。
-// 旧会话（无 permissions 字段）不隐藏任何菜单——下次登录后按新数据过滤，避免升级后"菜单全没了"
-function currentUserPermissions() {
-  try {
-    const user = JSON.parse(localStorage.getItem('admin_user') || 'null');
-    if (!user || !Array.isArray(user.permissions)) return null;
-    return user.isSuperAdmin ? ['*'] : user.permissions;
-  } catch {
-    return null;
-  }
-}
-const myPermissions = currentUserPermissions();
 function canSee(menuKey) {
   const routeName = menuRouteMap[menuKey];
-  if (!routeName || myPermissions == null) return true;
-  const required = router.getRoutes().find((r) => r.name === routeName)?.meta?.permission;
-  if (!required) return true;
-  return myPermissions.includes('*') || myPermissions.includes(required);
+  const required = router.getRoutes().find((entry) => entry.name === routeName)?.meta?.permission;
+  return !required || hasAdminPermission(required);
 }
 const hasAnyVisible = (keys) => keys.some((k) => canSee(k));
 
@@ -281,8 +258,7 @@ function syncMenuWithRoute() {
 }
 
 function handleLogout() {
-  localStorage.removeItem('admin_token');
-  localStorage.removeItem('admin_user');
+  endAdminSession();
   router.push({ name: 'Login' });
 }
 
@@ -291,19 +267,8 @@ function handleUserMenu({ key }) {
   else if (key === 'logout') handleLogout();
 }
 
-// 个人中心保存资料后刷新顶栏显示名
-function reloadUser() {
-  try {
-    const stored = localStorage.getItem('admin_user');
-    if (stored) currentUser.value = JSON.parse(stored);
-  } catch { /* ignore */ }
-}
-window.addEventListener('user-updated', reloadUser);
-onBeforeUnmount(() => window.removeEventListener('user-updated', reloadUser));
-
 onMounted(() => {
   syncMenuWithRoute();
-  appStore.fetchStats();
 });
 
 // 路由变化时更新菜单

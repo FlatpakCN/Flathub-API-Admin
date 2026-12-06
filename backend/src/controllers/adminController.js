@@ -3,6 +3,7 @@
  * 应用管理：分页列表、编辑本地化、重置、搜索筛选
  */
 const pool = require('../config/database');
+const serviceSettings = require('../config/serviceSettings');
 const { getAppList, buildAppDetail, getDashboardStats } = require('../services/appService');
 const { success, paginate, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
@@ -994,155 +995,20 @@ async function getMetaAssociatedApps(req, res) {
   }
 }
 
-async function readSystemConfig() {
-  const { rows } = await pool.query(
-    "SELECT `key`, value FROM system_config WHERE `key` <> 'builder_config'"
-  );
-  return Object.fromEntries(rows.map(({ key, value }) => [key, value]));
-}
-
-/** GET /api/admin/system/config */
-async function getSystemConfig(req, res) {
+async function getSystemConfig(_req, res, next) {
   try {
-    return success(res, await readSystemConfig());
-  } catch (err) {
-    console.error('[Admin] getSystemConfig error:', err.message);
-    return fail(res, '获取系统配置失败');
+    return success(res, await serviceSettings.publicSettings());
+  } catch (error) {
+    return next(error);
   }
 }
 
-/**
- * PUT /api/admin/system/config
- * 更新系统配置（DeepSeek AI 配置等）
- */
-async function updateSystemConfig(req, res) {
+async function updateSystemConfig(req, res, next) {
   try {
-    const {
-      deepseek_api_key, deepseek_api_base, deepseek_model,
-      cos_secret_id, cos_secret_key, cos_bucket, cos_region, cos_url,
-    } = req.body;
-
-    // 输入验证：确保每个字段都是合法的字符串
-    const validateString = (v, name) => {
-      if (v !== undefined && v !== null) {
-        if (typeof v !== 'string') {
-          console.error(`[Admin] updateSystemConfig: 字段 ${name} 类型错误 (${typeof v})，已忽略`);
-          return undefined;
-        }
-        if (v.length > 4096) {
-          console.error(`[Admin] updateSystemConfig: 字段 ${name} 长度超限 (${v.length})，已忽略`);
-          return undefined;
-        }
-      }
-      return v;
-    };
-
-    const vDeepseekApiKey = validateString(deepseek_api_key, 'deepseek_api_key');
-    const vDeepseekApiBase = validateString(deepseek_api_base, 'deepseek_api_base');
-    const vDeepseekModel = validateString(deepseek_model, 'deepseek_model');
-    const vCosSecretId = validateString(cos_secret_id, 'cos_secret_id');
-    const vCosSecretKey = validateString(cos_secret_key, 'cos_secret_key');
-    const vCosBucket = validateString(cos_bucket, 'cos_bucket');
-    const vCosRegion = validateString(cos_region, 'cos_region');
-    const vCosUrl = validateString(cos_url, 'cos_url');
-
-    // 调试日志：记录收到的请求体（生产环境可移除）
-    console.log('[Admin] updateSystemConfig req.body keys:', Object.keys(req.body));
-
-    const updates = [];
-
-    if (vDeepseekApiKey !== undefined) {
-      updates.push(pool.query(
-        `INSERT INTO system_config (\`key\`, value, remark) VALUES ('deepseek_api_key', $1, 'DeepSeek API Key')
-         ON DUPLICATE KEY UPDATE value = $1`,
-        [vDeepseekApiKey]
-      ));
-    }
-    if (vDeepseekApiBase !== undefined) {
-      updates.push(pool.query(
-        `INSERT INTO system_config (\`key\`, value, remark) VALUES ('deepseek_api_base', $1, 'DeepSeek API Base URL')
-         ON DUPLICATE KEY UPDATE value = $1`,
-        [vDeepseekApiBase]
-      ));
-    }
-    if (vDeepseekModel !== undefined) {
-      updates.push(pool.query(
-        `INSERT INTO system_config (\`key\`, value, remark) VALUES ('deepseek_model', $1, 'DeepSeek 模型名称')
-         ON DUPLICATE KEY UPDATE value = $1`,
-        [vDeepseekModel]
-      ));
-    }
-
-    // COS 对象存储配置：同时保存为独立键（供 getSystemConfig 读取）和合并的 JSON（供 cosHelper 读取）
-    if (vCosSecretId !== undefined || vCosSecretKey !== undefined ||
-        vCosBucket !== undefined || vCosRegion !== undefined || vCosUrl !== undefined) {
-      // 保存各个独立键
-      if (vCosSecretId !== undefined) {
-        updates.push(pool.query(
-          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_secret_id', $1, '腾讯云 COS SecretId')
-           ON DUPLICATE KEY UPDATE value = $1`,
-          [vCosSecretId]
-        ));
-      }
-      if (vCosSecretKey !== undefined) {
-        updates.push(pool.query(
-          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_secret_key', $1, '腾讯云 COS SecretKey')
-           ON DUPLICATE KEY UPDATE value = $1`,
-          [vCosSecretKey]
-        ));
-      }
-      if (vCosBucket !== undefined) {
-        updates.push(pool.query(
-          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_bucket', $1, '腾讯云 COS 存储桶名称')
-           ON DUPLICATE KEY UPDATE value = $1`,
-          [vCosBucket]
-        ));
-      }
-      if (vCosRegion !== undefined) {
-        updates.push(pool.query(
-          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_region', $1, '腾讯云 COS 地域')
-           ON DUPLICATE KEY UPDATE value = $1`,
-          [vCosRegion]
-        ));
-      }
-      if (vCosUrl !== undefined) {
-        updates.push(pool.query(
-          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_url', $1, 'COS 自定义访问域名/URL')
-           ON DUPLICATE KEY UPDATE value = $1`,
-          [vCosUrl]
-        ));
-      }
-
-      // 同时将 COS 配置合并写入 cos_config JSON，供 cosHelper.js 读取
-      // 先读取当前已有的 COS 配置（含本次未提交的字段）
-      const currentCosResult = await pool.query(
-        `SELECT \`key\`, value FROM system_config WHERE \`key\` IN ('cos_secret_id', 'cos_secret_key', 'cos_bucket', 'cos_region', 'cos_url')`
-      );
-      const currentCos = {};
-      for (const row of currentCosResult.rows) {
-        currentCos[row.key] = row.value;
-      }
-      // 用本次提交的值覆盖
-      const mergedCos = {
-        secret_id: vCosSecretId !== undefined ? vCosSecretId : (currentCos.cos_secret_id || ''),
-        secret_key: vCosSecretKey !== undefined ? vCosSecretKey : (currentCos.cos_secret_key || ''),
-        bucket: vCosBucket !== undefined ? vCosBucket : (currentCos.cos_bucket || ''),
-        region: vCosRegion !== undefined ? vCosRegion : (currentCos.cos_region || ''),
-        cos_url: vCosUrl !== undefined ? vCosUrl : (currentCos.cos_url || ''),
-      };
-      updates.push(pool.query(
-        `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_config', $1, 'COS 合并配置(JSON)')
-         ON DUPLICATE KEY UPDATE value = $1`,
-        [JSON.stringify(mergedCos)]
-      ));
-    }
-
-    await Promise.all(updates);
-
-    return success(res, await readSystemConfig(), '系统配置保存成功');
-  } catch (err) {
-    console.error('[Admin] updateSystemConfig error:', err.message);
-    return fail(res, '保存系统配置失败');
+    await serviceSettings.updateSettings(req.body || {}, req);
+    return success(res, await serviceSettings.publicSettings(), '系统配置保存成功');
+  } catch (error) {
+    return next(error);
   }
 }
 
@@ -1150,25 +1016,31 @@ async function updateSystemConfig(req, res) {
  * POST /api/admin/system/test-cos
  * 测试腾讯云 COS 连接
  */
-async function testCosConnection(req, res) {
+async function testCosConnection(req, res, next) {
   try {
-    const { cos_secret_id, cos_secret_key, cos_bucket, cos_region, cos_url } = req.body;
+    const { cos_secret_id, cos_secret_key, cos_bucket, cos_region } = req.body || {};
+    const hasNewCredentials = Boolean(cos_secret_id || cos_secret_key);
+    const saved = !hasNewCredentials || !cos_bucket || !cos_region ? await cosHelper.loadCosConfig() : null;
+    const secretId = hasNewCredentials ? cos_secret_id : saved?.secret_id;
+    const secretKey = hasNewCredentials ? cos_secret_key : saved?.secret_key;
+    const bucket = cos_bucket || saved?.bucket;
+    const region = cos_region || saved?.region;
 
-    if (!cos_secret_id || !cos_secret_key || !cos_bucket || !cos_region) {
-      return fail(res, '请填写完整的 COS 配置（SecretId、SecretKey、Bucket、Region）');
+    if (!secretId || !secretKey || !bucket || !region) {
+      return fail(res, '请填写完整的 COS 配置（SecretId、SecretKey、Bucket、Region）', 400, 400);
     }
 
     const COS = require('cos-nodejs-sdk-v5');
     const cos = new COS({
-      SecretId: cos_secret_id,
-      SecretKey: cos_secret_key,
+      SecretId: secretId,
+      SecretKey: secretKey,
     });
 
     // 使用 headBucket 验证存储桶是否存在且可访问
     const result = await new Promise((resolve, reject) => {
       cos.headBucket({
-        Bucket: cos_bucket,
-        Region: cos_region,
+        Bucket: bucket,
+        Region: region,
       }, (err, data) => {
         if (err) {
           reject(err);
@@ -1181,23 +1053,22 @@ async function testCosConnection(req, res) {
     return success(res, {
       status: 'success',
       bucketInfo: {
-        bucket: cos_bucket,
-        region: cos_region,
+        bucket,
+        region,
         requestId: result.RequestId,
       },
     }, 'COS 连接测试成功');
   } catch (err) {
+    if (err instanceof AppError) return next(err);
     console.error('[Admin] testCosConnection error:', err.message);
 
     let message = 'COS 连接测试失败';
     if (err.code === 'NoSuchBucket') {
-      message = `存储桶 "${err.bucket}" 不存在，请检查 Bucket 名称`;
+      message = '存储桶不存在，请检查 Bucket 名称';
     } else if (err.code === 'AccessDenied') {
       message = '访问被拒绝，请检查 SecretId / SecretKey 权限';
     } else if (err.code === 'SignatureDoesNotMatch') {
       message = '签名不匹配，请检查 SecretId / SecretKey 是否正确';
-    } else if (err.message) {
-      message = `COS 连接失败: ${err.message}`;
     }
 
     return fail(res, message);

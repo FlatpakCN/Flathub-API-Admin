@@ -3,7 +3,13 @@
  */
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
-import Antd from 'ant-design-vue';
+import {
+  Alert, AutoComplete, Badge, Button, Card, Checkbox, Col, ConfigProvider,
+  DatePicker, Descriptions, Divider, Drawer, Dropdown, Empty, Form, Input,
+  Layout, List, Menu, Modal, PageHeader, Popconfirm, Progress, Radio, Result,
+  Row, Select, Space, Spin, Statistic, Switch, Table, Tabs, Tag, Tooltip,
+  Typography, Upload,
+} from 'ant-design-vue';
 import 'ant-design-vue/dist/reset.css';
 
 import App from './App.vue';
@@ -13,6 +19,14 @@ const app = createApp(App);
 
 app.use(createPinia());
 app.use(router);
-app.use(Antd);
+for (const component of [
+  Alert, AutoComplete, Badge, Button, Card, Checkbox, Col, ConfigProvider,
+  DatePicker, Descriptions, Divider, Drawer, Dropdown, Empty, Form, Input,
+  Layout, List, Menu, Modal, PageHeader, Popconfirm, Progress, Radio, Result,
+  Row, Select, Space, Spin, Statistic, Switch, Table, Tabs, Tag, Tooltip,
+  Typography, Upload,
+]) {
+  app.use(component);
+}
 
 app.mount('#app');

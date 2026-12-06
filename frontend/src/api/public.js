@@ -15,7 +15,7 @@ const request = axios.create({
 request.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('admin_token');
-    if (token) {
+    if (token && !config.skipAdminAuth) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     return config;
@@ -36,7 +36,8 @@ request.interceptors.response.use(
     return res;
   },
   (error) => {
-    if (error.response?.status === 401 && !redirectingToLogin) {
+    if (error.response?.status === 401 && !error.config?.skipAdminAuth &&
+        localStorage.getItem('admin_token') && !redirectingToLogin) {
       redirectingToLogin = true;
       localStorage.removeItem('admin_token');
       localStorage.removeItem('admin_user');
@@ -46,7 +47,9 @@ request.interceptors.response.use(
     }
     const msg = error.response?.data?.message || error.message || '网络错误';
     console.error('[HTTP Error]', msg);
-    return Promise.reject(new Error(msg));
+    const failure = new Error(msg);
+    failure.status = error.response?.status;
+    return Promise.reject(failure);
   }
 );
 

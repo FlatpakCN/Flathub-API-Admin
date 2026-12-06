@@ -17,24 +17,45 @@ async function lookupLocalUser(id) {
 }
 
 async function authMiddleware(req, res, next) {
-  // 优先从 query 参数读取 token（支持浏览器直接下载等场景）
-  let token = req.query.token;
-  if (!token) {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.slice(7);
-    }
-  }
+  const authHeader = req.headers.authorization;
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
 
   if (!token) {
     return res.status(401).json({ code: 401, message: '未授权：缺少认证令牌' });
   }
+  let loadUser;
+  let authType = 'local';
+  let logtoSub;
   try {
     const decoded = jwt.verify(token, config.JWT_SECRET);
-    // 复查账号状态：被封禁/删除的账号即使持有未过期 JWT 也不放行
-    const user = await lookupLocalUser(decoded.id);
+    loadUser = () => lookupLocalUser(decoded.id);
+  } catch (error) {
+    if (error.name === 'TokenExpiredError') {
+      return res.status(401).json({ code: 401, message: '未授权：令牌已过期，请重新登录' });
+    }
+  }
+
+  if (!loadUser && isLogtoEnabled()) {
+    try {
+      const payload = await verifyLogtoToken(token, config.LOGTO_API_RESOURCE || getAppIds());
+      logtoSub = payload.sub;
+      authType = 'logto';
+      loadUser = () => findUserByLogtoSub(logtoSub);
+    } catch {
+      // Invalid external credentials use the same response as invalid local credentials.
+    }
+  }
+
+  if (!loadUser) {
+    return res.status(401).json({ code: 401, message: '未授权：令牌无效' });
+  }
+
+  try {
+    const user = await loadUser();
     if (!user) {
-      return res.status(401).json({ code: 401, message: '未授权：账号不存在' });
+      return authType === 'local'
+        ? res.status(401).json({ code: 401, message: '未授权：账号不存在' })
+        : res.status(403).json({ code: 403, message: '该 Logto 账号尚未绑定后台用户' });
     }
     if (user.status !== 'active') {
       return res.status(403).json({ code: 403, message: '账号已被禁用，请联系管理员' });
@@ -43,42 +64,13 @@ async function authMiddleware(req, res, next) {
       id: user.id,
       username: user.username,
       roleId: user.role_id || null,
-      isSuperAdmin: !!user.is_super_admin,
-      authType: 'local',
+      isSuperAdmin: Boolean(user.is_super_admin),
+      authType,
+      ...(logtoSub && { logtoSub }),
     };
     return next();
-  } catch (err) {
-    // 本地 JWT 无效时，尝试 Logto 令牌
-    if (isLogtoEnabled()) {
-      try {
-        const payload = await verifyLogtoToken(
-          token,
-          config.LOGTO_API_RESOURCE || getAppIds()
-        );
-        const user = await findUserByLogtoSub(payload.sub);
-        if (!user) {
-          return res.status(403).json({ code: 403, message: '该 Logto 账号尚未绑定后台用户' });
-        }
-        if (user.status !== 'active') {
-          return res.status(403).json({ code: 403, message: '账号已被禁用，请联系管理员' });
-        }
-        req.user = {
-          id: user.id,
-          username: user.username,
-          roleId: user.role_id || null,
-          isSuperAdmin: user.is_super_admin || false,
-          authType: 'logto',
-          logtoSub: payload.sub,
-        };
-        return next();
-      } catch {
-        // 落到统一的无效令牌响应
-      }
-    }
-    if (err.name === 'TokenExpiredError') {
-      return res.status(401).json({ code: 401, message: '未授权：令牌已过期，请重新登录' });
-    }
-    return res.status(401).json({ code: 401, message: '未授权：令牌无效' });
+  } catch (error) {
+    return next(error);
   }
 }
 

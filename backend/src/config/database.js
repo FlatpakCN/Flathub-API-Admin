@@ -111,7 +111,7 @@ async function transaction(callback) {
 }
 
 module.exports = {
-  query: (sql, params) => queryOn(getPool(), sql, params),
+  query: async (sql, params) => queryOn(getPool(), sql, params),
   connect,
   transaction,
   end: async () => {

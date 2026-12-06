@@ -3,7 +3,7 @@ const pool = require('../config/database');
 
 function rateLimit(windowMs, max, keyOf) {
   return async (req, res, next) => {
-    const key = keyOf ? keyOf(req) : req.ip || 'unknown';
+    const key = keyOf ? keyOf(req) : `${req.method}:${req.baseUrl}${req.route.path}:${req.ip || 'unknown'}`;
     const bucket = createHash('sha256').update(`${windowMs}:${key}`).digest('hex');
     try {
       const now = Date.now();

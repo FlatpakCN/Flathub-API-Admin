@@ -74,7 +74,10 @@ async function getTask(id) {
 }
 
 async function deleteTask(id) {
-  await pool.query('DELETE FROM backup_tasks WHERE id = $1', [id]);
+  const { rowCount } = await pool.query("DELETE FROM backup_tasks WHERE id = $1 AND status <> 'running'", [id]);
+  if (rowCount) return true;
+  const task = await getTask(id);
+  return task?.status !== 'running';
 }
 
 module.exports = {
