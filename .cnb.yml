@@ -4,7 +4,6 @@
 #
 # 包含:
 #   - main.push              前端构建 + EdgeOne Pages 部署
-#   - main.push（eo_translate）  提交信息含 [translate] 时按需触发 AI 翻译（其余推送只检查提交信息）
 #   - main."crontab: ..."    定时任务：自动同步 Flathub 元数据（默认每 6 小时增量同步）
 #   - main.web_trigger_*     分支详情页手动同步按钮（按钮定义见 .cnb/web_trigger.yml）
 #
@@ -73,24 +72,6 @@
         timeout: 43200000
         script:
           - cd backend && node scripts/translateNow.js --max-minutes 660
-
-# 仅翻译 stages（推送 main 按需触发）：只有提交信息包含 [translate] 时才真正执行翻译，
-# 其余推送打印一行提示后结束
-.translate_stages_on_push: &translate_stages_on_push
-  - name: 安装后端依赖
-    script:
-      - npm --prefix backend ci --omit=dev --no-audit --no-fund
-  - name: AI 翻译未汉化应用（提交信息含 [translate] 时）
-    jobs:
-      - name: run-translate-on-push
-        timeout: 43200000
-        script:
-          - |
-            if git log -1 --format=%B | grep -q '\[translate\]'; then
-              cd backend && node scripts/translateNow.js --max-minutes 660
-            else
-              echo "提交信息不含 [translate]，跳过 AI 翻译"
-            fi
 
 # 更新应用元数据 stages（刷新所有已入库应用的文本元数据/版本历史，不下载媒体）
 .sync_stages_update: &sync_stages_update
@@ -167,14 +148,6 @@ main:
           script:
             - rm -rf ./frontend/node_modules/.vite/*.tsbuildinfo
       retry: 1
-
-    # ---------- 推送 main 时按需触发 AI 翻译 ----------
-    # 提交信息包含 [translate] 才执行，例如：
-    #   git commit --allow-empty -m "chore: 触发一次 AI 翻译 [translate]" && git push origin main
-    eo_translate:
-      <<: *sync_common
-      name: Flathub 按需 AI 翻译（提交信息含 [translate]）
-      stages: *translate_stages_on_push
 
   # ---------- 定时任务：每 6 小时自动同步 Flathub 元数据 + AI 翻译 ----------
   # 定时任务时区为 Asia/Shanghai，最小调度间隔 5 分钟；
