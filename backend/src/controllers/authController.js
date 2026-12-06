@@ -4,6 +4,7 @@
  */
 const bcrypt = require('bcryptjs');
 const pool = require('../config/database');
+const { updateAndRead } = require('../config/dbWrites');
 const config = require('../config');
 const { success, fail } = require('../utils/response');
 const { isLogtoEnabled, getAppIds, verifyLogtoToken, findOrCreateLogtoUser } = require('../middleware/logtoAuth');
@@ -252,9 +253,8 @@ const authController = {
       sets.push('updated_at = NOW()');
       params.push(req.user.id);
 
-      const { rows } = await pool.query(
-        `UPDATE users SET ${sets.join(', ')} WHERE id = $${idx}
-         RETURNING id, username, display_name, email`,
+      const { rows } = await updateAndRead('users', 'id, username, display_name, email', req.user.id,
+        `UPDATE users SET ${sets.join(', ')} WHERE id = $${idx}`,
         params
       );
       if (rows.length === 0) {

@@ -19,6 +19,7 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const pool = require('../config/database');
+const { updateAndRead } = require('../config/dbWrites');
 const config = require('../config');
 const { success, fail } = require('../utils/response');
 const { uploadBuffer } = require('../utils/cosHelper');
@@ -231,9 +232,8 @@ const sessionController = {
       let rows = [];
       if (sets.length > 0) {
         sets.push('updated_at = NOW()');
-        const result = await pool.query(
-          `UPDATE users SET ${sets.join(', ')} WHERE id = $${params.length + 1}
-           RETURNING id, username, display_name, email, avatar`,
+        const result = await updateAndRead('users', 'id, username, display_name, email, avatar', req.user.id,
+          `UPDATE users SET ${sets.join(', ')} WHERE id = $${params.length + 1}`,
           [...params, req.user.id]
         );
         rows = result.rows;

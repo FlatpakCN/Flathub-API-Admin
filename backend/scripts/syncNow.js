@@ -47,7 +47,6 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 const config = require('../src/config');
 const pool = require('../src/config/database');
-const { initDatabase } = require('../src/config/dbInit');
 const { fullSync, incrementalSync, updateExistingAppsSync } = require('../src/services/syncService');
 
 const MODES = ['full', 'full-meta', 'incremental', 'meta', 'media', 'update'];
@@ -167,10 +166,10 @@ async function printMediaStats() {
   try {
     const r = await pool.query(`
       SELECT
-        COUNT(*) FILTER (WHERE metadata->>'_localLogo' LIKE 'http%') AS cos_logo,
-        COUNT(*) FILTER (WHERE metadata->>'_localLogo' LIKE '/uploads/%') AS local_logo,
-        COUNT(*) FILTER (WHERE metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '') AS no_logo,
-        COUNT(*) FILTER (WHERE jsonb_typeof(metadata->'_localScreenshots') = 'array' AND jsonb_array_length(metadata->'_localScreenshots') > 0) AS has_ss
+        COUNT(CASE WHEN NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') LIKE 'http%' THEN 1 END) AS cos_logo,
+        COUNT(CASE WHEN NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') LIKE '/uploads/%' THEN 1 END) AS local_logo,
+        COUNT(CASE WHEN NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') IS NULL OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') = '' THEN 1 END) AS no_logo,
+        COUNT(CASE WHEN JSON_TYPE(JSON_EXTRACT(metadata, '$._localScreenshots')) = 'ARRAY' AND JSON_LENGTH(JSON_EXTRACT(metadata, '$._localScreenshots')) > 0 THEN 1 END) AS has_ss
       FROM apps_original`);
     const x = r.rows[0];
     console.log(`[Sync] 媒体统计: LOGO→COS: ${x.cos_logo} | LOGO→本地(/uploads): ${x.local_logo} | LOGO缺失: ${x.no_logo} | 有截图: ${x.has_ss}`);
@@ -190,10 +189,8 @@ async function main() {
   console.log(`  数据库: ${config.DB_HOST}:${config.DB_PORT}/${config.DB_NAME}`);
   console.log('========================================');
 
-  // 1. 确保数据库表存在（幂等；全新数据库也能直接跑）
-  await initDatabase();
-
-  // 2. 媒体策略
+  // 数据库结构由独立迁移命令创建。
+  // 媒体策略
   let skipMedia;
   if (mode === 'full-meta') {
     // 全量但固定跳过媒体：只刷新所有应用的文本元数据，保留库中已有 LOGO/截图引用

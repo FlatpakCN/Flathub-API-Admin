@@ -1,4 +1,6 @@
-# 数据库结构文档
+# PostgreSQL 历史数据库结构
+
+本页用于核对迁移源数据。现行 MySQL 5.7 表结构以 [迁移脚本](backend/migrations/mysql/001_initial.sql) 为准。
 
 ## 📋 概述
 

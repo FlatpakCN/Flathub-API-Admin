@@ -10,7 +10,9 @@ const fs = require('fs');
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
-const path = require('path');
+const path = require('node:path');
+const { tmpdir } = require('node:os');
+const { randomUUID } = require('node:crypto');
 const authMiddleware = require('../middleware/auth');
 const { requirePermission } = require('../middleware/permission');
 const { rateLimit } = require('../middleware/rateLimit');
@@ -169,13 +171,12 @@ router.get('/backup/task/:id', requirePermission('backup:manage'), backupCtrl.ge
 router.delete('/backup/task/:id', requirePermission('backup:manage'), backupCtrl.deleteBackupTask);
 
 // ========== 备份上传配置（使用磁盘存储，因为后续需要文件路径解压校验） ==========
-const backupDir = path.resolve(__dirname, '../../backups');
 const backupStorage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, backupDir);
+    cb(null, tmpdir());
   },
   filename: (req, file, cb) => {
-    cb(null, '.upload_tmp_' + Date.now() + '.tar.gz');
+    cb(null, 'flathub-upload-' + randomUUID() + '.tar.gz');
   },
 });
 const backupUpload = multer({

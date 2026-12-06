@@ -10,7 +10,7 @@ const pool = require('../config/database');
  */
 async function getDeepSeekConfig() {
   const { rows } = await pool.query(
-    `SELECT key, value FROM system_config WHERE key LIKE 'deepseek_%'`
+    `SELECT \`key\`, value FROM system_config WHERE \`key\` LIKE 'deepseek_%'`
   );
   const config = {};
   for (const row of rows) {
@@ -87,6 +87,7 @@ App ID: ${appData.app_id}
 
   const response = await fetch(url, {
     method: 'POST',
+    signal: AbortSignal.timeout(20000),
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${apiKey}`,
@@ -173,6 +174,7 @@ async function translateBatchAppData(appsArray, retryCount = 0) {
 
   const response = await fetch(url, {
     method: 'POST',
+    signal: AbortSignal.timeout(20000),
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${apiKey}`,

@@ -39,7 +39,7 @@
 .sync_stages: &sync_stages
   - name: 安装后端依赖
     script:
-      - cd backend && npm i --no-audit --no-fund
+      - cd backend && npm ci --omit=dev --no-audit --no-fund
   - name: 同步 Flathub 元数据
     script:
       - cd backend && node scripts/syncNow.js
@@ -50,7 +50,7 @@
 .sync_stages_translate: &sync_stages_translate
   - name: 安装后端依赖
     script:
-      - cd backend && npm i --no-audit --no-fund
+      - cd backend && npm ci --omit=dev --no-audit --no-fund
   - name: 同步 Flathub 元数据
     script:
       - cd backend && node scripts/syncNow.js
@@ -65,7 +65,7 @@
 .translate_stages: &translate_stages
   - name: 安装后端依赖
     script:
-      - cd backend && npm i --no-audit --no-fund
+      - cd backend && npm ci --omit=dev --no-audit --no-fund
   - name: AI 翻译未汉化应用
     jobs:
       - name: run-translate
@@ -77,7 +77,7 @@
 .sync_stages_update: &sync_stages_update
   - name: 安装后端依赖
     script:
-      - cd backend && npm i --no-audit --no-fund
+      - cd backend && npm ci --omit=dev --no-audit --no-fund
   - name: 更新应用元数据（含版本历史）
     jobs:
       - name: run-update-meta
@@ -98,7 +98,7 @@
 .sync_stages_full: &sync_stages_full
   - name: 安装后端依赖
     script:
-      - cd backend && npm i --no-audit --no-fund
+      - cd backend && npm ci --omit=dev --no-audit --no-fund
   - name: 同步 Flathub 元数据（全量）
     jobs: *long_sync_job
 
@@ -106,7 +106,7 @@
 .sync_stages_media: &sync_stages_media
   - name: 安装后端依赖
     script:
-      - cd backend && npm i --no-audit --no-fund
+      - cd backend && npm ci --omit=dev --no-audit --no-fund
   - name: 补齐媒体到 COS
     jobs: *long_sync_job
 
@@ -130,21 +130,17 @@ main:
       stages:
         - name: 安装项目依赖
           script:
-            - cd frontend && npm i
+            - npm --prefix frontend ci
         - name: 构建 Vite 项目
           script:
-            - cd frontend && npm run build
-            - ls
-            - cp ./edgeone.json ./dist
-            - ls -l ./dist
+            - npm --prefix frontend run build:edgeone
         - name: 部署到 EdgeOne Pages
           imports:
             - >-
               https://cnb.cool/FlatpakCN/EO-Token/-/blob/6fa73ce3924dde580c0c671643d6e4830fcb0b37/Flathub-Website.yml
           image: tencentcom/deploy-eopages:latest
           script:
-            - echo "EO_SECRET 导入状态：${EO_SECRET:0:10}***"
-            - edgeone pages deploy ./frontend/dist -n flathub-admin -t $EO_SECRET
+            - edgeone pages deploy ./frontend/dist -n flathub-admin -t "$EO_SECRET"
           retry: 1
           allowFailure: false
       endStages:
@@ -169,6 +165,19 @@ main:
       <<: *sync_common
       name: Flathub 每周应用元数据更新（含版本历史）
       stages: *sync_stages_update
+
+  # ---------- 持久化翻译与备份队列 ----------
+  "crontab: */5 * * * *":
+    - <<: *sync_common
+      name: 消费翻译与备份任务
+      stages:
+        - name: 安装后端依赖
+          script:
+            - npm --prefix backend ci --omit=dev --no-audit --no-fund
+        - name: 执行排队任务
+          timeout: 3600000
+          script:
+            - cd backend && node scripts/runJobs.js
 
   # ---------- 手动触发（分支详情页按钮，见 .cnb/web_trigger.yml） ----------
   web_trigger_sync_incr:

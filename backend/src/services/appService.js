@@ -2,7 +2,9 @@
  * 应用数据服务
  * 处理对外 API 的数据合并逻辑：本地化字段 > 原始英文字段
  */
+const { createHmac } = require('node:crypto');
 const pool = require('../config/database');
+const config = require('../config');
 
 /**
  * 构建对外响应的应用详情
@@ -148,39 +150,29 @@ async function buildAppDetail(appId) {
   return detail;
 }
 
-/**
- * 访问统计防刷：同一 IP 对同一应用每日只计一次（进程内去重，单实例部署足够；
- * 目的在于挡住脚本连点刷"热门/飙升"排行，精确防刷需 Redis 级共享存储）。
- * Map 按日重建，条目量 = 当日独立 (ip, appId) 组合数，有界。
- */
-const viewDedupByDay = new Map(); // 'yyyy-mm-dd' -> Set('ip|appId')
-
-/**
- * 记录一次应用详情 API 访问（按日计数，fire-and-forget，失败不影响响应）
- * @param {string} appId - 应用 ID
- * @param {string} [ip]  - 客户端 IP（用于每日去重；空串则不去重）
- */
-function recordAppView(appId, ip = '') {
+/** Count one app view per visitor and UTC day across all instances. */
+async function recordAppView(appId, ip = '') {
   if (!appId) return;
-  if (ip) {
-    const day = new Date().toISOString().slice(0, 10);
-    let set = viewDedupByDay.get(day);
-    if (!set) {
-      viewDedupByDay.clear(); // 换日：丢弃前一天的整套去重记录
-      set = new Set();
-      viewDedupByDay.set(day, set);
-    }
-    const key = `${ip}|${appId}`;
-    if (set.has(key)) return;
-    set.add(key);
+  try {
+    await pool.transaction(async (db) => {
+      if (ip) {
+        const visitor = createHmac('sha256', config.JWT_SECRET).update(ip).digest('hex');
+        const { rowCount } = await db.query(`
+          INSERT INTO daily_view_visitors (target_type, target_id, view_date, visitor)
+          VALUES ('app', $1, CURRENT_DATE, $2)
+          ON DUPLICATE KEY UPDATE visitor = visitor
+        `, [appId, visitor]);
+        if (!rowCount) return;
+      }
+      await db.query(`
+        INSERT INTO app_view_daily (app_id, view_date, count)
+        VALUES ($1, CURRENT_DATE, 1)
+        ON DUPLICATE KEY UPDATE count = count + 1
+      `, [appId]);
+    });
+  } catch (error) {
+    console.error('[AppService] 记录访问计数失败:', error.message);
   }
-  pool.query(`
-    INSERT INTO app_view_daily (app_id, view_date, count)
-    VALUES ($1, CURRENT_DATE, 1)
-    ON CONFLICT (app_id, view_date) DO UPDATE SET count = app_view_daily.count + 1
-  `, [appId]).catch((e) => {
-    console.error('[AppService] 记录访问计数失败:', e.message);
-  });
 }
 
 /**
@@ -191,17 +183,17 @@ function recordAppView(appId, ip = '') {
  * @returns {Array} [{ app_id, app_name, views }]
  */
 async function getAppViewRanking({ days = null, limit = 10 } = {}) {
-  const windowClause = days ? `AND v.view_date >= CURRENT_DATE - ($2::int - 1)` : '';
+  const windowClause = days ? `AND v.view_date >= DATE_SUB(CURRENT_DATE, INTERVAL ($2 - 1) DAY)` : '';
   const params = days ? [limit, days] : [limit];
   const { rows } = await pool.query(`
     SELECT v.app_id,
-           SUM(v.count)::bigint AS views,
+           SUM(v.count) AS views,
            COALESCE(l.name_zh, o.name_en, v.app_id) AS app_name
     FROM app_view_daily v
     LEFT JOIN apps_original o ON o.app_id = v.app_id
     LEFT JOIN apps_localized l ON l.app_id = v.app_id
     WHERE COALESCE(l.is_hidden, false) = false
-      AND COALESCE(o.metadata->>'_origin', '') <> 'builder'
+      AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null'), '') <> 'builder'
       ${windowClause}
     GROUP BY v.app_id, o.name_en, l.name_zh
     ORDER BY views DESC
@@ -225,7 +217,7 @@ async function getRankedAppSummaries({ days = null, limit = 10 } = {}) {
     const placeholders = batch.map((_, idx) => `$${i + idx + 1}`).join(',');
     const metaRes = await pool.query(
       `SELECT o.app_id, o.name_en, o.summary_en, o.developer_name,
-              o.metadata->>'_localLogo' AS local_logo,
+              NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
               l.name_zh, l.summary_zh, l.is_recommended
        FROM apps_original o
        LEFT JOIN apps_localized l ON l.app_id = o.app_id
@@ -265,7 +257,7 @@ async function getAppList(params) {
   let idx = 1;
 
   if (keyword) {
-    where.push(`(o.app_id ILIKE $${idx} OR o.name_en ILIKE $${idx} OR l.name_zh ILIKE $${idx})`);
+    where.push(`(LOWER(o.app_id) LIKE LOWER($${idx}) OR LOWER(o.name_en) LIKE LOWER($${idx}) OR LOWER(l.name_zh) LIKE LOWER($${idx}))`);
     values.push(`%${keyword}%`);
     idx++;
   }
@@ -291,32 +283,32 @@ async function getAppList(params) {
     where.push(`(l.is_hidden IS NULL OR l.is_hidden = false)`);
   }
   if (dataFilter === 'logo') {
-    where.push(`o.metadata->>'_localLogo' IS NOT NULL AND o.metadata->>'_localLogo' != ''`);
+    where.push(`NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') IS NOT NULL AND NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') != ''`);
   } else if (dataFilter === 'screenshot') {
-    where.push(`jsonb_typeof(o.metadata->'_localScreenshots') = 'array' AND jsonb_array_length(o.metadata->'_localScreenshots') > 0`);
+    where.push(`JSON_TYPE(JSON_EXTRACT(o.metadata, '$._localScreenshots')) = 'ARRAY' AND JSON_LENGTH(JSON_EXTRACT(o.metadata, '$._localScreenshots')) > 0`);
   }
   // 新增 logo / 截图独立筛选（与 dataFilter 互不影响，可叠加使用）
   if (hasLogo === 'yes') {
-    where.push(`o.metadata->>'_localLogo' IS NOT NULL AND o.metadata->>'_localLogo' != ''`);
+    where.push(`NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') IS NOT NULL AND NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') != ''`);
   } else if (hasLogo === 'no') {
-    where.push(`(o.metadata->>'_localLogo' IS NULL OR o.metadata->>'_localLogo' = '')`);
+    where.push(`(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') IS NULL OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') = '')`);
   }
   if (screenshotStatus === 'has') {
-    where.push(`jsonb_typeof(o.metadata->'_localScreenshots') = 'array' AND jsonb_array_length(o.metadata->'_localScreenshots') > 0`);
+    where.push(`JSON_TYPE(JSON_EXTRACT(o.metadata, '$._localScreenshots')) = 'ARRAY' AND JSON_LENGTH(JSON_EXTRACT(o.metadata, '$._localScreenshots')) > 0`);
   } else if (screenshotStatus === 'incomplete') {
     // 原始截图存在但本地截图缺失或数量不足
-    where.push(`o.screenshots IS NOT NULL AND jsonb_array_length(o.screenshots) > 0`);
+    where.push(`o.screenshots IS NOT NULL AND JSON_LENGTH(o.screenshots) > 0`);
     where.push(`(
-      jsonb_typeof(o.metadata->'_localScreenshots') IS DISTINCT FROM 'array'
-      OR jsonb_array_length(o.metadata->'_localScreenshots') = 0
-      OR jsonb_array_length(o.metadata->'_localScreenshots') < jsonb_array_length(o.screenshots)
+      NOT (JSON_TYPE(JSON_EXTRACT(o.metadata, '$._localScreenshots')) <=> 'ARRAY')
+      OR JSON_LENGTH(JSON_EXTRACT(o.metadata, '$._localScreenshots')) = 0
+      OR JSON_LENGTH(JSON_EXTRACT(o.metadata, '$._localScreenshots')) < JSON_LENGTH(o.screenshots)
     )`);
   }
 
   const whereClause = where.length > 0 ? 'WHERE ' + where.join(' AND ') : '';
 
   // 排序
-  let orderClause = 'ORDER BY o.synced_at DESC NULLS LAST';
+  let orderClause = 'ORDER BY o.synced_at DESC';
   if (sortField === 'app_id') {
     orderClause = `ORDER BY o.app_id ${sortOrder === 'ascend' ? 'ASC' : 'DESC'}`;
   } else if (sortField === 'name_en') {
@@ -447,18 +439,18 @@ async function getDashboardStats() {
   // 评论统计（总数 / 可见 / 已隐藏 / 置顶 / 今日新增）
   const commentStats = await pool.query(`
     SELECT COUNT(*) AS total,
-           COUNT(*) FILTER (WHERE status = 'visible') AS visible,
-           COUNT(*) FILTER (WHERE status = 'hidden') AS hidden,
-           COUNT(*) FILTER (WHERE is_pinned) AS pinned,
-           COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE) AS today
+           COUNT(CASE WHEN status = 'visible' THEN 1 END) AS visible,
+           COUNT(CASE WHEN status = 'hidden' THEN 1 END) AS hidden,
+           COUNT(CASE WHEN is_pinned THEN 1 END) AS pinned,
+           COUNT(CASE WHEN created_at >= CURRENT_DATE THEN 1 END) AS today
     FROM comments
   `);
 
   // 用户统计（users 表含后台账号与评论登录用户，logto_sub 区分）
   const userStats = await pool.query(`
     SELECT COUNT(*) AS total,
-           COUNT(*) FILTER (WHERE logto_sub IS NOT NULL) AS comment_users,
-           COUNT(*) FILTER (WHERE last_login_at >= NOW() - INTERVAL '30 days') AS active_30d
+           COUNT(CASE WHEN logto_sub IS NOT NULL THEN 1 END) AS comment_users,
+           COUNT(CASE WHEN last_login_at >= NOW() - INTERVAL 30 DAY THEN 1 END) AS active_30d
     FROM users
   `);
 

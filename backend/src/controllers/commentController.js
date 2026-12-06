@@ -11,6 +11,7 @@
  * 仅支持一级回复（回复的 parent 必须是顶层评论）。
  */
 const pool = require('../config/database');
+const { insertAndRead, updateAndRead } = require('../config/dbWrites');
 const { success, paginate, fail } = require('../utils/response');
 const sensitiveWordService = require('../services/sensitiveWordService');
 const notificationService = require('../services/notificationService');
@@ -90,7 +91,7 @@ async function listPublic(req, res) {
                 u.is_super_admin AS author_is_super_admin, u.role_id AS author_role_id
          FROM comments c
          JOIN users u ON u.id = c.user_id
-         WHERE c.parent_id = ANY($1) AND c.status = 'visible'
+         WHERE c.parent_id IN ($1) AND c.status = 'visible'
          ORDER BY c.created_at ASC`,
         [ids]
       );
@@ -138,6 +139,7 @@ async function createPublic(req, res) {
     // 敏感词校验（DFA 匹配；服务异常时放行不阻塞评论）
     let sensitive;
     try {
+      await sensitiveWordService.ensureLoaded();
       sensitive = sensitiveWordService.checkText(content);
     } catch (err) {
       console.error('[Comment] 敏感词校验异常（放行）:', err.message);
@@ -165,16 +167,15 @@ async function createPublic(req, res) {
       }
     }
 
-    const { rows } = await pool.query(
+    const { rows } = await insertAndRead('comments', 'id, target_type, target_key, user_id, parent_id, content, status, is_pinned, created_at',
       `INSERT INTO comments (target_type, target_key, user_id, parent_id, content)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, target_type, target_key, user_id, parent_id, content, status, is_pinned, created_at`,
+       VALUES ($1, $2, $3, $4, $5)`,
       [target.targetType, target.targetKey, user.id, parentId, content]
     );
     const row = rows[0];
 
-    // 生成通知（回复 / @提及）：异步执行，服务内部静默失败，不阻塞评论发表
-    notificationService.createNotifications({
+    // 将通知写入放在响应前，函数回收后通知仍然可见。
+    await notificationService.createNotifications({
       commentId: row.id,
       actorId: user.id,
       targetType: row.target_type,
@@ -227,7 +228,7 @@ async function adminList(req, res) {
       params.push(status);
     }
     if (keyword) {
-      conditions.push(`(c.content ILIKE $${idx} OR u.username ILIKE $${idx} OR u.display_name ILIKE $${idx} OR u.email ILIKE $${idx})`);
+      conditions.push(`(LOWER(c.content) LIKE LOWER($${idx}) OR LOWER(u.username) LIKE LOWER($${idx}) OR LOWER(u.display_name) LIKE LOWER($${idx}) OR LOWER(u.email) LIKE LOWER($${idx}))`);
       params.push(`%${keyword}%`);
       idx++;
     }
@@ -288,9 +289,8 @@ async function adminSetStatus(req, res) {
     if (!['visible', 'hidden'].includes(status)) {
       return fail(res, '状态无效（仅支持 visible / hidden）', 400, 400);
     }
-    const { rows } = await pool.query(
-      `UPDATE comments SET status = $1, updated_at = NOW() WHERE id = $2
-       RETURNING id, status`,
+    const { rows } = await updateAndRead('comments', 'id, status', id,
+      `UPDATE comments SET status = $1, updated_at = NOW() WHERE id = $2`,
       [status, id]
     );
     if (rows.length === 0) {
@@ -318,8 +318,8 @@ async function adminSetPin(req, res) {
     if (check.rows[0].parent_id != null) {
       return fail(res, '仅顶层评论支持置顶', 400, 400);
     }
-    const { rows } = await pool.query(
-      `UPDATE comments SET is_pinned = $1, updated_at = NOW() WHERE id = $2 RETURNING id, is_pinned`,
+    const { rows } = await updateAndRead('comments', 'id, is_pinned', id,
+      `UPDATE comments SET is_pinned = $1, updated_at = NOW() WHERE id = $2`,
       [pinned, id]
     );
     return success(res, rows[0], pinned ? '已置顶' : '已取消置顶');
@@ -333,8 +333,8 @@ async function adminSetPin(req, res) {
 async function adminDelete(req, res) {
   try {
     const { id } = req.params;
-    const result = await pool.query('DELETE FROM comments WHERE id = $1 RETURNING id', [id]);
-    if (result.rows.length === 0) {
+    const result = await pool.query('DELETE FROM comments WHERE id = $1', [id]);
+    if (result.rowCount === 0) {
       return fail(res, '评论不存在', 404, 404);
     }
     return success(res, null, '评论已删除');
@@ -366,7 +366,7 @@ async function listMine(req, res) {
        LEFT JOIN comments p ON p.id = c.parent_id
        LEFT JOIN apps_original o ON c.target_type = 'app' AND o.app_id = c.target_key
        LEFT JOIN apps_localized l ON c.target_type = 'app' AND l.app_id = c.target_key
-       LEFT JOIN user_collections uc ON c.target_type = 'collection' AND uc.id::text = c.target_key
+       LEFT JOIN user_collections uc ON c.target_type = 'collection' AND uc.id = c.target_key
        WHERE c.user_id = $1
        ORDER BY c.created_at DESC
        LIMIT $2 OFFSET $3`,

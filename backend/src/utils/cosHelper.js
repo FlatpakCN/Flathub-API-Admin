@@ -37,7 +37,7 @@ async function loadCosConfig() {
   if (envConfig) return envConfig;
 
   const result = await pool.query(
-    `SELECT value FROM system_config WHERE key = 'cos_config'`
+    `SELECT value FROM system_config WHERE \`key\` = 'cos_config'`
   );
   if (result.rows.length === 0) return null;
   try {

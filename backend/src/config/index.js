@@ -2,17 +2,21 @@
  * 全局环境变量配置
  * 从 .env 文件加载，提供统一配置入口
  */
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 
 module.exports = {
-  PORT: parseInt(process.env.PORT, 10) || 3000,
-
   // 数据库
-  DB_HOST: process.env.DB_HOST || 'localhost',
-  DB_PORT: parseInt(process.env.DB_PORT, 10) || 5432,
-  DB_NAME: process.env.DB_NAME || 'flathub',
-  DB_USER: process.env.DB_USER || 'postgres',
-  DB_PASSWORD: process.env.DB_PASSWORD || 'postgres',
+  DB_HOST: process.env.DB_HOST || (process.env.NODE_ENV === 'production' ? '' : '127.0.0.1'),
+  DB_PORT: Number(process.env.DB_PORT || 3306),
+  DB_NAME: process.env.DB_NAME || (process.env.NODE_ENV === 'production' ? '' : 'flathub'),
+  DB_USER: process.env.DB_USER || '',
+  DB_PASSWORD: process.env.DB_PASSWORD || '',
+  DB_SSL: process.env.DB_SSL === undefined ? process.env.NODE_ENV === 'production' : process.env.DB_SSL === 'true',
+  DB_SSL_CA_BASE64: process.env.DB_SSL_CA_BASE64 || '',
+  DB_SSL_VERIFY_IDENTITY: process.env.DB_SSL_VERIFY_IDENTITY !== 'false',
+  DB_CONNECTION_LIMIT: Number(process.env.DB_CONNECTION_LIMIT || 3),
+  DB_CONNECT_TIMEOUT_MS: Number(process.env.DB_CONNECT_TIMEOUT_MS || 5000),
+  DB_QUEUE_LIMIT: Number(process.env.DB_QUEUE_LIMIT || 16),
 
   // 同步配置（同步由 CNB 流水线执行：周期在 .cnb.yml 的 "crontab: ..." 配置，
   // 服务端不再有定时任务；这里仅保留流水线脚本 syncNow.js 使用的并发数）

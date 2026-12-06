@@ -8,6 +8,8 @@ const { buildAppDetail, recordAppView, getRankedAppSummaries } = require('../ser
 const { success, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
 
+const LEGACY_BUILD_APP = "JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder'";
+
 /**
  * 安全解析数组字段
  */
@@ -79,7 +81,7 @@ async function listApps(req, res) {
 
     conditions.push('(l.is_hidden IS NULL OR l.is_hidden = false)');
     // 自建应用（builder，历史构建产物）不进入公开目录列表
-    conditions.push(`o.metadata->>'_origin' IS DISTINCT FROM 'builder'`);
+    conditions.push(`NOT (${LEGACY_BUILD_APP})`);
 
     if (appType && appType !== 'apps') {
       conditions.push(`o.type = $${idx}`);
@@ -215,7 +217,7 @@ async function getAppDetail(req, res) {
     // 保证计数只反映真实的详情页访问
     const countView = !['0', 'false'].includes(String(req.query.countView));
     if (countView) {
-      recordAppView(app_id, req.ip || '');
+      await recordAppView(app_id, req.ip || '');
     }
 
     return success(res, detail);
@@ -255,13 +257,14 @@ async function getCollection(req, res) {
       if (type === 'recommended' && !hasSavedList) {
         const recResult = await pool.query(`
           SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
-                 o.metadata->>'_localLogo' AS local_logo,
+                 NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
                  l.name_zh, l.summary_zh, l.description_zh
           FROM apps_localized l
           JOIN apps_original o ON o.app_id = l.app_id
           WHERE l.is_recommended = true
             AND (l.is_hidden IS NULL OR l.is_hidden = false)
-          ORDER BY l.updated_at DESC NULLS LAST, o.app_id ASC
+            AND NOT (${LEGACY_BUILD_APP})
+          ORDER BY l.updated_at DESC, o.app_id ASC
         `);
         return success(res, recResult.rows.map((row) => ({
           app_id: row.app_id,
@@ -290,12 +293,13 @@ async function getCollection(req, res) {
       for (const appId of appIds) {
         const appResult = await pool.query(`
           SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
-                 o.metadata->>'_localLogo' AS local_logo,
+                 NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
                  l.name_zh, l.summary_zh, l.description_zh
           FROM apps_original o
           LEFT JOIN apps_localized l ON o.app_id = l.app_id
           WHERE o.app_id = $1
             AND (l.is_hidden IS NULL OR l.is_hidden = false)
+            AND NOT (${LEGACY_BUILD_APP})
         `, [appId]);
         if (appResult.rows.length > 0) {
           const row = appResult.rows[0];
@@ -328,19 +332,19 @@ async function getCollection(req, res) {
     const raw = result.rows[0].raw_data;
     const collectionData = Array.isArray(raw) ? raw : (raw.hits || raw.apps || []);
 
-    // 批量过滤隐藏应用：与详情 API 404 语义保持一致，
-    // 避免列表可见但点进详情 404
+    // 在分页前过滤下架应用，使列表与详情的可见性保持一致。
     const allCollectionIds = collectionData
       .map(item => item.app_id || item.id)
       .filter(Boolean);
     const hiddenSet = new Set();
     for (let i = 0; i < allCollectionIds.length; i += 500) {
       const batch = allCollectionIds.slice(i, i + 500);
-      const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(',');
       const hiddenResult = await pool.query(
-        `SELECT app_id FROM apps_localized
-         WHERE is_hidden = true AND app_id IN (${placeholders})`,
-        batch
+        `SELECT o.app_id
+         FROM apps_original o
+         LEFT JOIN apps_localized l ON l.app_id = o.app_id
+         WHERE o.app_id IN ($1) AND (l.is_hidden = true OR (${LEGACY_BUILD_APP}))`,
+        [batch]
       );
       for (const row of hiddenResult.rows) {
         hiddenSet.add(row.app_id);
@@ -387,7 +391,7 @@ async function getCollection(req, res) {
         const batch = appIds.slice(i, i + batchSize);
         const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(',');
         const metaResult = await pool.query(
-          `SELECT app_id, metadata->>'_localLogo' AS local_logo
+          `SELECT app_id, NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') AS local_logo
            FROM apps_original
            WHERE app_id IN (${placeholders})`,
           batch
@@ -470,14 +474,15 @@ async function getAppOfDay(req, res) {
       const locResult = await pool.query(
         `SELECT o.app_id, o.name_en, o.summary_en, o.description_en, o.metadata,
                 o.screenshots,
-                l.name_zh, l.summary_zh, l.description_zh, l.screenshots_zh, l.is_hidden
+                l.name_zh, l.summary_zh, l.description_zh, l.screenshots_zh,
+                (COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
          FROM apps_original o
          LEFT JOIN apps_localized l ON o.app_id = l.app_id
          WHERE o.app_id = $1`,
         [appId]
       );
       // 当日精选应用已被管理员隐藏：按"应用不存在"处理，避免精选可见但详情 404
-      if (locResult.rows.length > 0 && locResult.rows[0].is_hidden) {
+      if (locResult.rows.length > 0 && locResult.rows[0].unavailable) {
         return fail(res, '应用不存在', 404, 404);
       }
       if (locResult.rows.length > 0) {
@@ -561,14 +566,15 @@ async function getAppsOfWeek(req, res) {
       const locAppResult = await pool.query(
         `SELECT o.app_id, o.name_en, o.summary_en, o.metadata,
                 o.screenshots,
-                l.name_zh, l.summary_zh, l.screenshots_zh, l.is_hidden
+                l.name_zh, l.summary_zh, l.screenshots_zh,
+                (COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
          FROM apps_original o
          LEFT JOIN apps_localized l ON o.app_id = l.app_id
-         WHERE o.app_id = ANY($1)`,
+         WHERE o.app_id IN ($1)`,
         [appIds]
       );
-  for (const a of locAppResult.rows) {
-        if (a.is_hidden) {
+      for (const a of locAppResult.rows) {
+        if (a.unavailable) {
           hiddenAppIds.add(a.app_id);
           continue;
         }
@@ -658,13 +664,8 @@ async function getCategoryApps(req, res) {
     // 避免 jsonb_array_elements_text 展开标量报错拖垮全部分类页
     const baseCondition = `
       (l.is_hidden IS NULL OR l.is_hidden = false)
-      AND o.metadata->>'_origin' IS DISTINCT FROM 'builder'
-      AND EXISTS (
-        SELECT 1 FROM jsonb_array_elements_text(
-          CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END
-        ) AS cat
-        WHERE cat ILIKE $1 ESCAPE '\\'
-      )
+      AND NOT (${LEGACY_BUILD_APP})
+      AND (JSON_TYPE(o.categories) = 'ARRAY' AND JSON_SEARCH(LOWER(CAST(o.categories AS CHAR)), 'one', LOWER($1)) IS NOT NULL)
     `;
 
     const countResult = await pool.query(
@@ -783,32 +784,32 @@ async function searchApps(req, res) {
 
     // 排除隐藏应用；自建应用（builder）不参与公开搜索
     conditions.push('(l.is_hidden IS NULL OR l.is_hidden = false)');
-    conditions.push(`o.metadata->>'_origin' IS DISTINCT FROM 'builder'`);
+    conditions.push(`NOT (${LEGACY_BUILD_APP})`);
 
     // 关键词搜索（名称/摘要）
     if (keyword) {
-      conditions.push(`(o.name_en ILIKE $${idx} ESCAPE '\\' OR o.summary_en ILIKE $${idx} ESCAPE '\\' OR l.name_zh ILIKE $${idx} ESCAPE '\\' OR l.summary_zh ILIKE $${idx} ESCAPE '\\')`);
+      conditions.push(`(LOWER(o.name_en) LIKE LOWER($${idx}) OR LOWER(o.summary_en) LIKE LOWER($${idx}) OR LOWER(l.name_zh) LIKE LOWER($${idx}) OR LOWER(l.summary_zh) LIKE LOWER($${idx}))`);
       values.push(likePattern(keyword));
       idx++;
     }
 
     // 分类筛选（jsonb_typeof 防御脏数据，同 getCategoryApps）
     if (category) {
-      conditions.push(`EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END) AS cat WHERE cat ILIKE $${idx} ESCAPE '\\')`);
+      conditions.push(`(JSON_TYPE(o.categories) = 'ARRAY' AND JSON_SEARCH(LOWER(CAST(o.categories AS CHAR)), 'one', LOWER($${idx})) IS NOT NULL)`);
       values.push(likePattern(category));
       idx++;
     }
 
     // 关键词标签筛选（jsonb_typeof 防御脏数据：keywords 历史迁移存在非数组值，会令整个搜索 500）
     if (keyword_tag) {
-      conditions.push(`EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(o.keywords) = 'array' THEN o.keywords ELSE '[]'::jsonb END) AS kw WHERE kw ILIKE $${idx} ESCAPE '\\')`);
+      conditions.push(`(JSON_TYPE(o.keywords) = 'ARRAY' AND JSON_SEARCH(LOWER(CAST(o.keywords AS CHAR)), 'one', LOWER($${idx})) IS NOT NULL)`);
       values.push(likePattern(keyword_tag));
       idx++;
     }
 
     // 开发者筛选
     if (developer) {
-      conditions.push(`o.developer_name ILIKE $${idx} ESCAPE '\\'`);
+      conditions.push(`LOWER(o.developer_name) LIKE LOWER($${idx})`);
       values.push(likePattern(developer));
       idx++;
     }
@@ -822,7 +823,7 @@ async function searchApps(req, res) {
 
     // 许可证筛选
     if (license) {
-      conditions.push(`o.project_license ILIKE $${idx} ESCAPE '\\'`);
+      conditions.push(`LOWER(o.project_license) LIKE LOWER($${idx})`);
       values.push(likePattern(license));
       idx++;
     }
@@ -853,9 +854,9 @@ async function searchApps(req, res) {
     // 排序
     let orderClause = 'ORDER BY o.name_en ASC';
     if (sort === 'created') {
-      orderClause = 'ORDER BY o.created_at DESC NULLS LAST';
+      orderClause = 'ORDER BY o.created_at DESC';
     } else if (sort === 'updated') {
-      orderClause = 'ORDER BY o.synced_at DESC NULLS LAST';
+      orderClause = 'ORDER BY o.synced_at DESC';
     }
 
     const countResult = await pool.query(

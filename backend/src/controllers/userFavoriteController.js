@@ -7,7 +7,7 @@
  */
 const pool = require('../config/database');
 const { success, fail } = require('../utils/response');
-const { ICONS_LATERAL_SQL } = require('./userCollectionController');
+const { attachCollectionIcons } = require('./userCollectionController');
 
 const TYPES = ['app', 'collection'];
 
@@ -30,10 +30,10 @@ async function list(req, res) {
                 COALESCE(l.name_zh, o.name_en, f.target_id) AS name,
                 COALESCE(l.summary_zh, o.summary_en, '') AS summary,
                 o.developer_name,
-                o.metadata->>'_localLogo' AS local_logo,
+                NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
                 l.is_recommended,
                 o.app_id IS NOT NULL AS target_exists,
-                o.metadata->>'_origin' AS origin,
+                NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null') AS origin,
                 COALESCE(l.is_hidden, false) AS is_hidden
          FROM user_favorites f
          LEFT JOIN apps_original o ON o.app_id = f.target_id
@@ -64,16 +64,15 @@ async function list(req, res) {
               u.username AS owner_username,
               u.display_name AS owner_display_name,
               u.avatar AS owner_avatar,
-              (SELECT COUNT(*)::int FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count,
-              ico.icons AS icons
+              (SELECT COUNT(*) FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count
        FROM user_favorites f
-       JOIN user_collections c ON c.id::text = f.target_id
+       JOIN user_collections c ON c.id = f.target_id
        JOIN users u ON u.id = c.user_id
-       ${ICONS_LATERAL_SQL}
        WHERE f.user_id = $1 AND f.target_type = 'collection'
        ORDER BY f.created_at DESC`,
       [req.user.id]
     );
+    await attachCollectionIcons(rows);
     const list = rows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -108,7 +107,7 @@ async function add(req, res) {
         `SELECT 1 FROM apps_original o
          LEFT JOIN apps_localized l ON l.app_id = o.app_id
          WHERE o.app_id = $1 AND COALESCE(l.is_hidden, false) = false
-           AND COALESCE(o.metadata->>'_origin', '') <> 'builder'`,
+           AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null'), '') <> 'builder'`,
         [id]
       );
       if (exists.rows.length === 0) {
@@ -124,11 +123,10 @@ async function add(req, res) {
     const inserted = await pool.query(
       `INSERT INTO user_favorites (user_id, target_type, target_id)
        VALUES ($1, $2, $3)
-       ON CONFLICT (user_id, target_type, target_id) DO NOTHING
-       RETURNING target_id`,
+       ON DUPLICATE KEY UPDATE user_id = user_id`,
       [req.user.id, type, id]
     );
-    return success(res, { favorited: true, added: inserted.rows.length > 0, type, id });
+    return success(res, { favorited: true, added: inserted.rowCount > 0, type, id });
   } catch (err) {
     console.error('[UserFavorite] add error:', err.message);
     return fail(res, '收藏失败', 500, 500);

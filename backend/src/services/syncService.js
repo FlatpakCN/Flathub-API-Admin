@@ -46,8 +46,7 @@ function getSyncStatus() {
  * 通用 HTTP GET 请求（支持 abort signal）
  */
 async function httpGet(url, signal, extraHeaders = {}) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 30000);
+  const timeout = AbortSignal.timeout(30000);
 
   const headers = {
     'Accept': 'application/json',
@@ -57,20 +56,12 @@ async function httpGet(url, signal, extraHeaders = {}) {
     headers['Authorization'] = `Bearer ${FLATHUB_API_KEY}`;
   }
 
-  try {
-    const response = await fetch(url, {
-      headers,
-      signal: signal || controller.signal,
-    });
-    clearTimeout(timeoutId);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${url}`);
-    }
-    return response.json();
-  } catch (err) {
-    clearTimeout(timeoutId);
-    throw err;
-  }
+  const response = await fetch(url, {
+    headers,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
+  return response.json();
 }
 
 /**
@@ -104,6 +95,8 @@ function sanitizeKeywords(list) {
  * 供全量同步 / 增量同步 / 元数据更新模式共用
  */
 async function upsertAppOriginal(appId, detail) {
+  // Set metadata last so all guards use the original source marker.
+  const keepBuilder = "JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder'";
   await pool.query(`
     INSERT INTO apps_original (
       app_id, name_en, summary_en, description_en,
@@ -111,33 +104,30 @@ async function upsertAppOriginal(appId, detail) {
       categories, screenshots, releases, metadata, keywords,
       urls, is_free_license, is_mobile_friendly, is_eol, synced_at
     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
-    ON CONFLICT (app_id) DO UPDATE SET
-      name_en = EXCLUDED.name_en,
-      summary_en = EXCLUDED.summary_en,
-      description_en = EXCLUDED.description_en,
-      developer_name = EXCLUDED.developer_name,
-      project_license = EXCLUDED.project_license,
-      type = EXCLUDED.type,
-      categories = EXCLUDED.categories,
-      screenshots = EXCLUDED.screenshots,
-      releases = EXCLUDED.releases,
-      metadata = EXCLUDED.metadata
-        || CASE WHEN apps_original.metadata ? '_localLogo'
-                THEN jsonb_build_object('_localLogo', apps_original.metadata->'_localLogo') ELSE '{}'::jsonb END
-        || CASE WHEN apps_original.metadata ? '_localScreenshots'
-                THEN jsonb_build_object('_localScreenshots', apps_original.metadata->'_localScreenshots') ELSE '{}'::jsonb END
-        || CASE WHEN apps_original.metadata ? '_customLogo'
-                THEN jsonb_build_object('_customLogo', apps_original.metadata->'_customLogo') ELSE '{}'::jsonb END,
-      keywords = EXCLUDED.keywords,
-      urls = EXCLUDED.urls,
-      is_free_license = EXCLUDED.is_free_license,
-      is_mobile_friendly = EXCLUDED.is_mobile_friendly,
-      is_eol = EXCLUDED.is_eol,
-      synced_at = NOW()
-    -- 自建应用（_origin='builder'）完全跳过官方同步覆盖：
-    -- 否则同 app_id 的自建应用会被 Flathub 数据冲掉英文字段并丢失 _origin 收录标记，
-    -- 从 /builder/apps 公开列表静默消失
-    WHERE apps_original.metadata->>'_origin' IS DISTINCT FROM 'builder'
+    ON DUPLICATE KEY UPDATE
+      name_en = IF(${keepBuilder}, name_en, VALUES(name_en)),
+      summary_en = IF(${keepBuilder}, summary_en, VALUES(summary_en)),
+      description_en = IF(${keepBuilder}, description_en, VALUES(description_en)),
+      developer_name = IF(${keepBuilder}, developer_name, VALUES(developer_name)),
+      project_license = IF(${keepBuilder}, project_license, VALUES(project_license)),
+      type = IF(${keepBuilder}, type, VALUES(type)),
+      categories = IF(${keepBuilder}, categories, VALUES(categories)),
+      screenshots = IF(${keepBuilder}, screenshots, VALUES(screenshots)),
+      releases = IF(${keepBuilder}, releases, VALUES(releases)),
+      keywords = IF(${keepBuilder}, keywords, VALUES(keywords)),
+      urls = IF(${keepBuilder}, urls, VALUES(urls)),
+      is_free_license = IF(${keepBuilder}, is_free_license, VALUES(is_free_license)),
+      is_mobile_friendly = IF(${keepBuilder}, is_mobile_friendly, VALUES(is_mobile_friendly)),
+      is_eol = IF(${keepBuilder}, is_eol, VALUES(is_eol)),
+      synced_at = IF(${keepBuilder}, synced_at, NOW()),
+      metadata = IF(${keepBuilder}, metadata, JSON_MERGE_PATCH(
+        VALUES(metadata),
+        JSON_OBJECT(
+          '_localLogo', JSON_EXTRACT(metadata, '$._localLogo'),
+          '_localScreenshots', JSON_EXTRACT(metadata, '$._localScreenshots'),
+          '_customLogo', JSON_EXTRACT(metadata, '$._customLogo')
+        )
+      ))
   `, [
     appId,
     detail.name || '',
@@ -164,7 +154,7 @@ async function upsertAppOriginal(appId, detail) {
   await pool.query(`
     INSERT INTO apps_localized (app_id, updated_at)
     VALUES ($1, NOW())
-    ON CONFLICT (app_id) DO NOTHING
+    ON DUPLICATE KEY UPDATE app_id = app_id
   `, [appId]);
 }
 
@@ -214,14 +204,14 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE (metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '' OR metadata->>'_localLogo' LIKE '/uploads/%') AND metadata->>'_origin' IS DISTINCT FROM 'builder'`
+          `SELECT app_id FROM apps_original WHERE (NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') IS NULL OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') = '' OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') LIKE '/uploads/%') AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE (jsonb_typeof(metadata->'_localScreenshots') IS DISTINCT FROM 'array' OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%') AND metadata->>'_origin' IS DISTINCT FROM 'builder'`
+          `SELECT app_id FROM apps_original WHERE (NOT (JSON_TYPE(JSON_EXTRACT(metadata, '$._localScreenshots')) <=> 'ARRAY') OR JSON_LENGTH(JSON_EXTRACT(metadata, '$._localScreenshots')) = 0 OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localScreenshots')), 'null') LIKE '%/uploads/%') AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
@@ -312,10 +302,13 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
         if (localLogo || (Array.isArray(ssResults) && ssResults.length > 0)) {
           await pool.query(`
             UPDATE apps_original SET
-              metadata = metadata || $1::jsonb
+              metadata = JSON_MERGE_PATCH(COALESCE(metadata, JSON_OBJECT()), CAST($1 AS JSON))
             WHERE app_id = $2
-              AND metadata->>'_origin' IS DISTINCT FROM 'builder'
-          `, [JSON.stringify({ _localLogo: localLogo, _localScreenshots: ssResults }), appId]);
+              AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')
+          `, [JSON.stringify({
+                ...(localLogo ? { _localLogo: localLogo } : {}),
+                ...(ssResults?.length ? { _localScreenshots: ssResults } : {}),
+              }), appId]);
         }
       }
     } catch (err) {
@@ -423,10 +416,8 @@ async function cleanupSyncLogs() {
     const count = parseInt(result.rows[0].count, 10);
     if (count > 1000) {
       await pool.query(`
-        DELETE FROM sync_logs WHERE id NOT IN (
-          SELECT id FROM sync_logs ORDER BY created_at DESC LIMIT 1000
-        )
-      `);
+        DELETE FROM sync_logs ORDER BY created_at ASC, id ASC LIMIT $1
+      `, [count - 1000]);
       console.log(`[Sync] 日志清理完成: ${count} → 1000 条`);
     }
   } catch (err) {
@@ -480,14 +471,14 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE (metadata->>'_localLogo' IS NULL OR metadata->>'_localLogo' = '' OR metadata->>'_localLogo' LIKE '/uploads/%') AND metadata->>'_origin' IS DISTINCT FROM 'builder'`
+          `SELECT app_id FROM apps_original WHERE (NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') IS NULL OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') = '' OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') LIKE '/uploads/%') AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE (jsonb_typeof(metadata->'_localScreenshots') IS DISTINCT FROM 'array' OR jsonb_array_length(metadata->'_localScreenshots') = 0 OR metadata->>'_localScreenshots' LIKE '%/uploads/%') AND metadata->>'_origin' IS DISTINCT FROM 'builder'`
+          `SELECT app_id FROM apps_original WHERE (NOT (JSON_TYPE(JSON_EXTRACT(metadata, '$._localScreenshots')) <=> 'ARRAY') OR JSON_LENGTH(JSON_EXTRACT(metadata, '$._localScreenshots')) = 0 OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localScreenshots')), 'null') LIKE '%/uploads/%') AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
@@ -624,9 +615,12 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
             if (localLogo || (Array.isArray(ssResults) && ssResults.length > 0)) {
               await pool.query(`
                 UPDATE apps_original SET
-                  metadata = metadata || $1::jsonb
+                  metadata = JSON_MERGE_PATCH(COALESCE(metadata, JSON_OBJECT()), CAST($1 AS JSON))
                 WHERE app_id = $2
-              `, [JSON.stringify({ _localLogo: localLogo, _localScreenshots: ssResults }), appId]);
+              `, [JSON.stringify({
+                ...(localLogo ? { _localLogo: localLogo } : {}),
+                ...(ssResults?.length ? { _localScreenshots: ssResults } : {}),
+              }), appId]);
             }
           }
         } catch (err) {
@@ -745,7 +739,7 @@ async function updateExistingAppsSync(concurrency) {
   let appIds;
   try {
     const { rows } = await pool.query(
-      `SELECT app_id FROM apps_original WHERE metadata->>'_origin' IS DISTINCT FROM 'builder' ORDER BY app_id`
+      `SELECT app_id FROM apps_original WHERE NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder') ORDER BY app_id`
     );
     appIds = rows.map(r => r.app_id);
   } catch (err) {
@@ -858,7 +852,7 @@ async function syncCollectionCache(signal, emit, collectionsFilter) {
       await pool.query(`
         INSERT INTO collection_cache (collection_type, raw_data, synced_at)
         VALUES ($1, $2, NOW())
-        ON CONFLICT (collection_type) DO UPDATE SET
+        ON DUPLICATE KEY UPDATE
           raw_data = $2, synced_at = NOW()
       `, [type, JSON.stringify(data)]);
       emit('success', `  ✔ 收藏集 [${type}] → ${count} 个应用`);
@@ -892,7 +886,7 @@ async function syncAppPicksCache(signal, emit, picksFilter) {
           await pool.query(`
             INSERT INTO app_picks (pick_type, app_id, date_info, synced_at)
             VALUES ($1, $2, $3, NOW())
-            ON CONFLICT (pick_type) DO UPDATE SET
+            ON DUPLICATE KEY UPDATE
               app_id = $2, date_info = $3, synced_at = NOW()
           `, [pick.pickType, appId, JSON.stringify(data)]);
           emit('success', `  ✔ App Pick [app-of-the-day] → ${appId}`);
@@ -908,7 +902,7 @@ async function syncAppPicksCache(signal, emit, picksFilter) {
         await pool.query(`
           INSERT INTO app_picks (pick_type, app_id, date_info, synced_at)
           VALUES ($1, $2, $3, NOW())
-          ON CONFLICT (pick_type) DO UPDATE SET
+          ON DUPLICATE KEY UPDATE
             app_id = $2, date_info = $3, synced_at = NOW()
         `, [pick.pickType, primaryAppId, JSON.stringify(data)]);
         if (appIds.length > 0) {
@@ -938,7 +932,7 @@ async function syncCategoriesCache(signal, emit, enabled = true) {
     await pool.query(`
       INSERT INTO api_cache (cache_key, raw_data, synced_at)
       VALUES ($1, $2, NOW())
-      ON CONFLICT (cache_key) DO UPDATE SET raw_data = $2, synced_at = NOW()
+      ON DUPLICATE KEY UPDATE raw_data = $2, synced_at = NOW()
     `, ['categories', JSON.stringify(data)]);
     emit('success', `  ✔ 分类列表 → ${count} 个分类`);
   } catch (err) {
@@ -964,7 +958,7 @@ async function syncKeywordsCache(signal, emit, enabled = true) {
     await pool.query(`
       INSERT INTO api_cache (cache_key, raw_data, synced_at)
       VALUES ($1, $2, NOW())
-      ON CONFLICT (cache_key) DO UPDATE SET raw_data = $2, synced_at = NOW()
+      ON DUPLICATE KEY UPDATE raw_data = $2, synced_at = NOW()
     `, ['keywords', JSON.stringify(data)]);
     emit('success', `  ✔ 关键词列表 → ${count} 个关键词`);
   } catch (err) {
@@ -985,7 +979,7 @@ async function syncDevelopersCache(signal, emit, enabled = true) {
     await pool.query(`
       INSERT INTO api_cache (cache_key, raw_data, synced_at)
       VALUES ($1, $2, NOW())
-      ON CONFLICT (cache_key) DO UPDATE SET raw_data = $2, synced_at = NOW()
+      ON DUPLICATE KEY UPDATE raw_data = $2, synced_at = NOW()
     `, ['developers', JSON.stringify(data)]);
     emit('success', `  ✔ 开发者列表 → ${count} 个开发者`);
   } catch (err) {

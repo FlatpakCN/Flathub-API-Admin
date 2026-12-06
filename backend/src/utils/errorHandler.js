@@ -37,8 +37,8 @@ function globalErrorHandler(err, req, res, _next) {
     return fail(res, `上传失败：${err.message}`, 400, 400);
   }
 
-  // PostgreSQL 错误（err.code 可能是非字符串，某些库用数字码）
-  if (typeof err.code === 'string' && err.code.startsWith('23')) {
+  // MySQL 完整性约束错误
+  if (err.sqlState === '23000') {
     return fail(res, '数据约束冲突', 400, 400);
   }
 

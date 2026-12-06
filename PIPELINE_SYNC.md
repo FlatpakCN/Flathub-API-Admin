@@ -2,7 +2,7 @@
 
 本仓库已配置 [CNB 云原生构建](https://docs.cnb.cool/zh/build/intro.html) 流水线，定时自动从
 Flathub 官方 API 同步应用元数据（应用信息、收藏集、分类、关键词、开发者、App Picks）到本地
-PostgreSQL，无需依赖后端进程内的 node-cron 或人工点击。
+MySQL 5.7，无需依赖后端进程内的 node-cron 或人工点击。
 
 ## 一、工作原理
 
@@ -18,7 +18,7 @@ PostgreSQL，无需依赖后端进程内的 node-cron 或人工点击。
 │    ├─ node scripts/syncNow.js     无头同步脚本（不启动 HTTP 服务）             │
 │    │    ├─ initDatabase()          确保数据库表存在（幂等）                    │
 │    │    ├─ fullSync / incrementalSync（backend/src/services/syncService.js）  │
-│    │    │    └─ 拉取 Flathub 官方 API → UPSERT 写入 PostgreSQL                 │
+│    │    │    └─ 拉取 Flathub 官方 API → UPSERT 写入 MySQL 5.7                 │
 │    │    └─ 退出码 0/1              成功/失败直接反映在流水线结果中              │
 │    └─ node scripts/translateNow.js AI 翻译未汉化应用（增量同步流水线自动执行）  │
 │         ├─ DeepSeek 配置：直接读数据库 system_config（后台「AI 配置」页面）    │
@@ -26,7 +26,7 @@ PostgreSQL，无需依赖后端进程内的 node-cron 或人工点击。
 │         └─ --max-minutes 330      到时优雅停止，未完成应用下次继续             │
 └──────────────────────────┬───────────────────────────────────────────────────┘
                            ▼
-               PostgreSQL（DB_HOST/DB_PORT/DB_NAME/...）
+               MySQL 5.7（DB_HOST/DB_PORT/DB_NAME/...）
 ```
 
 - 同步逻辑复用后端已有的 `fullSync` / `incrementalSync`（`backend/src/services/syncService.js`），
@@ -89,10 +89,14 @@ allow_branches:
 
 # ---------- 数据库连接 ----------
 DB_HOST: your-db-host.example.com
-DB_PORT: 5432
+DB_PORT: 3306 # 改为腾讯云控制台显示的公网端口
 DB_NAME: flathub
-DB_USER: postgres
+DB_USER: flathub
 DB_PASSWORD: 你的数据库密码
+DB_SSL: "true"
+DB_SSL_CA_BASE64: 腾讯云 MySQL CA 的 Base64
+# COS_BACKUP_BUCKET: 私有备份桶名称
+# COS_BACKUP_REGION: 私有备份桶所在地域
 
 # ---------- Flathub API（可选） ----------
 FLATHUB_API_BASE: https://flathub.org/api/v2
@@ -190,6 +194,8 @@ imports:
 
 默认周期 `0 */6 * * *`（每 6 小时整点）。建议保留增量模式；
 如应用量大或需降低对 Flathub 的压力，可改为每天一次，如 `"crontab: 0 3 * * *"`（每天 03:00）。
+
+后台提交的翻译和备份任务由同一套 CNB 密钥配置下的 `*/5 * * * *` 流水线消费。状态和进度保存在 MySQL，函数可立即返回任务 ID。部署前先运行 `npm --prefix backend run migrate` 或存量导入。所有任务和网站需指向同一个目标库。 [部署与变量](EDGEONE_MYSQL_MIGRATION.md#8-当前实施与部署)
 
 ## 超时策略（CNB 平台规则，参考[超时策略文档](https://docs.cnb.cool/zh/build/timeout.html)）
 
@@ -291,7 +297,7 @@ echo $?                                 # 0=成功 1=失败
 
 | 问题 | 处理 |
 |------|------|
-| 流水线报 `connect ECONNREFUSED` / `timeout` | 数据库未对 CNB 构建节点开放，检查 DB_HOST 公网可达性、防火墙/安全组、`pg_hba.conf` |
+| 流水线报 `connect ECONNREFUSED` / `timeout` | 数据库未对 CNB 构建节点开放，检查 DB_HOST 公网可达性、数据库安全组和 TLS 证书 |
 | `Pipeline init error: event: crontab: 0 */6 * * * does not conform to allow_events of .../Flathub-Sync.yml` | 定时任务被密钥文件的 `allow_events` 拒绝。密钥仓库禁止本地克隆/推送，需在 CNB Web 界面编辑 `Flathub-Sync.yml`。**最高频原因：写了 `crontab*`——单个 `*` 不匹配 `/`，而 `*/6` 含 `/`，必须写 `crontab**`**（完整事件键才匹配得上）。详见「四、启用步骤 → 1.1」 |
 | 密钥导入为空（`$DB_HOST` 无值） | 检查密钥仓库文件路径、`allow_slugs`/`allow_events`/`allow_branches` 是否允许本仓库的 `crontab`/`web_trigger` 事件读取 |
 | 定时任务未出现 | 确认 cron 表达式符合 POSIX、分支为单一明确分支（`main`），并已推送触发同步注册 |

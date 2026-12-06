@@ -7,6 +7,8 @@ const { getAppList, buildAppDetail, getDashboardStats } = require('../services/a
 const { success, paginate, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
 const cosHelper = require('../utils/cosHelper');
+const { prepareUpload, readUpload, finishUpload } = require('../utils/cosUploads');
+const { AppError } = require('../utils/errorHandler');
 const translateTaskService = require('../services/translateTaskService');
 const fs = require('fs');
 const path = require('path');
@@ -189,7 +191,7 @@ async function localizeApp(req, res) {
     await pool.query(`
       INSERT INTO apps_localized (${insertCols.join(', ')})
       VALUES (${insertVals.join(', ')})
-      ON CONFLICT (app_id) DO UPDATE SET ${setClauses.join(', ')}
+      ON DUPLICATE KEY UPDATE ${setClauses.join(', ')}
     `, params);
 
     return success(res, null, '本地化数据保存成功');
@@ -231,13 +233,13 @@ async function resetApp(req, res) {
     // 清除 metadata 中的本地图片引用（保留原始 Flathub 图标引用不变）
     await pool.query(`
       UPDATE apps_original SET
-        metadata = metadata - '_localLogo' - '_localScreenshots' - '_customLogo'
+        metadata = JSON_REMOVE(metadata, '$._localLogo', '$._localScreenshots', '$._customLogo')
       WHERE app_id = $1
     `, [app_id]);
 
     // 删除本地媒体文件（后台异步，不影响主流程）
     const { removeAppMedia } = require('../utils/mediaHelper');
-    removeAppMedia(app_id);
+    await removeAppMedia(app_id);
 
     return success(res, null, '已重置为官方原始数据');
   } catch (err) {
@@ -283,7 +285,7 @@ async function batchResetApps(req, res) {
 /**
  * POST /api/admin/apps/batch-toggle-hidden
  * 批量隐藏/显示应用
- * 使用 INSERT ... ON CONFLICT：未汉化应用可能没有 apps_localized 行，
+ * 使用 INSERT ... ON DUPLICATE KEY UPDATE：未汉化应用可能没有 apps_localized 行，
  * 纯 UPDATE 会匹配不到而静默失效
  */
 async function batchToggleHidden(req, res) {
@@ -298,9 +300,9 @@ async function batchToggleHidden(req, res) {
 
     await pool.query(`
       INSERT INTO apps_localized (app_id, is_hidden, updated_at)
-      SELECT app_id, $2, NOW() FROM apps_original WHERE app_id = ANY($1)
-      ON CONFLICT (app_id) DO UPDATE SET
-        is_hidden = EXCLUDED.is_hidden,
+      SELECT app_id, $2, NOW() FROM apps_original WHERE app_id IN ($1)
+      ON DUPLICATE KEY UPDATE
+        is_hidden = VALUES(is_hidden),
         updated_at = NOW()
     `, [app_ids, hidden]);
 
@@ -327,9 +329,9 @@ async function batchToggleRecommended(req, res) {
 
     await pool.query(`
       INSERT INTO apps_localized (app_id, is_recommended, updated_at)
-      SELECT app_id, $2, NOW() FROM apps_original WHERE app_id = ANY($1)
-      ON CONFLICT (app_id) DO UPDATE SET
-        is_recommended = EXCLUDED.is_recommended,
+      SELECT app_id, $2, NOW() FROM apps_original WHERE app_id IN ($1)
+      ON DUPLICATE KEY UPDATE
+        is_recommended = VALUES(is_recommended),
         updated_at = NOW()
     `, [app_ids, recommended]);
 
@@ -396,7 +398,7 @@ async function getCollectionLocalized(req, res) {
                l.name_zh, l.summary_zh
         FROM apps_original o
         LEFT JOIN apps_localized l ON o.app_id = l.app_id
-        WHERE o.app_id = ANY($1)
+        WHERE o.app_id IN ($1)
       `, [appIds]);
       const appMap = {};
       for (const a of appResult.rows) {
@@ -506,10 +508,10 @@ async function updateCollectionLocalized(req, res) {
       await pool.query(`
         INSERT INTO collection_localized (collection_type, name_zh, description_zh, app_ids, updated_at)
         VALUES ($1, $2, $3, $4, NOW())
-        ON CONFLICT (collection_type) DO UPDATE SET
-          name_zh = EXCLUDED.name_zh,
-          description_zh = EXCLUDED.description_zh,
-          app_ids = EXCLUDED.app_ids,
+        ON DUPLICATE KEY UPDATE
+          name_zh = VALUES(name_zh),
+          description_zh = VALUES(description_zh),
+          app_ids = VALUES(app_ids),
           updated_at = NOW()
       `, [collection_type, name_zh || null, description_zh || null, appIdsJson]);
     }
@@ -567,7 +569,7 @@ async function getAppPicksLocalized(req, res) {
                  l.name_zh, l.summary_zh
           FROM apps_original o
           LEFT JOIN apps_localized l ON o.app_id = l.app_id
-          WHERE o.app_id = ANY($1)
+          WHERE o.app_id IN ($1)
         `, [appIds]);
         const appMap = {};
         for (const a of appResult.rows) {
@@ -635,11 +637,11 @@ async function updateAppPicksLocalized(req, res) {
     await pool.query(`
       INSERT INTO app_picks_localized (pick_type, title_zh, subtitle_zh, description_zh, app_ids, updated_at)
       VALUES ($1, $2, $3, $4, $5, NOW())
-      ON CONFLICT (pick_type) DO UPDATE SET
-        title_zh = EXCLUDED.title_zh,
-        subtitle_zh = EXCLUDED.subtitle_zh,
-        description_zh = EXCLUDED.description_zh,
-        app_ids = EXCLUDED.app_ids,
+      ON DUPLICATE KEY UPDATE
+        title_zh = VALUES(title_zh),
+        subtitle_zh = VALUES(subtitle_zh),
+        description_zh = VALUES(description_zh),
+        app_ids = VALUES(app_ids),
         updated_at = NOW()
     `, [pick_type, title_zh || null, subtitle_zh || null, description_zh || null, appIdsJson]);
 
@@ -652,27 +654,53 @@ async function updateAppPicksLocalized(req, res) {
 
 // ========== 图片上传 / 删除（COS 版） ==========
 
+async function uploadAppImage(req, kind) {
+  const { app_id: appId } = req.params;
+  if (!/^[A-Za-z0-9_.-]+$/.test(appId) || appId === '.' || appId === '..') {
+    throw new AppError('应用 ID 无效', 400, 400);
+  }
+  const scope = `app:${kind}:${appId}`;
+  const direct = req.query.prepare === '1' || req.body?.uploadTicket;
+  if (!direct && !req.file) throw new AppError('请选择上传的文件', 400, 400);
+
+  if (req.query.prepare === '1') {
+    const { name, size, contentType } = req.body;
+    if (typeof name !== 'string' ||
+        !['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(path.extname(name).toLowerCase()) ||
+        !/^image\/[a-z0-9.+-]+$/i.test(contentType || '')) {
+      throw new AppError('只允许上传图片文件', 400, 400);
+    }
+    return { response: await prepareUpload(await cosHelper.getCos(), {
+      userId: req.user.id, scope, name, size, contentType, limit: 20 * 1024 * 1024,
+    }) };
+  }
+  const storage = direct ? await cosHelper.getCos() : null;
+  const staged = direct ? await readUpload(storage, req, scope) : null;
+  const extension = path.extname(staged?.name || req.file.originalname) || '.png';
+  const filename = `custom_${Date.now()}_${require('node:crypto').randomUUID()}${extension}`;
+  const objectKey = `apps/${appId}/${kind}/${filename}`;
+  const url = staged ? await finishUpload(storage, staged, objectKey) :
+    await cosHelper.uploadBuffer(objectKey, req.file.buffer, { ContentType: req.file.mimetype });
+  return { url };
+}
+
 async function uploadLogo(req, res) {
   try {
     const { app_id } = req.params;
-    if (!req.file) return fail(res, '请选择上传的文件', 400, 400);
-
-    const ext = path.extname(req.file.originalname) || '.png';
-    const cosKey = `apps/${app_id}/logo/custom_${Date.now()}${ext}`;
-    const cosUrl = await cosHelper.uploadBuffer(cosKey, req.file.buffer, {
-      ContentType: req.file.mimetype,
-    });
+    const { url: cosUrl, response } = await uploadAppImage(req, 'logo');
+    if (response) return success(res, response);
 
     // 更新 metadata._customLogo（自定义上传，区别于同步的 _localLogo）
     await pool.query(`
       UPDATE apps_original SET
-        metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{_customLogo}', to_jsonb($1::text), true)
+        metadata = JSON_SET(COALESCE(metadata, JSON_OBJECT()), '$._customLogo', $1)
       WHERE app_id = $2
     `, [cosUrl, app_id]);
 
     return success(res, { url: cosUrl }, 'LOGO 上传成功');
   } catch (err) {
     console.error('[Admin] uploadLogo error:', err.message);
+    if (err instanceof AppError) return fail(res, err.message, err.status, err.code);
     return fail(res, 'LOGO 上传失败');
   }
 }
@@ -680,14 +708,8 @@ async function uploadLogo(req, res) {
 async function uploadScreenshot(req, res) {
   try {
     const { app_id } = req.params;
-    if (!req.file) return fail(res, '请选择上传的文件', 400, 400);
-
-    const ext = path.extname(req.file.originalname) || '.png';
-    const fileName = `custom_${Date.now()}${ext}`;
-    const cosKey = `apps/${app_id}/custom/${fileName}`;
-    const cosUrl = await cosHelper.uploadBuffer(cosKey, req.file.buffer, {
-      ContentType: req.file.mimetype,
-    });
+    const { url: cosUrl, response } = await uploadAppImage(req, 'custom');
+    if (response) return success(res, response);
 
     // 读取当前 screenshots_zh，追加自定义截图
     const cur = await pool.query(
@@ -711,13 +733,14 @@ async function uploadScreenshot(req, res) {
     await pool.query(`
       INSERT INTO apps_localized (app_id, screenshots_zh, updated_at)
       VALUES ($1, $2, NOW())
-      ON CONFLICT (app_id) DO UPDATE SET
+      ON DUPLICATE KEY UPDATE
         screenshots_zh = $2, updated_at = NOW()
     `, [app_id, JSON.stringify(zh)]);
 
     return success(res, { url: cosUrl }, '截图上传成功');
   } catch (err) {
     console.error('[Admin] uploadScreenshot error:', err.message);
+    if (err instanceof AppError) return fail(res, err.message, err.status, err.code);
     return fail(res, '截图上传失败');
   }
 }
@@ -772,7 +795,7 @@ async function deleteCustomScreenshot(req, res) {
     await pool.query(`
       INSERT INTO apps_localized (app_id, screenshots_zh, updated_at)
       VALUES ($1, $2, NOW())
-      ON CONFLICT (app_id) DO UPDATE SET
+      ON DUPLICATE KEY UPDATE
         screenshots_zh = $2, updated_at = NOW()
     `, [app_id, JSON.stringify(zh)]);
 
@@ -821,7 +844,7 @@ async function getApiCache(req, res) {
 
     // 查询本地化数据并合并
     const locResult = await pool.query(
-      'SELECT key, name_zh FROM meta_localized WHERE type = $1',
+      'SELECT `key`, name_zh FROM meta_localized WHERE type = $1',
       [key]
     );
     const locMap = {};
@@ -863,15 +886,15 @@ async function updateMetaLocalized(req, res) {
     }
     if (name_zh && name_zh.trim()) {
       await pool.query(`
-        INSERT INTO meta_localized (type, key, name_zh, updated_at)
+        INSERT INTO meta_localized (type, \`key\`, name_zh, updated_at)
         VALUES ($1, $2, $3, NOW())
-        ON CONFLICT (type, key) DO UPDATE SET
-          name_zh = EXCLUDED.name_zh,
+        ON DUPLICATE KEY UPDATE
+          name_zh = VALUES(name_zh),
           updated_at = NOW()
       `, [type, key, name_zh.trim()]);
     } else {
       // 清空中文名称时删除记录
-      await pool.query('DELETE FROM meta_localized WHERE type = $1 AND key = $2', [type, key]);
+      await pool.query('DELETE FROM meta_localized WHERE type = $1 AND `key` = $2', [type, key]);
     }
     return success(res, null, '本地化数据保存成功');
   } catch (err) {
@@ -887,7 +910,7 @@ async function updateMetaLocalized(req, res) {
 async function deleteMetaLocalized(req, res) {
   try {
     const { type, key } = req.body;
-    await pool.query('DELETE FROM meta_localized WHERE type = $1 AND key = $2', [type, key]);
+    await pool.query('DELETE FROM meta_localized WHERE type = $1 AND `key` = $2', [type, key]);
     return success(res, null, '本地化数据已删除');
   } catch (err) {
     console.error('[Admin] deleteMetaLocalized error:', err.message);
@@ -912,49 +935,33 @@ async function getMetaAssociatedApps(req, res) {
 
     if (type === 'categories') {
       // api_cache 分类用小写 slug (如 "game")，apps_original.categories 用 FreeDesktop 名称 (如 "Game")
-      // 使用 jsonb_array_elements_text + ILIKE 进行大小写不敏感匹配
+      // 使用 JSON_SEARCH 匹配规范化大小写的分类值
       countQuery = `
         SELECT COUNT(*) FROM apps_original o
-        WHERE EXISTS (
-          SELECT 1 FROM jsonb_array_elements_text(
-            CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END
-          ) AS cat
-          WHERE cat ILIKE $1
-        )
+        WHERE (JSON_TYPE(o.categories) = 'ARRAY' AND JSON_SEARCH(LOWER(CAST(o.categories AS CHAR)), 'one', LOWER($1)) IS NOT NULL)
       `;
       dataQuery = `
         SELECT o.app_id, o.name_en, o.summary_en, o.developer_name,
                l.name_zh, l.summary_zh, l.is_recommended, l.is_hidden
         FROM apps_original o
         LEFT JOIN apps_localized l ON o.app_id = l.app_id
-        WHERE EXISTS (
-          SELECT 1 FROM jsonb_array_elements_text(
-            CASE WHEN jsonb_typeof(o.categories) = 'array' THEN o.categories ELSE '[]'::jsonb END
-          ) AS cat
-          WHERE cat ILIKE $1
-        )
+        WHERE (JSON_TYPE(o.categories) = 'ARRAY' AND JSON_SEARCH(LOWER(CAST(o.categories AS CHAR)), 'one', LOWER($1)) IS NOT NULL)
         ORDER BY o.name_en
         LIMIT $2 OFFSET $3
       `;
       params = [key, parseInt(pageSize), offset];
     } else if (type === 'keywords') {
-      // apps_original.keywords 存储 JSONB 数组，使用 ILIKE 进行大小写不敏感匹配
+      // apps_original.keywords 存储 JSON 数组，搜索时忽略大小写
       countQuery = `
         SELECT COUNT(*) FROM apps_original o
-        WHERE EXISTS (
-          SELECT 1 FROM jsonb_array_elements_text(o.keywords) AS kw
-          WHERE kw ILIKE $1
-        )
+        WHERE (JSON_TYPE(o.keywords) = 'ARRAY' AND JSON_SEARCH(LOWER(CAST(o.keywords AS CHAR)), 'one', LOWER($1)) IS NOT NULL)
       `;
       dataQuery = `
         SELECT o.app_id, o.name_en, o.summary_en, o.developer_name,
                l.name_zh, l.summary_zh, l.is_recommended, l.is_hidden
         FROM apps_original o
         LEFT JOIN apps_localized l ON o.app_id = l.app_id
-        WHERE EXISTS (
-          SELECT 1 FROM jsonb_array_elements_text(o.keywords) AS kw
-          WHERE kw ILIKE $1
-        )
+        WHERE (JSON_TYPE(o.keywords) = 'ARRAY' AND JSON_SEARCH(LOWER(CAST(o.keywords AS CHAR)), 'one', LOWER($1)) IS NOT NULL)
         ORDER BY o.name_en
         LIMIT $2 OFFSET $3
       `;
@@ -987,18 +994,17 @@ async function getMetaAssociatedApps(req, res) {
   }
 }
 
-/**
- * GET /api/admin/system/config
- * 获取系统配置（sync_* 和 deepseek_* 等所有配置项）
- */
+async function readSystemConfig() {
+  const { rows } = await pool.query(
+    "SELECT `key`, value FROM system_config WHERE `key` <> 'builder_config'"
+  );
+  return Object.fromEntries(rows.map(({ key, value }) => [key, value]));
+}
+
+/** GET /api/admin/system/config */
 async function getSystemConfig(req, res) {
   try {
-    const result = await pool.query('SELECT key, value FROM system_config');
-    const config = {};
-    for (const row of result.rows) {
-      config[row.key] = row.value;
-    }
-    return success(res, config);
+    return success(res, await readSystemConfig());
   } catch (err) {
     console.error('[Admin] getSystemConfig error:', err.message);
     return fail(res, '获取系统配置失败');
@@ -1047,22 +1053,22 @@ async function updateSystemConfig(req, res) {
 
     if (vDeepseekApiKey !== undefined) {
       updates.push(pool.query(
-        `INSERT INTO system_config (key, value, remark) VALUES ('deepseek_api_key', $1, 'DeepSeek API Key')
-         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        `INSERT INTO system_config (\`key\`, value, remark) VALUES ('deepseek_api_key', $1, 'DeepSeek API Key')
+         ON DUPLICATE KEY UPDATE value = $1`,
         [vDeepseekApiKey]
       ));
     }
     if (vDeepseekApiBase !== undefined) {
       updates.push(pool.query(
-        `INSERT INTO system_config (key, value, remark) VALUES ('deepseek_api_base', $1, 'DeepSeek API Base URL')
-         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        `INSERT INTO system_config (\`key\`, value, remark) VALUES ('deepseek_api_base', $1, 'DeepSeek API Base URL')
+         ON DUPLICATE KEY UPDATE value = $1`,
         [vDeepseekApiBase]
       ));
     }
     if (vDeepseekModel !== undefined) {
       updates.push(pool.query(
-        `INSERT INTO system_config (key, value, remark) VALUES ('deepseek_model', $1, 'DeepSeek 模型名称')
-         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        `INSERT INTO system_config (\`key\`, value, remark) VALUES ('deepseek_model', $1, 'DeepSeek 模型名称')
+         ON DUPLICATE KEY UPDATE value = $1`,
         [vDeepseekModel]
       ));
     }
@@ -1073,36 +1079,36 @@ async function updateSystemConfig(req, res) {
       // 保存各个独立键
       if (vCosSecretId !== undefined) {
         updates.push(pool.query(
-          `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_id', $1, '腾讯云 COS SecretId')
-           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_secret_id', $1, '腾讯云 COS SecretId')
+           ON DUPLICATE KEY UPDATE value = $1`,
           [vCosSecretId]
         ));
       }
       if (vCosSecretKey !== undefined) {
         updates.push(pool.query(
-          `INSERT INTO system_config (key, value, remark) VALUES ('cos_secret_key', $1, '腾讯云 COS SecretKey')
-           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_secret_key', $1, '腾讯云 COS SecretKey')
+           ON DUPLICATE KEY UPDATE value = $1`,
           [vCosSecretKey]
         ));
       }
       if (vCosBucket !== undefined) {
         updates.push(pool.query(
-          `INSERT INTO system_config (key, value, remark) VALUES ('cos_bucket', $1, '腾讯云 COS 存储桶名称')
-           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_bucket', $1, '腾讯云 COS 存储桶名称')
+           ON DUPLICATE KEY UPDATE value = $1`,
           [vCosBucket]
         ));
       }
       if (vCosRegion !== undefined) {
         updates.push(pool.query(
-          `INSERT INTO system_config (key, value, remark) VALUES ('cos_region', $1, '腾讯云 COS 地域')
-           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_region', $1, '腾讯云 COS 地域')
+           ON DUPLICATE KEY UPDATE value = $1`,
           [vCosRegion]
         ));
       }
       if (vCosUrl !== undefined) {
         updates.push(pool.query(
-          `INSERT INTO system_config (key, value, remark) VALUES ('cos_url', $1, 'COS 自定义访问域名/URL')
-           ON CONFLICT (key) DO UPDATE SET value = $1`,
+          `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_url', $1, 'COS 自定义访问域名/URL')
+           ON DUPLICATE KEY UPDATE value = $1`,
           [vCosUrl]
         ));
       }
@@ -1110,7 +1116,7 @@ async function updateSystemConfig(req, res) {
       // 同时将 COS 配置合并写入 cos_config JSON，供 cosHelper.js 读取
       // 先读取当前已有的 COS 配置（含本次未提交的字段）
       const currentCosResult = await pool.query(
-        `SELECT key, value FROM system_config WHERE key IN ('cos_secret_id', 'cos_secret_key', 'cos_bucket', 'cos_region', 'cos_url')`
+        `SELECT \`key\`, value FROM system_config WHERE \`key\` IN ('cos_secret_id', 'cos_secret_key', 'cos_bucket', 'cos_region', 'cos_url')`
       );
       const currentCos = {};
       for (const row of currentCosResult.rows) {
@@ -1125,21 +1131,15 @@ async function updateSystemConfig(req, res) {
         cos_url: vCosUrl !== undefined ? vCosUrl : (currentCos.cos_url || ''),
       };
       updates.push(pool.query(
-        `INSERT INTO system_config (key, value, remark) VALUES ('cos_config', $1, 'COS 合并配置(JSON)')
-         ON CONFLICT (key) DO UPDATE SET value = $1`,
+        `INSERT INTO system_config (\`key\`, value, remark) VALUES ('cos_config', $1, 'COS 合并配置(JSON)')
+         ON DUPLICATE KEY UPDATE value = $1`,
         [JSON.stringify(mergedCos)]
       ));
     }
 
     await Promise.all(updates);
 
-    // 保存成功后重新读取完整配置返回
-    const configResult = await pool.query('SELECT key, value FROM system_config');
-    const config = {};
-    for (const row of configResult.rows) {
-      config[row.key] = row.value;
-    }
-    return success(res, config, '系统配置保存成功');
+    return success(res, await readSystemConfig(), '系统配置保存成功');
   } catch (err) {
     console.error('[Admin] updateSystemConfig error:', err.message);
     return fail(res, '保存系统配置失败');
@@ -1229,9 +1229,9 @@ async function aiTranslate(req, res) {
     await pool.query(`
       INSERT INTO apps_localized (app_id, summary_zh, description_zh, updated_at)
       VALUES ($1, $2, $3, NOW())
-      ON CONFLICT (app_id) DO UPDATE SET
-        summary_zh = EXCLUDED.summary_zh,
-        description_zh = EXCLUDED.description_zh,
+      ON DUPLICATE KEY UPDATE
+        summary_zh = VALUES(summary_zh),
+        description_zh = VALUES(description_zh),
         updated_at = NOW()
     `, [appId, result.summary_zh || null, result.description_zh || null]);
 

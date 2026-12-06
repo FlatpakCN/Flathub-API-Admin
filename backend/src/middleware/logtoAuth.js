@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 const pool = require('../config/database');
+const { insertAndRead, updateAndRead } = require('../config/dbWrites');
 const config = require('../config');
 const { uploadBuffer, downloadAndUpload } = require('../utils/cosHelper');
 
@@ -349,11 +350,10 @@ async function findOrCreateLogtoUser(payload, accountToken) {
   const existing = await findUserByLogtoSub(sub);
   if (existing) {
     // 同步最新的邮箱（账户中心修改后随新 token 生效）
-    const { rows } = await pool.query(
+    const { rows } = await updateAndRead('users', 'id, username, display_name, email, avatar, role_id, is_super_admin, status, logto_sub', existing.id,
       `UPDATE users
        SET email = COALESCE($1, email), updated_at = NOW()
-       WHERE id = $2
-       RETURNING id, username, display_name, email, avatar, role_id, is_super_admin, status, logto_sub`,
+       WHERE id = $2`,
       [payload.email || null, existing.id]
     );
     const user = rows[0] || existing;
@@ -392,10 +392,9 @@ async function findOrCreateLogtoUser(payload, accountToken) {
   // 自动创建：无角色、非超管，密码为不可用的随机哈希（本地密码登录无效）
   const username = await pickUsername(payload.preferred_username || payload.username, sub);
   const hash = await bcrypt.hash(Math.random().toString(36) + Date.now(), 10);
-  const { rows } = await pool.query(
+  const { rows } = await insertAndRead('users', 'id, username, display_name, email, avatar, role_id, is_super_admin, status, logto_sub',
     `INSERT INTO users (username, password_hash, display_name, email, logto_sub, status)
-     VALUES ($1, $2, $3, $4, $5, 'active')
-     RETURNING id, username, display_name, email, avatar, role_id, is_super_admin, status, logto_sub`,
+     VALUES ($1, $2, $3, $4, $5, 'active')`,
     [username, hash, payload.name || username, payload.email || null, sub]
   );
   const user = rows[0];

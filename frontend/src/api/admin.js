@@ -1,7 +1,32 @@
 /**
  * 后台管理 API 封装
  */
+import axios from 'axios';
 import request from './public';
+
+function uploadFile(path, formData, field, options = {}) {
+  const file = formData.get(field);
+  if (!file || file.size <= 4 * 1024 * 1024) {
+    return request.post(path, formData, {
+      ...options,
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  }
+  const contentType = file.type || (field === 'backup' ? 'application/gzip' : 'application/octet-stream');
+  return directUpload(path, file, contentType, options);
+}
+
+async function directUpload(path, file, contentType, options) {
+  const { data } = await request.post(path, {
+    name: file.name, size: file.size, contentType,
+  }, { params: { prepare: 1 } });
+  await axios.put(data.uploadUrl, file, {
+    timeout: options.timeout || 120000,
+    headers: { 'Content-Type': contentType },
+    onUploadProgress: options.onUploadProgress,
+  });
+  return request.post(path, { uploadTicket: data.uploadTicket }, { timeout: options.timeout });
+}
 
 const admin = {
   // ===== 缓存数据 =====
@@ -194,14 +219,10 @@ const admin = {
 
   // ===== 图片上传/删除（FormData） =====
   uploadLogo(appId, formData) {
-    return request.post(`/admin/app/${encodeURIComponent(appId)}/upload-logo`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    return uploadFile(`/admin/app/${encodeURIComponent(appId)}/upload-logo`, formData, 'logo');
   },
   uploadScreenshot(appId, formData) {
-    return request.post(`/admin/app/${encodeURIComponent(appId)}/upload-screenshot`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    return uploadFile(`/admin/app/${encodeURIComponent(appId)}/upload-screenshot`, formData, 'screenshot');
   },
   deleteCustomScreenshot(appId, data) {
     return request.delete(`/admin/app/${encodeURIComponent(appId)}/screenshot`, { data });
@@ -253,14 +274,15 @@ const admin = {
   restoreBackup(filename) {
     return request.post('/admin/backup/restore-task', { filename });
   },
+  downloadBackup(filename) {
+    return request.get(`/admin/backup/download/${encodeURIComponent(filename)}`, { params: { signed: 1 } });
+  },
   deleteBackup(filename) {
     return request.delete(`/admin/backup/${encodeURIComponent(filename)}`);
   },
   uploadBackup(formData, onProgress) {
-    return request.post('/admin/backup/upload', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 600000,
-      onUploadProgress: onProgress,
+    return uploadFile('/admin/backup/upload', formData, 'backup', {
+      timeout: 600000, onUploadProgress: onProgress,
     });
   },
 

@@ -125,6 +125,17 @@ async function reload() {
   console.log(`[SensitiveWord] 敏感词 Trie 已加载：${count} 词`);
 }
 
+let refreshing;
+async function ensureLoaded() {
+  if (loadedAt && Date.now() - loadedAt.getTime() < 30000) return;
+  if (!refreshing) {
+    refreshing = reload().catch((err) => {
+      console.error('[SensitiveWord] 词库加载失败:', err.message);
+    }).finally(() => { refreshing = undefined; });
+  }
+  await refreshing;
+}
+
 // ============ 预设词库导入 ============
 
 /** 读取词库目录下全部 txt 文件 → [{ word, category }]（去重、过滤非法行） */
@@ -166,7 +177,7 @@ async function insertPresetWords(words) {
     const result = await pool.query(
       `INSERT INTO sensitive_words (word, category, source)
        VALUES ${tuples.join(',')}
-       ON CONFLICT (word) DO NOTHING`,
+       ON DUPLICATE KEY UPDATE word = word`,
       params
     );
     imported += result.rowCount || 0;
@@ -198,14 +209,14 @@ async function importPresetWords() {
 async function init() {
   try {
     // 首次导入（幂等：标记存在则跳过；管理端「重新导入」走 importPresetWords）
-    const flag = await pool.query(`SELECT value FROM system_config WHERE key = $1`, [IMPORT_FLAG_KEY]);
+    const flag = await pool.query(`SELECT value FROM system_config WHERE \`key\` = $1`, [IMPORT_FLAG_KEY]);
     if (flag.rows.length === 0) {
       const result = await importPresetWords();
       // 词库文件缺失（total=0）时不写标记：待文件就位后重启或用管理端「重新导入」补齐
       if (result.total > 0) {
         await pool.query(
-          `INSERT INTO system_config (key, value, remark) VALUES ($1, $2, $3)
-           ON CONFLICT (key) DO UPDATE SET value = $2`,
+          `INSERT INTO system_config (\`key\`, value, remark) VALUES ($1, $2, $3)
+           ON DUPLICATE KEY UPDATE value = $2`,
           [IMPORT_FLAG_KEY, new Date().toISOString(), '敏感词预设词库首次导入时间']
         );
       }
@@ -223,7 +234,7 @@ async function init() {
  */
 async function clearAll() {
   const result = await pool.query('DELETE FROM sensitive_words');
-  await pool.query('DELETE FROM system_config WHERE key = $1', [IMPORT_FLAG_KEY]);
+  await pool.query('DELETE FROM system_config WHERE `key` = $1', [IMPORT_FLAG_KEY]);
   await reload();
   return result.rowCount || 0;
 }
@@ -239,6 +250,7 @@ function getStatus() {
 
 module.exports = {
   checkText,
+  ensureLoaded,
   reload,
   importPresetWords,
   readPresetFiles,

@@ -8,7 +8,9 @@
  *   name/summary 取 apps_localized 中文 > apps_original 英文 > app_id 兜底，
  *   图标取 apps_original.metadata._localLogo，已隐藏（is_hidden）应用直接跳过。
  */
+const { randomUUID } = require('node:crypto');
 const pool = require('../config/database');
+const { updateAndRead } = require('../config/dbWrites');
 const { success, paginate, fail } = require('../utils/response');
 
 const MAX_NAME_LENGTH = 60;
@@ -21,37 +23,39 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * 记录一次应用集访问（按日聚合，fire-and-forget，失败不影响响应）
  * 详情页每次访问 +1，为"相关应用集 / 热门应用集"排序提供数据
  */
-function recordCollectionView(collectionId) {
+async function recordCollectionView(collectionId) {
   if (!collectionId) return;
-  pool.query(
+  await pool.query(
     `INSERT INTO collection_view_daily (collection_id, view_date, count)
      VALUES ($1, CURRENT_DATE, 1)
-     ON CONFLICT (collection_id, view_date) DO UPDATE SET count = collection_view_daily.count + 1`,
+     ON DUPLICATE KEY UPDATE count = collection_view_daily.count + 1`,
     [collectionId]
   ).catch((e) => {
     console.error('[UserCollection] 记录访问计数失败:', e.message);
   });
 }
 
-/**
- * 应用集封面图标 SQL 片段：集内前 4 个可见应用的本地图标（text[]）。
- * 前端按 2×2 组合渲染，不足 4 个用默认图标补位。
- * 依赖外层 user_collections 别名为 c。
- */
-const ICONS_LATERAL_SQL = `
-LEFT JOIN LATERAL (
-  SELECT array_agg(t.local_logo ORDER BY t.added_at) AS icons
-  FROM (
-    SELECT o.metadata->>'_localLogo' AS local_logo, ca.added_at
-    FROM user_collection_apps ca
-    JOIN apps_original o ON o.app_id = ca.app_id
-    LEFT JOIN apps_localized l ON l.app_id = ca.app_id
-    WHERE ca.collection_id = c.id AND COALESCE(l.is_hidden, false) = false
-      AND o.metadata->>'_localLogo' IS NOT NULL
-    ORDER BY ca.added_at ASC
-    LIMIT 4
-  ) t
-) ico ON true`;
+/** Attach up to four icons per collection, in the same order as the collection members. */
+async function attachCollectionIcons(collections) {
+  if (!collections.length) return;
+  const iconsByCollection = new Map(collections.map((row) => [row.id, []]));
+  const { rows } = await pool.query(
+    `SELECT ca.collection_id, NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo
+     FROM user_collection_apps ca
+     JOIN apps_original o ON o.app_id = ca.app_id
+     LEFT JOIN apps_localized l ON l.app_id = ca.app_id
+     WHERE ca.collection_id IN ($1) AND COALESCE(l.is_hidden, false) = false
+       AND JSON_TYPE(JSON_EXTRACT(o.metadata, '$._localLogo')) = 'STRING'
+       AND NOT (JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder')
+     ORDER BY ca.collection_id, ca.added_at, ca.app_id`,
+    [[...iconsByCollection.keys()]]
+  );
+  for (const row of rows) {
+    const icons = iconsByCollection.get(row.collection_id);
+    if (icons.length < 4) icons.push(row.local_logo);
+  }
+  for (const row of collections) row.icons = iconsByCollection.get(row.id);
+}
 
 /** 校验应用集名称，非法返回 null */
 function parseName(body) {
@@ -128,17 +132,16 @@ async function listMine(req, res) {
     const contains = String(req.query.contains ?? '').trim();
     const { rows } = await pool.query(
       `SELECT c.id, c.name, c.description, c.created_at, c.updated_at,
-              COUNT(a.app_id)::int AS app_count,
-              ico.icons AS icons
-              ${contains ? ', BOOL_OR(a.app_id = $2) AS contains_app' : ''}
+              COUNT(a.app_id) AS app_count
+              ${contains ? ', MAX(a.app_id = $2) AS contains_app' : ''}
        FROM user_collections c
        LEFT JOIN user_collection_apps a ON a.collection_id = c.id
-       ${ICONS_LATERAL_SQL}
        WHERE c.user_id = $1
-       GROUP BY c.id, ico.icons
+       GROUP BY c.id
        ORDER BY c.updated_at DESC`,
       contains ? [req.user.id, contains] : [req.user.id]
     );
+    await attachCollectionIcons(rows);
     return success(res, {
       list: rows.map((row) => {
         const item = formatCollection(row);
@@ -164,20 +167,25 @@ async function create(req, res) {
     if (description === null) {
       return fail(res, `应用集说明不能超过 ${MAX_DESCRIPTION_LENGTH} 字`, 400, 400);
     }
-    const countResult = await pool.query(
-      'SELECT COUNT(*)::int AS count FROM user_collections WHERE user_id = $1',
-      [req.user.id]
-    );
-    if (countResult.rows[0].count >= MAX_COLLECTIONS_PER_USER) {
-      return fail(res, `最多创建 ${MAX_COLLECTIONS_PER_USER} 个应用集`, 400, 400);
-    }
-    const { rows } = await pool.query(
-      `INSERT INTO user_collections (user_id, name, description)
-       VALUES ($1, $2, $3)
-       RETURNING id, name, description, created_at, updated_at, 0::int AS app_count`,
-      [req.user.id, name, description]
-    );
-    return success(res, formatCollection(rows[0]));
+    const id = randomUUID();
+    const row = await pool.transaction(async (db) => {
+      await db.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [req.user.id]);
+      const { rows: [count] } = await db.query(
+        'SELECT COUNT(*) AS count FROM user_collections WHERE user_id = $1', [req.user.id]
+      );
+      if (count.count >= MAX_COLLECTIONS_PER_USER) return null;
+      await db.query(
+        'INSERT INTO user_collections (id, user_id, name, description) VALUES ($1, $2, $3, $4)',
+        [id, req.user.id, name, description]
+      );
+      const { rows } = await db.query(
+        'SELECT id, name, description, created_at, updated_at, 0 AS app_count FROM user_collections WHERE id = $1',
+        [id]
+      );
+      return rows[0];
+    });
+    if (!row) return fail(res, `最多创建 ${MAX_COLLECTIONS_PER_USER} 个应用集`, 400, 400);
+    return success(res, formatCollection(row));
   } catch (err) {
     console.error('[UserCollection] create error:', err.message);
     return fail(res, '创建应用集失败', 500, 500);
@@ -209,8 +217,8 @@ async function update(req, res) {
         return fail(res, `应用集说明不能超过 ${MAX_DESCRIPTION_LENGTH} 字`, 400, 400);
       }
     }
-    const { rows } = await pool.query(
-      'UPDATE user_collections SET name = $1, description = $2, updated_at = NOW() WHERE id = $3 RETURNING id, name, description, updated_at',
+    const { rows } = await updateAndRead('user_collections', 'id, name, description, updated_at', collection.id,
+      'UPDATE user_collections SET name = $1, description = $2, updated_at = NOW() WHERE id = $3',
       [name, description, collection.id]
     );
     return success(res, {
@@ -245,7 +253,7 @@ async function listApps(req, res) {
     if (!collection) return;
 
     // 记录访问计数（fire-and-forget）
-    recordCollectionView(collection.id);
+    await recordCollectionView(collection.id);
 
     const isOwner = !!req.user && req.user.id === collection.user_id;
     let isFavorited = false;
@@ -263,8 +271,8 @@ async function listApps(req, res) {
               COALESCE(l.name_zh, o.name_en, a.app_id) AS name,
               COALESCE(l.summary_zh, o.summary_en, '') AS summary,
               o.developer_name,
-              o.metadata->>'_localLogo' AS local_logo,
-              o.metadata->>'_origin' AS origin,
+              NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
+              NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null') AS origin,
               COALESCE(l.is_hidden, false) AS is_hidden,
               l.is_recommended
        FROM user_collection_apps a
@@ -323,30 +331,35 @@ async function addApp(req, res) {
       `SELECT 1 FROM apps_original o
        LEFT JOIN apps_localized l ON l.app_id = o.app_id
        WHERE o.app_id = $1 AND COALESCE(l.is_hidden, false) = false
-         AND COALESCE(o.metadata->>'_origin', '') <> 'builder'`,
+         AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null'), '') <> 'builder'`,
       [appId]
     );
     if (exists.rows.length === 0) {
       return fail(res, '应用不存在或已下架', 404, 404);
     }
-    const countResult = await pool.query(
-      'SELECT COUNT(*)::int AS count FROM user_collection_apps WHERE collection_id = $1',
-      [collection.id]
-    );
-    if (countResult.rows[0].count >= MAX_APPS_PER_COLLECTION) {
-      return fail(res, `每个应用集最多添加 ${MAX_APPS_PER_COLLECTION} 个应用`, 400, 400);
-    }
-    const inserted = await pool.query(
-      `INSERT INTO user_collection_apps (collection_id, app_id)
-       VALUES ($1, $2)
-       ON CONFLICT (collection_id, app_id) DO NOTHING
-       RETURNING app_id`,
-      [collection.id, appId]
-    );
-    if (inserted.rows.length > 0) {
-      await pool.query('UPDATE user_collections SET updated_at = NOW() WHERE id = $1', [collection.id]);
-    }
-    return success(res, { added: inserted.rows.length > 0, appId, collectionId: collection.id });
+    const outcome = await pool.transaction(async (db) => {
+      const locked = await db.query(
+        'SELECT id FROM user_collections WHERE id = $1 AND user_id = $2 FOR UPDATE',
+        [collection.id, req.user.id]
+      );
+      if (!locked.rowCount) return 'missing';
+      const { rows: [total] } = await db.query(
+        'SELECT COUNT(*) AS count FROM user_collection_apps WHERE collection_id = $1',
+        [collection.id]
+      );
+      if (total.count >= MAX_APPS_PER_COLLECTION) return 'full';
+      const inserted = await db.query(
+        `INSERT INTO user_collection_apps (collection_id, app_id) VALUES ($1, $2)
+         ON DUPLICATE KEY UPDATE collection_id = collection_id`,
+        [collection.id, appId]
+      );
+      if (!inserted.rowCount) return 'existing';
+      await db.query('UPDATE user_collections SET updated_at = NOW() WHERE id = $1', [collection.id]);
+      return 'added';
+    });
+    if (outcome === 'missing') return fail(res, '应用集不存在', 404, 404);
+    if (outcome === 'full') return fail(res, `每个应用集最多添加 ${MAX_APPS_PER_COLLECTION} 个应用`, 400, 400);
+    return success(res, { added: outcome === 'added', appId, collectionId: collection.id });
   } catch (err) {
     console.error('[UserCollection] addApp error:', err.message);
     return fail(res, '添加应用失败', 500, 500);
@@ -386,7 +399,7 @@ async function listPublic(req, res) {
     if (keyword) {
       // 搜索时不限量（上限提到 50），关键词转 LIKE 转义 %_\ 
       params.push(`%${keyword.replace(/[\\%_]/g, (m) => `\\${m}`)}%`);
-      keywordCond = `AND (c.name ILIKE $2 OR c.description ILIKE $2)`;
+      keywordCond = `AND (LOWER(c.name) LIKE LOWER($2) OR LOWER(c.description) LIKE LOWER($2))`;
     }
     const maxRows = keyword ? 50 : limit;
     const { rows } = await pool.query(
@@ -394,22 +407,21 @@ async function listPublic(req, res) {
               u.username AS owner_username,
               u.display_name AS owner_display_name,
               u.avatar AS owner_avatar,
-              (SELECT COUNT(*)::int FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count,
-              COALESCE(v.total_views, 0) AS total_views,
-              ico.icons AS icons
+              (SELECT COUNT(*) FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count,
+              COALESCE(v.total_views, 0) AS total_views
        FROM user_collections c
        JOIN users u ON u.id = c.user_id
-       LEFT JOIN LATERAL (
-         SELECT SUM(v.count)::int AS total_views
-         FROM collection_view_daily v WHERE v.collection_id = c.id
-       ) v ON true
-       ${ICONS_LATERAL_SQL}
+       LEFT JOIN (
+         SELECT collection_id, SUM(count) AS total_views
+         FROM collection_view_daily GROUP BY collection_id
+       ) v ON v.collection_id = c.id
        WHERE (SELECT COUNT(*) FROM user_collection_apps a WHERE a.collection_id = c.id) > 0
          ${keywordCond}
-       ORDER BY ${sort === 'hot' ? 'v.total_views DESC NULLS LAST, c.updated_at DESC' : 'c.updated_at DESC'}
+       ORDER BY ${sort === 'hot' ? 'v.total_views DESC, c.updated_at DESC' : 'c.updated_at DESC'}
        LIMIT $1`,
       keyword ? [maxRows, params[1]] : params
     );
+    await attachCollectionIcons(rows);
     const list = rows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -445,21 +457,20 @@ async function listForApp(req, res) {
               u.username AS owner_username,
               u.display_name AS owner_display_name,
               u.avatar AS owner_avatar,
-              (SELECT COUNT(*)::int FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count,
-              COALESCE(v.total_views, 0) AS total_views,
-              ico.icons AS icons
+              (SELECT COUNT(*) FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count,
+              COALESCE(v.total_views, 0) AS total_views
        FROM user_collections c
        JOIN users u ON u.id = c.user_id
        JOIN user_collection_apps ca ON ca.collection_id = c.id AND ca.app_id = $1
-       LEFT JOIN LATERAL (
-         SELECT SUM(v.count)::int AS total_views
-         FROM collection_view_daily v WHERE v.collection_id = c.id
-       ) v ON true
-       ${ICONS_LATERAL_SQL}
-       ORDER BY v.total_views DESC NULLS LAST, c.updated_at DESC
+       LEFT JOIN (
+         SELECT collection_id, SUM(count) AS total_views
+         FROM collection_view_daily GROUP BY collection_id
+       ) v ON v.collection_id = c.id
+       ORDER BY v.total_views DESC, c.updated_at DESC
        LIMIT $2`,
       [appId, limit]
     );
+    await attachCollectionIcons(rows);
     const list = rows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -492,7 +503,7 @@ async function adminList(req, res) {
     const params = [];
     let idx = 1;
     if (keyword) {
-      conditions.push(`(c.name ILIKE $${idx} OR c.description ILIKE $${idx} OR u.username ILIKE $${idx} OR u.display_name ILIKE $${idx})`);
+      conditions.push(`(LOWER(c.name) LIKE LOWER($${idx}) OR LOWER(c.description) LIKE LOWER($${idx}) OR LOWER(u.username) LIKE LOWER($${idx}) OR LOWER(u.display_name) LIKE LOWER($${idx}))`);
       params.push(`%${keyword}%`);
       idx += 1;
     }
@@ -508,7 +519,7 @@ async function adminList(req, res) {
       `SELECT c.id, c.name, c.description, c.created_at, c.updated_at,
               u.id AS owner_id, u.username AS owner_username,
               u.display_name AS owner_display_name,
-              (SELECT COUNT(*)::int FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count
+              (SELECT COUNT(*) FROM user_collection_apps a WHERE a.collection_id = c.id) AS app_count
        FROM user_collections c
        JOIN users u ON u.id = c.user_id
        ${where}
@@ -516,6 +527,7 @@ async function adminList(req, res) {
        LIMIT $${idx} OFFSET $${idx + 1}`,
       [...params, pageSize, offset]
     );
+    await attachCollectionIcons(rows);
     const list = rows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -543,10 +555,12 @@ async function adminDelete(req, res) {
     if (!UUID_RE.test(id || '')) {
       return fail(res, '应用集不存在', 404, 404);
     }
-    const { rowCount, rows } = await pool.query(
-      'DELETE FROM user_collections WHERE id = $1 RETURNING id, name', [id]
-    );
-    if (rowCount === 0) {
+    const rows = await pool.transaction(async (db) => {
+      const { rows } = await db.query('SELECT id, name FROM user_collections WHERE id = $1 FOR UPDATE', [id]);
+      if (rows.length) await db.query('DELETE FROM user_collections WHERE id = $1', [id]);
+      return rows;
+    });
+    if (rows.length === 0) {
       return fail(res, '应用集不存在', 404, 404);
     }
     console.log(`[UserCollection] 管理员删除应用集 ${rows[0].name}(${id})，操作人：${req.user?.username || req.user?.id}`);
@@ -557,4 +571,4 @@ async function adminDelete(req, res) {
   }
 }
 
-module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminDelete, ICONS_LATERAL_SQL };
+module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminDelete, attachCollectionIcons };

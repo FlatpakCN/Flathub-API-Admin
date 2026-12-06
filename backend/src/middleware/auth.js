@@ -9,23 +9,11 @@ const config = require('../config');
 const pool = require('../config/database');
 const { isLogtoEnabled, getAppIds, verifyLogtoToken, findUserByLogtoSub } = require('./logtoAuth');
 
-// 本地 JWT 只在签发时校验身份；为让「禁用账号」及时生效（token 有效期最长 7 天），
-// 每次请求复查账号状态。结果缓存 60s，避免每个管理请求都多一次 DB 查询。
-const userStatusCache = new Map(); // user id -> { status, expiresAt }
-async function getUserStatus(id) {
-  const now = Date.now();
-  const hit = userStatusCache.get(id);
-  if (hit && hit.expiresAt > now) return hit.status;
-  try {
-    const { rows } = await pool.query('SELECT status FROM users WHERE id = $1', [id]);
-    const status = rows[0] ? rows[0].status : null;
-    userStatusCache.set(id, { status, expiresAt: now + 60 * 1000 });
-    return status;
-  } catch (e) {
-    // DB 抖动时放行（fail-open）：能走到这里的请求后续也要查库，硬拒只会把故障放大成全后台不可用
-    console.error('[auth] 复查账号状态失败（放行）:', e.message);
-    return 'active';
-  }
+async function lookupLocalUser(id) {
+  const { rows } = await pool.query(
+    'SELECT id, username, role_id, status, is_super_admin FROM users WHERE id = $1', [id]
+  );
+  return rows[0];
 }
 
 async function authMiddleware(req, res, next) {
@@ -44,18 +32,18 @@ async function authMiddleware(req, res, next) {
   try {
     const decoded = jwt.verify(token, config.JWT_SECRET);
     // 复查账号状态：被封禁/删除的账号即使持有未过期 JWT 也不放行
-    const status = await getUserStatus(decoded.id);
-    if (!status) {
+    const user = await lookupLocalUser(decoded.id);
+    if (!user) {
       return res.status(401).json({ code: 401, message: '未授权：账号不存在' });
     }
-    if (status !== 'active') {
+    if (user.status !== 'active') {
       return res.status(403).json({ code: 403, message: '账号已被禁用，请联系管理员' });
     }
     req.user = {
-      id: decoded.id,
-      username: decoded.username,
-      roleId: decoded.roleId || null,
-      isSuperAdmin: decoded.isSuperAdmin || false,
+      id: user.id,
+      username: user.username,
+      roleId: user.role_id || null,
+      isSuperAdmin: !!user.is_super_admin,
       authType: 'local',
     };
     return next();

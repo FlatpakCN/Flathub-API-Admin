@@ -4,8 +4,11 @@
   "description": "Flathub 应用镜像加速 & 本地化增强后台管理系统 - 后端",
   "main": "src/app.js",
   "scripts": {
-    "start": "node src/app.js",
-    "dev": "node --watch src/app.js"
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "migrate": "node scripts/migrate.js",
+    "import:postgres": "node scripts/importPostgres.js",
+    "jobs": "node scripts/runJobs.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -18,7 +21,11 @@
     "jose": "^6.2.12",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",
-    "pg": "^8.13.0",
+    "mysql2": "^3.26.1",
+    "tar-stream": "^3.3.0",
     "uuid": "^8.3.2"
+  },
+  "devDependencies": {
+    "pg": "^8.23.1"
   }
 }

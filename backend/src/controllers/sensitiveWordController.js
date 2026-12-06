@@ -4,6 +4,7 @@
  * 所有写操作完成后调用 sensitiveWordService.reload() 重建内存 Trie。
  */
 const pool = require('../config/database');
+const { updateAndRead } = require('../config/dbWrites');
 const { success, paginate, fail } = require('../utils/response');
 const sensitiveWordService = require('../services/sensitiveWordService');
 
@@ -44,7 +45,7 @@ async function list(req, res) {
       params.push(enabled === 'true');
     }
     if (keyword) {
-      conditions.push(`word ILIKE $${idx++}`);
+      conditions.push(`LOWER(word) LIKE LOWER($${idx++})`);
       params.push(`%${keyword}%`);
     }
     const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
@@ -98,7 +99,7 @@ async function create(req, res) {
     const result = await pool.query(
       `INSERT INTO sensitive_words (word, category, source)
        VALUES ${tuples.join(',')}
-       ON CONFLICT (word) DO NOTHING`,
+       ON DUPLICATE KEY UPDATE word = word`,
       params
     );
     const imported = result.rowCount || 0;
@@ -143,9 +144,8 @@ async function update(req, res) {
     params.push(id);
 
     try {
-      const { rows } = await pool.query(
-        `UPDATE sensitive_words SET ${sets.join(', ')} WHERE id = $${idx}
-         RETURNING id, word, category, source, enabled, updated_at`,
+      const { rows } = await updateAndRead('sensitive_words', 'id, word, category, source, enabled, updated_at', id,
+        `UPDATE sensitive_words SET ${sets.join(', ')} WHERE id = $${idx}`,
         params
       );
       if (rows.length === 0) {
@@ -154,7 +154,7 @@ async function update(req, res) {
       await sensitiveWordService.reload();
       return success(res, rows[0], '已更新');
     } catch (dbErr) {
-      if (dbErr.code === '23505') {
+      if (dbErr.code === 'ER_DUP_ENTRY') {
         return fail(res, '该敏感词已存在', 400, 400);
       }
       throw dbErr;
@@ -169,8 +169,8 @@ async function update(req, res) {
 async function remove(req, res) {
   try {
     const { id } = req.params;
-    const result = await pool.query('DELETE FROM sensitive_words WHERE id = $1 RETURNING id, word', [id]);
-    if (result.rows.length === 0) {
+    const result = await pool.query('DELETE FROM sensitive_words WHERE id = $1', [id]);
+    if (result.rowCount === 0) {
       return fail(res, '敏感词不存在', 404, 404);
     }
     await sensitiveWordService.reload();
@@ -208,14 +208,14 @@ async function clearAll(req, res) {
 async function stats(req, res) {
   try {
     const { rows: summary } = await pool.query(`
-      SELECT COUNT(*)::int AS total,
-             COUNT(*) FILTER (WHERE enabled)::int AS enabled,
-             COUNT(*) FILTER (WHERE source = 'preset')::int AS preset,
-             COUNT(*) FILTER (WHERE source = 'custom')::int AS custom
+      SELECT COUNT(*) AS total,
+             COUNT(CASE WHEN enabled THEN 1 END) AS enabled,
+             COUNT(CASE WHEN source = 'preset' THEN 1 END) AS preset,
+             COUNT(CASE WHEN source = 'custom' THEN 1 END) AS custom
       FROM sensitive_words
     `);
     const { rows: categories } = await pool.query(`
-      SELECT category, COUNT(*)::int AS count, COUNT(*) FILTER (WHERE enabled)::int AS enabled
+      SELECT category, COUNT(*) AS count, COUNT(CASE WHEN enabled THEN 1 END) AS enabled
       FROM sensitive_words
       GROUP BY category
       ORDER BY count DESC
@@ -238,6 +238,7 @@ async function test(req, res) {
     if (!text.trim()) {
       return fail(res, '请输入待检测文本', 400, 400);
     }
+    await sensitiveWordService.ensureLoaded();
     const result = sensitiveWordService.checkText(text.slice(0, 2000));
     return success(res, { hit: result.hit, category: result.category }, result.hit ? '命中敏感词' : '未命中');
   } catch (err) {

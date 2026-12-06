@@ -6,7 +6,7 @@
 
 ## 📋 项目概述
 
-本系统定时从 [Flathub 官方 API](https://flathub.org/api/v2) 拉取全量应用数据，存入本地 PostgreSQL 数据库。管理员通过后台管理界面可以：
+本系统定时从 [Flathub 官方 API](https://flathub.org/api/v2) 拉取全量应用数据，存入 MySQL 5.7。管理员通过后台管理界面可以：
 
 - 🔄 **镜像加速** — 缓存 Flathub 全量数据，本地 API 响应更快，避免官方限流
 - 🌏 **中文本地化** — 为每个应用编辑中文名称、简介、描述、分类标签
@@ -15,7 +15,7 @@
 - 🏷️ **元数据本地化** — 为分类、关键词、开发者设置中文名称
 - 🔍 **应用搜索** — 按名称、分类、关键词、开发者、许可证等条件搜索
 - 🔐 **用户与权限管理** — 多用户、角色、权限的细粒度管理
-- 💾 **数据备份/恢复** — 全量数据备份（数据库 + 媒体文件），支持上传恢复
+- 💾 **数据备份/恢复** — 应用数据归档和 COS 存储，支持上传恢复
 
 对外提供的公共 API **100% 兼容 Flathub 原生 OpenAPI 规范**，用户只需更换域名即可使用。
 
@@ -36,13 +36,13 @@
                      │
 ┌────────────────────▼────────────────────────────────────┐
 │           Express.js 后端 (localhost:3000)                 │
-│   Controllers → Services → Database (pg pool)             │
+│   Controllers → Services → Database (mysql2 pool)             │
 │   JWT 认证中间层                                            │
 │   （不执行数据同步；同步由 CNB 流水线调用 syncNow.js 完成）   │
 └────────────────────┬────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────┐
-│            PostgreSQL 数据库 (flathub)                     │
+│            MySQL 5.7 (flathub)                     │
 │   apps_original ｜ apps_localized ｜ sync_logs            │
 │   users ｜ roles ｜ permissions ｜ collection_cache        │
 │   app_picks ｜ meta_localized ｜ api_cache                │
@@ -61,51 +61,30 @@
 | **HTTP 客户端** | Axios |
 | **构建工具** | Vite 5 |
 | **后端框架** | Express.js |
-| **数据库** | PostgreSQL (pg 连接池) |
+| **数据库** | MySQL 5.7 (mysql2 连接池) |
 | **认证** | JWT (jsonwebtoken + bcryptjs) |
 | **数据同步** | CNB 流水线（`.cnb.yml` + `backend/scripts/syncNow.js`），见 `PIPELINE_SYNC.md` |
 | **文件上传** | multer |
-| **容器化** | Docker (Node 20 Alpine) |
+| **线上运行** | EdgeOne Makers Node.js Cloud Functions |
 
 ---
 
 ## 🚀 快速开始
 
-### 1. 环境准备
+### 1. 环境与数据库
 
-- Node.js >= 18
-- PostgreSQL >= 14
-- npm
-
-### 2. 初始化数据库
+使用 Node.js 20 或更高版本及 MySQL 5.7。在 MySQL 创建应用库后，复制后端的环境变量模板，并填写连接地址、端口、账号和密码。
 
 ```bash
-# 创建数据库
-psql -U postgres -c "CREATE DATABASE flathub;"
+cp backend/.env.example backend/.env
+npm --prefix backend ci
+npm --prefix backend run migrate
+npm --prefix backend start
 ```
 
-### 3. 配置环境变量
+数据库迁移命令建表并写入初始角色、权限和管理员。本地开发可使用 `npm --prefix backend run dev`。现有 PostgreSQL 数据可用导入命令迁至空白 MySQL 数据库。 [部署与数据迁移](EDGEONE_MYSQL_MIGRATION.md#8-当前实施与部署)
 
-```bash
-cd backend
-cp .env.example .env
-# 编辑 .env 根据实际情况修改数据库连接等配置
-```
-
-### 4. 启动后端
-
-```bash
-cd backend
-npm install
-npm start         # 或 npm run dev（文件变化自动重启）
-```
-
-首次启动会自动执行以下操作：
-- 创建数据库表（`system_config`, `users`, `roles`, `permissions`, `apps_original`, `apps_localized` 等 20+ 表）
-- 插入超级管理员账号 `admin`（默认密码见 `.env` 中的 `SUPER_ADMIN_PASSWORD`）
-- 插入系统初始角色、权限、操作定义
-
-### 5. 启动前端
+### 2. 启动前端
 
 ```bash
 cd frontend
@@ -115,7 +94,7 @@ npm run dev
 
 开发服务器默认运行在 `http://localhost:5173`，Vite 自动代理 `/api/*` 到后端 `localhost:3000`。
 
-### 6. 访问后台
+### 3. 访问后台
 
 浏览器打开 `http://localhost:5173` → 自动跳转登录页 → 使用管理员账号登录。
 
@@ -130,7 +109,7 @@ flathub/
 │   │   ├── app.js                  # 应用入口（Express + 数据库初始化）
 │   │   ├── config/
 │   │   │   ├── index.js            # 环境变量统一导出
-│   │   │   └── database.js         # PostgreSQL 连接池
+│   │   │   └── database.js         # MySQL 连接池
 │   │   ├── controllers/
 │   │   │   ├── adminController.js  # 仪表盘 / 应用管理 / 本地化 / 收藏集 / 元数据本地化 / 关联应用 / 同步日志
 │   │   │   ├── authController.js   # 登录 / 修改密码
@@ -271,17 +250,80 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 
 ---
 
-## 🐳 Docker 部署
+## EdgeOne 部署
 
-```bash
-# 构建后端镜像
-cd backend && docker build -t flathub-backend .
+### 云函数入口
 
-# 使用 docker-compose 一站式部署
-docker-compose up -d   # 需自行编写 docker-compose.yml
+运行 `npm --prefix frontend run build:edgeone`，将生成的 `frontend/dist` 部署到 EdgeOne Makers。构建产物中的 `cloud-functions/[[default]].js` 是唯一的 Node.js 云函数入口，负责 `/api/v2/*`、`/api/admin/*`、`/health` 和旧媒体链接 `/uploads/*`。EdgeOne 根据入口文件自动注册路由，无需逐条创建函数，也无需填写 HTTP 服务端口 `PORT`。 [EdgeOne Node.js 云函数文档](https://pages.edgeone.ai/zh/document/node-functions)
+
+### EdgeOne 云函数环境变量
+
+在 **EdgeOne Makers → 项目设置 → 环境管理** 中编辑生产环境的变量。预览环境使用测试库和独立凭据。保存后重新部署，新的部署才会读取这些值。 [EdgeOne 环境变量文档](https://pages.edgeone.ai/zh/document/build-guide)
+
+| 变量 | 何时填写 | 填写说明 |
+| --- | --- | --- |
+| `DB_HOST` | 必填 | 腾讯云 MySQL 5.7 控制台显示的公网主机名，填写纯主机名。 |
+| `DB_PORT` | 按公网连接配置 | 填 MySQL 控制台显示的**公网端口**。与默认端口 `3306` 一致时可省略。 |
+| `DB_NAME` | 必填 | 目标数据库名称。 |
+| `DB_USER` | 必填 | 云函数运行使用的数据库账号。 |
+| `DB_PASSWORD` | 必填 | 数据库账号密码。 |
+| `JWT_SECRET` | 必填 | 后台 JWT 和会话签名密钥。迁移时可沿用旧站密钥以延续已有登录，首次部署可用 `openssl rand -hex 32` 生成。 |
+| `DB_SSL` | 公网连接 | 填 `true` 启用 TLS，生产构建默认开启。 |
+| `DB_SSL_CA_BASE64` | 数据库使用专用 CA 时 | 将腾讯云提供的 CA PEM 转成单行 Base64。 |
+| `DB_SSL_VERIFY_IDENTITY` | 有特殊证书要求时 | 默认 `true` 校验主机名。确认数据库证书只支持 CA 校验时可填 `false`，证书链仍会校验。 |
+| `COOKIE_DOMAIN` | 跨子域共享会话时 | 生产站点可填 `.flatpak.cn`，按实际站点域名调整。 |
+| `LOGTO_ENDPOINT`、`LOGTO_APP_ID`、`LOGTO_API_RESOURCE` | 沿用或更换 Logto 时核对 | 填现网 Logto 地址、应用 ID 和 API 资源标识。多个应用 ID 用英文逗号分隔。 |
+| `LOGTO_M2M_APP_ID`、`LOGTO_M2M_APP_SECRET` | 修改昵称或头像需要回退到 Management API 时 | 填有相应权限的 Logto Machine-to-machine 应用凭据。 |
+| `LOGTO_ISSUER`、`LOGTO_JWKS_URI`、`LOGTO_AUTO_CREATE_USERS` | 需要覆盖默认登录行为时 | 前两项默认从 Logto 地址推导。禁止首次登录自动创建本地账号时，第三项填 `false`。 |
+| `COS_SECRET_ID`、`COS_SECRET_KEY`、`COS_BUCKET`、`COS_REGION` | 通过环境变量配置媒体 COS 时 | 四项一起填写。后台已保存完整 COS 配置时可沿用数据库中的配置。 |
+| `COS_URL` | 媒体 COS 使用自定义域名时 | 填完整的 HTTPS 基址。用环境变量设置此项时，也要一并填写上面的四项 COS 变量。 |
+| `COS_BACKUP_BUCKET`、`COS_BACKUP_REGION` | 启用后台备份和恢复时 | 填私有备份桶。地域默认沿用媒体桶地域。CNB 备份作业也要配置对应桶和访问凭据。 |
+| `CORS_ORIGINS` | 增加额外跨域来源时 | 填包含协议的前端来源，多个来源用英文逗号分隔。 |
+| `TRUST_PROXY_HOPS` | 核实平台传递客户端 IP 的方式后 | 默认 `0`，按实际可信代理跳数设置。 |
+| `JWT_EXPIRES_IN`、`DB_CONNECTION_LIMIT`、`DB_CONNECT_TIMEOUT_MS`、`DB_QUEUE_LIMIT` | 需要调优时 | 默认分别为 `7d`、`3` 条连接、`5000` 毫秒和 `16` 个排队请求。 |
+
+EdgeOne 文档列出的环境变量值上限为 1000 字节。如果 CA 的 Base64 值超出上限，当前单变量读取方式需要适配，例如分段读取后再拼接。公网连接继续保留证书链校验。 [EdgeOne 环境变量限制](https://pages.edgeone.ai/zh/document/build-guide)
+
+#### 云函数环境变量示例
+
+复制前换成实际的 MySQL 公网连接信息，并补上数据库密码和 JWT 签名密钥。使用专用 CA 时，按上表添加 `DB_SSL_CA_BASE64`。媒体 COS 走环境变量时填齐账号、密钥、桶名和地域。后台备份使用 `COS_BACKUP_BUCKET` 指定私有桶。Logto 示例沿用当前站点设置，留空的可选项可省略。
+
+```dotenv
+DB_HOST=mysql-public.example.com
+DB_PORT=3306
+DB_NAME=flathub
+DB_USER=flathub
+DB_PASSWORD=
+DB_SSL=true
+JWT_SECRET=
+COS_SECRET_ID=
+COS_SECRET_KEY=
+COS_BUCKET=
+COS_REGION=
+COS_URL=
+COS_BACKUP_BUCKET=
+COS_BACKUP_REGION=
+LOGTO_ENDPOINT=https://auth.jumbotron.cn
+LOGTO_APP_ID=c2r6gi7qwog87l2gfw226,7olvb727nx6cznyuo3zl7
+LOGTO_API_RESOURCE=https://api.flatpak.cn
+LOGTO_ISSUER=
+LOGTO_JWKS_URI=
+LOGTO_AUTO_CREATE_USERS=true
+LOGTO_M2M_APP_ID=
+LOGTO_M2M_APP_SECRET=
 ```
 
----
+### 其他配置位置
+
+| 配置项 | 配置位置 |
+| --- | --- |
+| `VITE_API_BASE_URL` | 前端构建环境或 `frontend/.env.production`，当前值为 `https://api.flatpak.cn`。 |
+| `PORT` | 可选的本地 Express 监听端口，默认 `3000`。 |
+| `SOURCE_DB_*`、`SUPER_ADMIN_PASSWORD` | 数据迁移或首次建库命令的执行环境。 |
+| `SYNC_CONCURRENCY`、`FLATHUB_API_BASE`、`FLATHUB_API_KEY`、`EO_SECRET` | CNB 同步或发布流水线的配置与私有密钥。CNB 作业使用的 `DB_*` 和 COS 凭据也在 CNB 单独配置。 |
+| DeepSeek API 地址、密钥和模型 | 后台「系统配置 → AI 配置」，由应用保存到数据库。 |
+
+[数据库迁移与割接步骤](EDGEONE_MYSQL_MIGRATION.md#8-当前实施与部署)
 
 ## ⏰ 使用 CNB 流水线自动同步元数据
 

@@ -4,6 +4,7 @@
  */
 const bcrypt = require('bcryptjs');
 const pool = require('../config/database');
+const { insertAndRead, updateAndRead } = require('../config/dbWrites');
 const { success, paginate, fail } = require('../utils/response');
 
 // ======================== 用户管理 ========================
@@ -20,7 +21,7 @@ async function listUsers(req, res) {
     let idx = 1;
 
     if (keyword) {
-      conditions.push(`(u.username ILIKE $${idx} OR u.display_name ILIKE $${idx} OR u.email ILIKE $${idx})`);
+      conditions.push(`(LOWER(u.username) LIKE LOWER($${idx}) OR LOWER(u.display_name) LIKE LOWER($${idx}) OR LOWER(u.email) LIKE LOWER($${idx}))`);
       params.push(`%${keyword}%`);
       idx++;
     }
@@ -72,11 +73,9 @@ async function createUser(req, res) {
     }
 
     const hash = await bcrypt.hash(password, 10);
-    const { rows } = await pool.query(`
+    const { rows } = await insertAndRead('users', 'id, username, display_name, email, role_id, status, created_at',`
       INSERT INTO users (username, password_hash, display_name, email, role_id, status)
-      VALUES ($1, $2, $3, $4, $5, $6)
-      RETURNING id, username, display_name, email, role_id, status, created_at
-    `, [username, hash, displayName || null, email || null, roleId || null, status || 'active']);
+      VALUES ($1, $2, $3, $4, $5, $6)`, [username, hash, displayName || null, email || null, roleId || null, status || 'active']);
 
     return success(res, rows[0], '用户创建成功');
   } catch (err) {
@@ -117,10 +116,8 @@ async function updateUser(req, res) {
     sets.push(`updated_at = NOW()`);
     params.push(id);
 
-    const { rows } = await pool.query(`
-      UPDATE users SET ${sets.join(', ')} WHERE id = $${idx}
-      RETURNING id, username, display_name, email, role_id, status
-    `, params);
+    const { rows } = await updateAndRead('users', 'id, username, display_name, email, role_id, status', id,`
+      UPDATE users SET ${sets.join(', ')} WHERE id = $${idx}`, params);
 
     if (rows.length === 0) return fail(res, '用户不存在', 404);
 
@@ -137,8 +134,8 @@ async function deleteUser(req, res) {
     if (parseInt(id) === req.user.id) {
       return fail(res, '不能删除自己', 400);
     }
-    const result = await pool.query('DELETE FROM users WHERE id = $1 RETURNING id', [id]);
-    if (result.rows.length === 0) return fail(res, '用户不存在', 404);
+    const result = await pool.query('DELETE FROM users WHERE id = $1', [id]);
+    if (result.rowCount === 0) return fail(res, '用户不存在', 404);
     return success(res, null, '用户已删除');
   } catch (err) {
     console.error('[User] deleteUser error:', err.message);
@@ -185,7 +182,7 @@ async function unbindLogto(req, res) {
 async function listRoles(req, res) {
   try {
     const { rows } = await pool.query(`
-      SELECT r.*, COUNT(u.id)::int AS user_count
+      SELECT r.*, COUNT(u.id) AS user_count
       FROM roles r
       LEFT JOIN users u ON u.role_id = r.id
       GROUP BY r.id
@@ -202,13 +199,13 @@ async function createRole(req, res) {
   try {
     const { name, description } = req.body;
     if (!name) return fail(res, '角色名称不能为空', 400);
-    const { rows } = await pool.query(
-      'INSERT INTO roles (name, description) VALUES ($1, $2) RETURNING *',
+    const { rows } = await insertAndRead('roles', '*',
+      'INSERT INTO roles (name, description) VALUES ($1, $2)',
       [name, description || null]
     );
     return success(res, rows[0], '角色创建成功');
   } catch (err) {
-    if (err.code === '23505') return fail(res, '角色名称已存在', 400);
+    if (err.code === 'ER_DUP_ENTRY') return fail(res, '角色名称已存在', 400);
     console.error('[User] createRole error:', err.message);
     return fail(res, '创建角色失败');
   }
@@ -227,13 +224,13 @@ async function updateRole(req, res) {
       return fail(res, '系统内置角色不可修改名称', 400);
     }
 
-    const { rows } = await pool.query(
-      'UPDATE roles SET name = $1, description = $2, updated_at = NOW() WHERE id = $3 RETURNING *',
+    const { rows } = await updateAndRead('roles', '*', id,
+      'UPDATE roles SET name = $1, description = $2, updated_at = NOW() WHERE id = $3',
       [name, description || null, id]
     );
     return success(res, rows[0], '角色更新成功');
   } catch (err) {
-    if (err.code === '23505') return fail(res, '角色名称已存在', 400);
+    if (err.code === 'ER_DUP_ENTRY') return fail(res, '角色名称已存在', 400);
     console.error('[User] updateRole error:', err.message);
     return fail(res, '更新角色失败');
   }
@@ -286,7 +283,7 @@ async function updateRolePermissions(req, res) {
       await client.query('DELETE FROM role_permissions WHERE role_id = $1', [roleId]);
       for (const pid of permissionIds) {
         await client.query(
-          'INSERT INTO role_permissions (role_id, permission_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+          'INSERT INTO role_permissions (role_id, permission_id) VALUES ($1, $2) ON DUPLICATE KEY UPDATE role_id = role_id',
           [roleId, pid]
         );
       }
@@ -334,7 +331,7 @@ async function listOperationLogs(req, res) {
     let idx = 1;
 
     if (keyword) {
-      conditions.push(`(l.username ILIKE $${idx} OR l.action ILIKE $${idx} OR l.detail ILIKE $${idx} OR l.target_type ILIKE $${idx})`);
+      conditions.push(`(LOWER(l.username) LIKE LOWER($${idx}) OR LOWER(l.action) LIKE LOWER($${idx}) OR LOWER(l.detail) LIKE LOWER($${idx}) OR LOWER(l.target_type) LIKE LOWER($${idx}))`);
       params.push(`%${keyword}%`);
       idx++;
     }
@@ -349,7 +346,7 @@ async function listOperationLogs(req, res) {
       idx++;
     }
     if (endDate) {
-      conditions.push(`l.created_at <= $${idx}::date + interval '1 day'`);
+      conditions.push(`l.created_at <= DATE_ADD(CAST($${idx} AS DATE), INTERVAL 1 DAY)`);
       params.push(endDate);
       idx++;
     }
@@ -392,13 +389,13 @@ async function createOperation(req, res) {
   try {
     const { code, name, description } = req.body;
     if (!code || !name) return fail(res, '编码和名称不能为空', 400);
-    const { rows } = await pool.query(
-      'INSERT INTO user_operations (code, name, description) VALUES ($1, $2, $3) RETURNING *',
+    const { rows } = await insertAndRead('user_operations', '*',
+      'INSERT INTO user_operations (code, name, description) VALUES ($1, $2, $3)',
       [code, name, description || null]
     );
     return success(res, rows[0], '操作创建成功');
   } catch (err) {
-    if (err.code === '23505') return fail(res, '操作编码已存在', 400);
+    if (err.code === 'ER_DUP_ENTRY') return fail(res, '操作编码已存在', 400);
     console.error('[User] createOperation error:', err.message);
     return fail(res, '创建操作失败');
   }
@@ -409,8 +406,8 @@ async function updateOperation(req, res) {
     const { id } = req.params;
     const { name, description } = req.body;
     if (!name) return fail(res, '名称不能为空', 400);
-    const { rows } = await pool.query(
-      'UPDATE user_operations SET name = $1, description = $2 WHERE id = $3 RETURNING *',
+    const { rows } = await updateAndRead('user_operations', '*', id,
+      'UPDATE user_operations SET name = $1, description = $2 WHERE id = $3',
       [name, description || null, id]
     );
     if (rows.length === 0) return fail(res, '操作不存在', 404);

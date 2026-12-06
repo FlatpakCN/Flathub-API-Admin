@@ -19,7 +19,7 @@ async function list(req, res) {
 
     const countResult = await pool.query(
       `SELECT COUNT(*) AS total,
-              COUNT(*) FILTER (WHERE is_read = false) AS unread
+              COUNT(CASE WHEN is_read = false THEN 1 END) AS unread
        FROM notifications WHERE user_id = $1`,
       [req.user.id]
     );
@@ -108,7 +108,7 @@ async function markRead(req, res) {
         return fail(res, '参数无效', 400, 400);
       }
       await pool.query(
-        `UPDATE notifications SET is_read = true WHERE user_id = $1 AND id = ANY($2::int[])`,
+        `UPDATE notifications SET is_read = true WHERE user_id = $1 AND id IN ($2)`,
         [req.user.id, ids]
       );
     }

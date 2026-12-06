@@ -61,7 +61,7 @@ async function createNotifications({ commentId, actorId, targetType, targetKey, 
     if (names.length > 0) {
       const { rows } = await pool.query(
         `SELECT id FROM users
-         WHERE (display_name = ANY($1::text[]) OR username = ANY($1::text[]))
+         WHERE (display_name IN ($1) OR username IN ($1))
            AND id <> $2
          LIMIT ${MAX_MENTIONS_PER_COMMENT + 1}`,
         [names, actorId]
