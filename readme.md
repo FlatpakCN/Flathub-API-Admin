@@ -254,7 +254,9 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 
 ### 云函数入口
 
-运行 `npm --prefix frontend run build:edgeone`，将生成的 `frontend/dist` 部署到 EdgeOne Makers。构建产物中的 `cloud-functions/[[default]].js` 是唯一的 Node.js 云函数入口，负责 `/api/v2/*`、`/api/admin/*`、`/health` 和旧媒体链接 `/uploads/*`。EdgeOne 根据入口文件自动注册路由，无需逐条创建函数，也无需填写 HTTP 服务端口 `PORT`。 [EdgeOne Node.js 云函数文档](https://pages.edgeone.ai/zh/document/node-functions)
+运行 `npm --prefix frontend run build:edgeone`，将生成的 `frontend/dist` 部署到 EdgeOne Makers。构建产物中的 `cloud-functions/index.js`（路径 `/`）和 `cloud-functions/[[default]].js`（其余路径）是 Node.js 云函数入口，负责后台页面、`/api/v2/*`、`/api/admin/*`、`/health` 和旧媒体链接 `/uploads/*`。EdgeOne 根据入口文件自动注册路由，无需逐条创建函数，也无需填写 HTTP 服务端口 `PORT`。 [EdgeOne Node.js 云函数文档](https://pages.edgeone.ai/zh/document/node-functions)
+
+后台页面的 HTML 只由云函数返回，产物中不保留 `index.html`。EdgeOne 的静态资源优先于函数，保留的话只提供接口的域名访问 `/` 会直接拿到后台页面，函数拦截不到。在只提供接口的域名上（默认 `api.flatpak.cn`，可通过 `API_ONLY_HOSTS` 追加），非接口路径统一返回后端的 404。`/assets/*` 等静态文件由平台直接响应，不受此限制。
 
 ### EdgeOne 云函数环境变量
 
@@ -279,6 +281,7 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 | `COS_URL` | 媒体 COS 使用自定义域名时 | 填完整的 HTTPS 基址。用环境变量设置此项时，也要一并填写上面的四项 COS 变量。 |
 | `COS_BACKUP_BUCKET`、`COS_BACKUP_REGION` | 启用后台备份和恢复时 | 填私有备份桶。地域默认沿用媒体桶地域。CNB 备份作业也要配置对应桶和访问凭据。 |
 | `CORS_ORIGINS` | 增加额外跨域来源时 | 填包含协议的前端来源，多个来源用英文逗号分隔。 |
+| `API_ONLY_HOSTS` | 增加只提供接口的域名时 | 默认只有 `api.flatpak.cn`。填完整域名（不含协议和端口），多个用英文逗号分隔；这些域名上不返回后台页面。 |
 | `TRUST_PROXY_HOPS` | 核实平台传递客户端 IP 的方式后 | 默认 `0`，按实际可信代理跳数设置。 |
 | `JWT_EXPIRES_IN`、`DB_CONNECTION_LIMIT`、`DB_CONNECT_TIMEOUT_MS`、`DB_QUEUE_LIMIT` | 需要调优时 | 默认分别为 `7d`、`3` 条连接、`5000` 毫秒和 `16` 个排队请求。 |
 

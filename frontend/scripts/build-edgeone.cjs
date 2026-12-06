@@ -1,6 +1,10 @@
-const { readFile, writeFile, mkdir, copyFile } = require('node:fs/promises');
+const { readFile, writeFile, mkdir, copyFile, rm } = require('node:fs/promises');
 const path = require('node:path');
 const esbuild = require('esbuild');
+
+// Hosts that serve the API only: the admin page is never returned on them.
+// More hosts can be added at runtime through the API_ONLY_HOSTS env var (comma separated).
+const API_ONLY_HOSTS = ['api.flatpak.cn'];
 
 async function main() {
   const frontend = path.resolve(__dirname, '..');
@@ -18,7 +22,10 @@ async function main() {
     bundle: true,
     packages: 'external',
   });
-  // The root function takes precedence over EdgeOne's SPA fallback.
+
+  // EdgeOne routes static files before functions, so the admin page is only returned from the
+  // function and index.html is dropped from the output. Left in place, the API host would get
+  // the admin page for "/" without the function being invoked.
   const indexHtml = await readFile(path.join(output, 'index.html'), 'utf8');
   const entry = [
     "import express from 'express';",
@@ -26,15 +33,36 @@ async function main() {
     'const app = express();',
     'app.disable("x-powered-by");',
     'const serverPath = /^\\/(?:api|health|uploads|assets)(?:\\/|$)/;',
+    'const apiOnlyHosts = new Set(' + JSON.stringify(API_ONLY_HOSTS) + ');',
+    'for (const host of (process.env.API_ONLY_HOSTS || "").split(",")) {',
+    '  if (host.trim()) apiOnlyHosts.add(host.trim().toLowerCase());',
+    '}',
+    '// Host first, then X-Forwarded-Host in case the platform rewrites Host before forwarding',
+    'function isApiOnlyHost(req) {',
+    '  for (const name of ["host", "x-forwarded-host"]) {',
+    '    const value = req.headers[name];',
+    '    if (value && apiOnlyHosts.has(String(value).split(",")[0].trim().toLowerCase().replace(/:\\d+$/, ""))) {',
+    '      return true;',
+    '    }',
+    '  }',
+    '  return false;',
+    '}',
     'app.get("*", (req, res, next) => {',
     '  if (serverPath.test(req.path) || !req.accepts("html")) return next();',
+    '  // API-only hosts skip the page and fall through to the backend, which answers 404',
+    '  if (isApiOnlyHost(req)) return next();',
     '  res.set("Cache-Control", "no-cache").type("html").send(' + JSON.stringify(indexHtml) + ');',
     '});',
     'app.use(api);',
     'export default app;',
     '',
   ].join('\n');
-  await writeFile(path.join(functions, '[[default]].js'), entry);
+  // "/" is routed to index.js and deeper paths to the catch-all [[default]].js, so both carry
+  // the same entry.
+  for (const name of ['index.js', '[[default]].js']) {
+    await writeFile(path.join(functions, name), entry);
+  }
+  await rm(path.join(output, 'index.html'));
 
   const backendPackage = JSON.parse(await readFile(path.join(backend, 'package.json'), 'utf8'));
   const dependencies = {
