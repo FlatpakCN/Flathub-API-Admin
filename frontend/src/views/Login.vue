@@ -45,7 +45,7 @@ import { ref, reactive } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { UserOutlined, LockOutlined, WarningOutlined } from '@ant-design/icons-vue';
 import request from '../api/public';
-import { startAdminSession } from '../store/adminSession';
+import { findAdminLanding, startAdminSession } from '../store/adminSession';
 
 const router = useRouter();
 const route = useRoute();
@@ -72,7 +72,7 @@ async function handleLogin() {
     startAdminSession(token, user);
     const redirect = route.query.redirect;
     const internal = typeof redirect === 'string' && /^\/(?![\/\\])/.test(redirect);
-    await router.replace(internal && router.resolve(redirect).matched.length ? redirect : '/dashboard');
+    await router.replace(internal && router.resolve(redirect).matched.length ? redirect : findAdminLanding(router));
   } catch (err) {
     error.value = err.message || '登录失败，请检查用户名和密码';
   } finally {

@@ -1,263 +1,188 @@
 <template>
-  <div class="app-picks-localize">
-    <a-page-header title="精选 App 列表管理" sub-title="自定义每日/每周精选中的 app" />
+  <a-card :bordered="false">
+    <a-tabs v-model:active-key="activeType">
+      <a-tab-pane key="day" tab="每日精选" />
+      <a-tab-pane key="week" tab="每周精选" />
+    </a-tabs>
 
-    <a-card :bordered="false">
-      <a-tabs v-model:activeKey="activeTab">
-        <!-- 每日精选 -->
-        <a-tab-pane key="day" tab="每日精选 (App of the Day)">
-          <a-space style="margin-bottom: 12px">
-            <a-select
-              v-model:value="form.day._searchKeyword"
-              show-search
-              :filter-option="false"
-              :loading="form.day._searching"
-              :not-found-content="undefined"
-              :options="form.day._searchResults?.map(r => ({ value: r.app_id, label: `${r.app_id} — ${r.name_zh || r.name_en}` })) || []"
-              placeholder="搜索应用并直接选择..."
-              style="width: 400px"
-              @search="(val) => handleSearch('day', val)"
-              @change="(val) => handleAddApp('day', val)"
-            />
-            <a-tag v-if="form.day._customized" color="orange">已自定义</a-tag>
-            <span style="color: #999; font-size: 13px">{{ form.day.apps?.length || 0 }} 个 app</span>
-          </a-space>
-          <a-table
-            :dataSource="form.day.apps"
-            :columns="appColumns"
-            rowKey="app_id"
-            size="small"
-            :pagination="false"
-            :locale="{ emptyText: '暂无 app，点击上方搜索添加' }"
-          >
-            <template #bodyCell="{ column, record, index }">
-              <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-              <template v-if="column.key === 'name'">{{ record.name_zh || record.name_en || '' }}</template>
-              <template v-if="column.key === 'summary'">{{ record.summary_zh || record.summary_en || '' }}</template>
-              <template v-if="column.key === 'actions'">
-                <a-space>
-                  <a-button size="small" :disabled="index === 0" @click="moveApp('day', index, -1)">
-                    <arrow-up-outlined />
-                  </a-button>
-                  <a-button size="small" :disabled="index === form.day.apps.length - 1" @click="moveApp('day', index, 1)">
-                    <arrow-down-outlined />
-                  </a-button>
-                  <a-popconfirm title="确定移除此应用？" @confirm="removeApp('day', index)">
-                    <a-button size="small" danger>
-                      <delete-outlined />
-                    </a-button>
-                  </a-popconfirm>
-                </a-space>
-              </template>
-            </template>
-          </a-table>
-          <a-button type="primary" @click="() => handleSave('day')" :loading="saving" style="margin-top: 16px">
-            保存每日精选
-          </a-button>
-        </a-tab-pane>
+    <a-skeleton v-if="loading" active />
+    <a-alert v-else-if="loadError" show-icon type="error" message="加载精选应用失败" :description="loadError">
+      <template #action><a-button size="small" @click="loadPicks">重试</a-button></template>
+    </a-alert>
+    <template v-else-if="current">
+      <div class="admin-toolbar">
+        <a-tag :color="current.app_ids ? 'blue' : undefined">{{ current.app_ids ? '当前生效：手动设置' : '当前生效：同步默认' }}</a-tag>
+        <span>{{ current.synced_at ? '同步于 ' + new Date(current.synced_at).toLocaleString() : '尚未同步' }}</span>
+        <a-tag v-if="dirtyTypes.includes(activeType)" color="orange">有未保存更改</a-tag>
+      </div>
 
-        <!-- 每周精选 -->
-        <a-tab-pane key="week" tab="每周精选 (Apps of the Week)">
-          <a-space style="margin-bottom: 12px">
-            <a-select
-              v-model:value="form.week._searchKeyword"
-              show-search
-              :filter-option="false"
-              :loading="form.week._searching"
-              :not-found-content="undefined"
-              :options="form.week._searchResults?.map(r => ({ value: r.app_id, label: `${r.app_id} — ${r.name_zh || r.name_en}` })) || []"
-              placeholder="搜索应用并直接选择..."
-              style="width: 400px"
-              @search="(val) => handleSearch('week', val)"
-              @change="(val) => handleAddApp('week', val)"
-            />
-            <a-tag v-if="form.week._customized" color="orange">已自定义</a-tag>
-            <span style="color: #999; font-size: 13px">{{ form.week.apps?.length || 0 }} 个 app</span>
+      <div class="admin-toolbar">
+        <a-button v-if="canEdit && canSearch && activeType === 'day' && !showPicker"
+          :disabled="saving" @click="showPicker = true">{{ apps.length ? '更换应用' : '选择应用' }}</a-button>
+        <AppPicker v-if="canEdit && canSearch && (activeType === 'week' || showPicker)" :key="activeType"
+          :exclude="apps.map(app => app.app_id)" :disabled="saving"
+          :placeholder="activeType === 'day' ? '搜索应用并替换' : '搜索并添加应用'" @select="addApp" />
+        <a-button @click="previewOpen = true">预览精选</a-button>
+      </div>
+
+      <template v-if="activeType === 'day'">
+        <a-card v-if="apps.length" size="small" class="daily-pick-card">
+          <a-space direction="vertical" size="small">
+            <strong class="pick-name">{{ apps[0].name_zh || apps[0].name_en || apps[0].app_id }}</strong>
+            <span class="admin-app-id">{{ apps[0].app_id }}</span>
+            <span v-if="apps[0].summary_zh || apps[0].summary_en">{{ apps[0].summary_zh || apps[0].summary_en }}</span>
+            <a-tag v-if="apps[0].unavailable" color="red">前台不可用</a-tag>
           </a-space>
-          <a-table
-            :dataSource="form.week.apps"
-            :columns="appColumns"
-            rowKey="app_id"
-            size="small"
-            :pagination="false"
-            :locale="{ emptyText: '暂无 app，点击上方搜索添加' }"
-          >
-            <template #bodyCell="{ column, record, index }">
-              <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-              <template v-if="column.key === 'name'">{{ record.name_zh || record.name_en || '' }}</template>
-              <template v-if="column.key === 'summary'">{{ record.summary_zh || record.summary_en || '' }}</template>
-              <template v-if="column.key === 'actions'">
-                <a-space>
-                  <a-button size="small" :disabled="index === 0" @click="moveApp('week', index, -1)">
-                    <arrow-up-outlined />
-                  </a-button>
-                  <a-button size="small" :disabled="index === form.week.apps.length - 1" @click="moveApp('week', index, 1)">
-                    <arrow-down-outlined />
-                  </a-button>
-                  <a-popconfirm title="确定移除此应用？" @confirm="removeApp('week', index)">
-                    <a-button size="small" danger>
-                      <delete-outlined />
-                    </a-button>
-                  </a-popconfirm>
-                </a-space>
-              </template>
-            </template>
-          </a-table>
-          <a-button type="primary" @click="() => handleSave('week')" :loading="saving" style="margin-top: 16px">
-            保存每周精选
-          </a-button>
-        </a-tab-pane>
-      </a-tabs>
-    </a-card>
-  </div>
+        </a-card>
+        <a-empty v-else description="暂无每日精选" />
+      </template>
+
+      <a-list v-else item-layout="horizontal" :data-source="apps" row-key="app_id" :locale="{ emptyText: '暂无每周精选' }">
+        <template #header><strong>{{ dirtyTypes.includes(activeType) ? '待保存顺序' : '前台展示顺序' }}</strong></template>
+        <template #renderItem="{ item, index }">
+          <a-list-item class="admin-ordered-row">
+            <span class="admin-position">{{ index + 1 }}</span>
+            <div class="admin-app-name">
+              <strong>{{ item.name_zh || item.name_en || item.app_id }}</strong>
+              <span class="admin-app-id">{{ item.app_id }}</span>
+            </div>
+            <div class="admin-row-meta"><a-tag v-if="item.unavailable" color="red">前台不可用</a-tag></div>
+            <div v-if="canEdit" class="admin-row-actions">
+              <a-button size="small" :disabled="saving || index === 0" @click="moveApp(index, -1)">上移</a-button>
+              <a-button size="small" :disabled="saving || index === apps.length - 1" @click="moveApp(index, 1)">下移</a-button>
+              <a-button size="small" type="link" :disabled="saving" @click="removeApp(item)">移除</a-button>
+            </div>
+          </a-list-item>
+        </template>
+      </a-list>
+
+      <a-alert v-if="canEdit && activeDraft?.custom && (!apps.length || hasUnavailable)" type="warning" show-icon
+        class="pick-warning" :message="hasUnavailable ? '请移除或更换前台不可用的应用' : '请选择至少一个应用，或恢复同步默认'" />
+      <div v-if="canEdit" class="admin-toolbar admin-list-footer">
+        <a-button v-if="activeDraft?.custom ?? Boolean(current.app_ids)" :disabled="saving" @click="restoreDefaults">恢复同步默认</a-button>
+        <a-button v-if="dirtyTypes.includes(activeType)" :disabled="saving" @click="discardCurrent">撤销修改</a-button>
+        <a-button type="primary" :loading="saving" :disabled="!canSave" @click="save">
+          {{ activeType === 'day' ? '保存每日精选' : '保存每周精选' }}
+        </a-button>
+      </div>
+    </template>
+
+    <a-modal v-model:open="previewOpen" title="前台精选预览" :footer="null">
+      <a-empty v-if="!visibleApps.length" description="当前没有可展示的应用" />
+      <ol v-else class="admin-preview-list">
+        <li v-for="app in visibleApps" :key="app.app_id">
+          {{ app.name_zh || app.name_en || app.app_id }}
+          <span class="admin-app-id">{{ app.app_id }}</span>
+        </li>
+      </ol>
+    </a-modal>
+  </a-card>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
-import { ArrowUpOutlined, ArrowDownOutlined, DeleteOutlined } from '@ant-design/icons-vue';
 import admin from '../api/admin';
+import AppPicker from '../components/AppPicker.vue';
+import { useUnsavedChanges } from '../composables/useUnsavedChanges';
+import { hasAdminPermission } from '../store/adminSession';
 
+const activeType = ref('day');
+const savedPicks = ref({});
+const drafts = reactive({});
 const loading = ref(false);
 const saving = ref(false);
-const activeTab = ref('day');
+const loadError = ref('');
+const showPicker = ref(false);
+const previewOpen = ref(false);
+const canEdit = computed(() => hasAdminPermission('apppicks:edit'));
+const canSearch = computed(() => hasAdminPermission('app:list'));
+const current = computed(() => savedPicks.value[activeType.value]);
+const activeDraft = computed(() => drafts[activeType.value]);
+const apps = computed(() => activeDraft.value?.apps || current.value?.apps || []);
+const visibleApps = computed(() => apps.value.filter(app => !app.unavailable));
+const hasUnavailable = computed(() => apps.value.some(app => app.unavailable));
+const dirtyTypes = computed(() => Object.keys(drafts).filter(type => {
+  const saved = savedPicks.value[type]?.app_ids ?? null;
+  const pending = drafts[type].custom ? drafts[type].apps.map(app => app.app_id) : null;
+  return JSON.stringify(saved) !== JSON.stringify(pending);
+}));
+const dirty = computed(() => dirtyTypes.value.length > 0 || saving.value);
+const canSave = computed(() => dirtyTypes.value.includes(activeType.value) &&
+  (!activeDraft.value?.custom || (apps.value.length > 0 && !hasUnavailable.value)));
 
-const appColumns = [
-  { title: '#', dataIndex: 'index', key: 'index', width: 50 },
-  { title: 'App ID', dataIndex: 'app_id', key: 'app_id', width: 180 },
-  { title: '名称', key: 'name', ellipsis: true },
-  { title: '简介', key: 'summary', ellipsis: true },
-  { title: '操作', dataIndex: 'actions', key: 'actions', width: 200 },
-];
-
-const form = reactive({
-  day: {
-    apps: [],
-    app_ids: null,
-    _searchKeyword: '',
-    _searchResults: [],
-    _searching: false,
-    _customized: false,
-  },
-  week: {
-    apps: [],
-    app_ids: null,
-    _searchKeyword: '',
-    _searchResults: [],
-    _searching: false,
-    _customized: false,
-  },
+useUnsavedChanges(dirty);
+watch(activeType, () => {
+  showPicker.value = false;
+  previewOpen.value = false;
 });
 
-async function loadLocalizations() {
+async function loadPicks() {
+  if (loading.value) return;
   loading.value = true;
+  loadError.value = '';
   try {
-    const res = await admin.getAppPicksLocalized();
-    if (res?.data) {
-      res.data.forEach(item => {
-        if (form[item.pick_type]) {
-          form[item.pick_type].apps = item.apps || [];
-          form[item.pick_type].app_ids = item.app_ids || null;
-          form[item.pick_type]._customized = !!(item.app_ids && item.app_ids.length > 0);
-        }
-      });
-    }
-  } catch (err) {
-    console.log('[AppPicksLocalize] 加载数据失败:', err.message);
+    const { data } = await admin.getAppPicksLocalized();
+    savedPicks.value = Object.fromEntries(data.map(pick => [pick.pick_type, pick]));
+  } catch (error) {
+    loadError.value = error.message;
   } finally {
     loading.value = false;
   }
 }
 
-// 防抖搜索
-const searchTimers = {};
-async function handleSearch(pickType, keyword) {
-  const item = form[pickType];
-  if (!keyword || keyword.length < 1) {
-    item._searchResults = [];
-    return;
-  }
-  if (searchTimers[pickType]) {
-    clearTimeout(searchTimers[pickType]);
-  }
-  searchTimers[pickType] = setTimeout(async () => {
-    item._searching = true;
-    try {
-      const res = await admin.listApps({ keyword, pageSize: 20 });
-      if (res?.data) {
-        const existingIds = new Set(item.apps.map(a => a.app_id));
-        item._searchResults = (res.data?.list || []).filter(a => !existingIds.has(a.app_id));
-      }
-    } catch (err) {
-      console.log('搜索失败:', err.message);
-    } finally {
-      item._searching = false;
-    }
-  }, 300);
+function setManual(items) {
+  drafts[activeType.value] = { custom: true, apps: items };
 }
 
-function handleAddApp(pickType, appId) {
-  const item = form[pickType];
-  if (!appId) return;
-  if (item.apps.some(a => a.app_id === appId)) {
-    message.warning('该应用已在列表中');
-    return;
-  }
-  const found = item._searchResults?.find(r => r.app_id === appId);
-  item.apps.push({
-    app_id: appId,
-    name_en: found?.name_en || '',
-    name_zh: found?.name_zh || '',
-    summary_en: found?.summary_en || '',
-    summary_zh: found?.summary_zh || '',
-  });
-  item._searchKeyword = '';
-  item._searchResults = [];
-  item._customized = true;
+function addApp(app) {
+  setManual(activeType.value === 'day' ? [app] : [...apps.value, app]);
+  showPicker.value = false;
 }
 
-function removeApp(pickType, index) {
-  form[pickType].apps.splice(index, 1);
-  form[pickType]._customized = true;
+function moveApp(index, delta) {
+  const items = [...apps.value];
+  const target = index + delta;
+  if (target < 0 || target >= items.length) return;
+  [items[index], items[target]] = [items[target], items[index]];
+  setManual(items);
 }
 
-function moveApp(pickType, index, delta) {
-  const item = form[pickType];
-  const newIndex = index + delta;
-  if (newIndex < 0 || newIndex >= item.apps.length) return;
-  const temp = item.apps[index];
-  item.apps[index] = item.apps[newIndex];
-  item.apps[newIndex] = temp;
-  item._customized = true;
+function removeApp(app) {
+  setManual(apps.value.filter(item => item.app_id !== app.app_id));
 }
 
-async function handleSave(pickType) {
+function restoreDefaults() {
+  drafts[activeType.value] = { custom: false, apps: current.value.default_apps || [] };
+}
+
+function discardCurrent() {
+  delete drafts[activeType.value];
+}
+
+async function save() {
+  if (!canEdit.value || !canSave.value || saving.value) return;
+  const type = activeType.value;
+  const draft = drafts[type];
+  const ids = draft.custom ? draft.apps.map(app => app.app_id) : null;
   saving.value = true;
   try {
-    const item = form[pickType];
-    const data = {
-      pick_type: pickType,
-      title_zh: null,
-      subtitle_zh: null,
-      description_zh: null,
-      app_ids: item._customized ? item.apps.map(a => a.app_id) : null,
-    };
-    await admin.updateAppPicksLocalized(data);
-    message.success(`${pickType === 'day' ? '每日' : '每周'}精选保存成功`);
-  } catch (err) {
-    message.error('保存失败: ' + err.message);
+    await admin.updateAppPicksLocalized({ pick_type: type, app_ids: ids });
+    savedPicks.value[type] = { ...savedPicks.value[type], app_ids: ids, apps: draft.apps };
+    delete drafts[type];
+    message.success(type === 'day' ? '每日精选已保存' : '每周精选已保存');
+  } catch (error) {
+    message.error(error.message || '保存精选应用失败');
   } finally {
     saving.value = false;
   }
 }
 
-onMounted(() => {
-  loadLocalizations();
-});
+onMounted(loadPicks);
 </script>
 
 <style scoped>
-.app-picks-localize {
-  padding: 24px;
-}
+.daily-pick-card { max-width: 600px; overflow-wrap: anywhere; }
+.pick-name { font-size: 18px; }
+.pick-warning { margin-top: 16px; }
 </style>

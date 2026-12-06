@@ -41,7 +41,7 @@ const routes = [
         path: 'apps/:appId',
         name: 'AppEdit',
         component: () => import('../views/AppEdit.vue'),
-        meta: { title: '编辑', hidden: true, permission: 'app:list' },
+        meta: { title: '编辑', hidden: true, permission: 'app:list', menuRoute: 'AppList' },
       },
       {
         path: 'sync-logs',

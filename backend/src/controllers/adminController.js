@@ -5,6 +5,7 @@
 const pool = require('../config/database');
 const serviceSettings = require('../config/serviceSettings');
 const { getAppList, buildAppDetail, getDashboardStats } = require('../services/appService');
+const { getPickSelections, getPickApplications, isPickVisible } = require('../services/appPickService');
 const { success, paginate, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
 const cosHelper = require('../utils/cosHelper');
@@ -70,6 +71,7 @@ async function listApps(req, res) {
         summary_zh: row.summary_zh,
         is_recommended: row.is_recommended,
         is_hidden: row.is_hidden,
+        is_localized: Boolean(row.is_localized),
         synced_at: row.synced_at,
         // 新增字段
         icon,
@@ -349,140 +351,65 @@ async function batchToggleRecommended(req, res) {
  */
 async function getCollectionLocalized(req, res) {
   try {
-    // 获取本地化数据
-    const locResult = await pool.query('SELECT * FROM collection_localized ORDER BY collection_type');
-    const localizedMap = {};
-    for (const row of locResult.rows) {
-      localizedMap[row.collection_type] = row;
-    }
+    const [localized, cache, recommendations] = await Promise.all([
+      pool.query('SELECT * FROM collection_localized'),
+      pool.query('SELECT * FROM collection_cache'),
+      pool.query(`
+        SELECT o.app_id FROM apps_localized l
+        JOIN apps_original o ON o.app_id = l.app_id
+        WHERE l.is_recommended = true AND COALESCE(l.is_hidden, false) = false
+          AND NOT (JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder')
+        ORDER BY l.updated_at DESC, o.app_id ASC
+      `),
+    ]);
+    const localizedByType = new Map(localized.rows.map(row => [row.collection_type, row]));
+    const cacheByType = new Map(cache.rows.map(row => [row.collection_type, row]));
+    const types = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile', 'domestic', 'recommended'];
+    const collections = types.map(type => {
+      const loc = localizedByType.get(type);
+      const row = cacheByType.get(type);
+      const raw = type === 'domestic' || type === 'recommended' ? null : row?.raw_data;
+      const items = Array.isArray(raw) ? raw : (raw?.hits || raw?.apps || []);
+      const originalById = new Map(items.map(item => [item.app_id || item.id, item]).filter(([id]) => id));
+      const defaultIds = type === 'recommended'
+        ? recommendations.rows.map(row => row.app_id)
+        : [...originalById.keys()];
+      const savedIds = Array.isArray(loc?.app_ids) ? loc.app_ids : null;
+      return { type, loc, row, originalById, defaultIds, savedIds };
+    });
 
-    // 获取缓存数据
-    const cacheResult = await pool.query('SELECT * FROM collection_cache ORDER BY collection_type');
-
-    // 如果缓存为空，返回已知类型的默认数据
-    const knownTypes = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile', 'domestic', 'recommended'];
-
-    // 从 raw_data 解析 app_ids
-    function parseCacheAppIds(rawData) {
-      if (Array.isArray(rawData)) {
-        return rawData.map(item => item.app_id || item.id).filter(Boolean);
-      } else if (rawData && Array.isArray(rawData.hits)) {
-        return rawData.hits.map(item => item.app_id || item.id).filter(Boolean);
-      } else if (rawData && Array.isArray(rawData.apps)) {
-        return rawData.apps.map(item => item.app_id || item.id).filter(Boolean);
-      }
-      return [];
-    }
-
-    // 从 raw_data 构建 app_id → { name, summary } 回退表
-    function buildCacheFallbackMap(rawData) {
-      const map = {};
-      const items = Array.isArray(rawData) ? rawData
-        : (rawData && Array.isArray(rawData.hits)) ? rawData.hits
-        : (rawData && Array.isArray(rawData.apps)) ? rawData.apps
-        : [];
-      for (const item of items) {
-        const id = item.app_id || item.id;
-        if (id && (item.name || item.summary)) {
-          map[id] = { name: item.name, summary: item.summary };
-        }
-      }
-      return map;
-    }
-
-    // 批量获取 app 详情（保持 appIds 顺序），无本地化时回退到原数据，
-    // fallbackMap 来自缓存 raw_data，用于数据库查不到的 app
-    async function resolveApps(appIds, fallbackMap = {}) {
-      if (!appIds || appIds.length === 0) return [];
-      const appResult = await pool.query(`
-        SELECT o.app_id, o.name_en, o.summary_en,
-               l.name_zh, l.summary_zh
+    const ids = [...new Set(collections.flatMap(({ defaultIds, savedIds }) => [...defaultIds, ...(savedIds || [])]))];
+    const appsById = new Map();
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const { rows } = await pool.query(`
+        SELECT o.app_id, o.name_en, o.summary_en, l.name_zh, l.summary_zh,
+               (COALESCE(l.is_hidden, false) OR
+                 (JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder')) AS unavailable
         FROM apps_original o
         LEFT JOIN apps_localized l ON o.app_id = l.app_id
         WHERE o.app_id IN ($1)
-      `, [appIds]);
-      const appMap = {};
-      for (const a of appResult.rows) {
-        appMap[a.app_id] = {
-          app_id: a.app_id,
-          name_en: a.name_en,
-          summary_en: a.summary_en,
-          name_zh: a.name_zh || a.name_en,
-          summary_zh: a.summary_zh || a.summary_en,
-        };
-      }
-      return appIds.map(id => {
-        if (appMap[id]) return appMap[id];
-        // 数据库查不到时，从缓存 raw_data 取原始 name/summary 作为回退
-        const fb = fallbackMap[id];
-        if (fb) return { app_id: id, name_en: fb.name, summary_en: fb.summary };
-        return { app_id: id };
-      }).filter(Boolean);
+      `, [ids.slice(offset, offset + 500)]);
+      for (const row of rows) appsById.set(row.app_id, { ...row, unavailable: Boolean(row.unavailable) });
     }
 
-    // 合并结果：对每个收藏集类型，返回本地化 + 有效 app 列表 + 原始缓存 app 列表
-    const result = [];
-    for (const cache of cacheResult.rows) {
-      const loc = localizedMap[cache.collection_type] || {};
-
-      // 从缓存原始数据构建回退表（name/summary 来源）
-      const fallbackMap = buildCacheFallbackMap(cache.raw_data);
-
-      // 原始缓存 app_ids
-      const cacheAppIds = parseCacheAppIds(cache.raw_data);
-
-      // 有效的 app_ids: 优先使用本地化中的 app_ids，否则从缓存解析
-      const effectiveAppIds = (loc.app_ids && Array.isArray(loc.app_ids) && loc.app_ids.length > 0)
-        ? loc.app_ids
-        : cacheAppIds;
-
-      const [apps, cacheApps] = await Promise.all([
-        resolveApps(effectiveAppIds, fallbackMap),
-        resolveApps(cacheAppIds, fallbackMap),
-      ]);
-
-      result.push({
-        collection_type: cache.collection_type,
-        name_zh: loc.name_zh || '',
-        description_zh: loc.description_zh || '',
-        app_ids: loc.app_ids || null,
-        apps,
-        cache_apps: cacheApps,
-        synced_at: cache.synced_at,
-      });
-    }
-
-    // 补充缓存中不存在的已知类型（首次运行时 / 无缓存但可能有本地化数据时）
-    const existingTypes = new Set(result.map(r => r.collection_type));
-    for (const type of knownTypes) {
-      if (!existingTypes.has(type)) {
-        const loc = localizedMap[type] || {};
-        let savedAppIds = (loc.app_ids && Array.isArray(loc.app_ids) && loc.app_ids.length > 0)
-          ? loc.app_ids : null;
-
-        // recommended：后台还没保存过列表时，用管理员逐个标记的「推荐」应用预填
-        // （前端保存列表后即以列表为准）
-        if (!savedAppIds && type === 'recommended') {
-          const rec = await pool.query(`
-            SELECT app_id FROM apps_localized
-            WHERE is_recommended = true AND (is_hidden IS NULL OR is_hidden = false)
-          `);
-          savedAppIds = rec.rows.map((r) => r.app_id);
-        }
-
-        // 有 app_ids 时，解析 app 详情供前端展示
-        const apps = savedAppIds ? await resolveApps(savedAppIds, {}) : [];
-        result.push({
-          collection_type: type,
-          name_zh: loc.name_zh || '',
-          description_zh: loc.description_zh || '',
-          app_ids: savedAppIds,
-          apps,
-          cache_apps: [],
-          synced_at: null,
-        });
-      }
-    }
+    const result = collections.map(({ type, loc, row, originalById, defaultIds, savedIds }) => {
+      const resolve = (id) => {
+        const app = appsById.get(id);
+        if (app) return app;
+        const original = originalById.get(id);
+        return { app_id: id, name_en: original?.name, summary_en: original?.summary, unavailable: !original };
+      };
+      return {
+        collection_type: type,
+        name_zh: loc?.name_zh || '',
+        description_zh: loc?.description_zh || '',
+        app_ids: savedIds,
+        apps: (savedIds || defaultIds).map(resolve),
+        cache_apps: defaultIds.map(resolve),
+        default_source: type === 'recommended' ? 'recommendations' : type === 'domestic' ? 'none' : 'sync',
+        synced_at: row?.synced_at || null,
+      };
+    });
 
     return success(res, result);
   } catch (err) {
@@ -502,20 +429,28 @@ async function updateCollectionLocalized(req, res) {
       return fail(res, '请提供有效的本地化数据', 400);
     }
 
-    for (const item of data) {
-      const { collection_type, name_zh, description_zh, app_ids } = item;
-      const appIdsJson = app_ids && Array.isArray(app_ids) && app_ids.length > 0
-        ? JSON.stringify(app_ids) : null;
-      await pool.query(`
+    const types = ['popular', 'trending', 'recently-added', 'recently-updated', 'mobile', 'domestic', 'recommended'];
+    if (data.some(item => !types.includes(item?.collection_type) ||
+      (item.app_ids != null && (!Array.isArray(item.app_ids) || item.app_ids.some(id => typeof id !== 'string' || !id.trim()))))) {
+      return fail(res, '收藏集类型或应用 ID 无效', 400, 400);
+    }
+
+    await pool.transaction(async (db) => {
+      for (const item of data) {
+        const { collection_type, name_zh, description_zh, app_ids } = item;
+        const appIdsJson = Array.isArray(app_ids) ? JSON.stringify([...new Set(app_ids)]) : null;
+        await db.query(`
         INSERT INTO collection_localized (collection_type, name_zh, description_zh, app_ids, updated_at)
         VALUES ($1, $2, $3, $4, NOW())
         ON DUPLICATE KEY UPDATE
-          name_zh = VALUES(name_zh),
-          description_zh = VALUES(description_zh),
+          name_zh = IF($5, VALUES(name_zh), name_zh),
+          description_zh = IF($6, VALUES(description_zh), description_zh),
           app_ids = VALUES(app_ids),
           updated_at = NOW()
-      `, [collection_type, name_zh || null, description_zh || null, appIdsJson]);
-    }
+        `, [collection_type, name_zh || null, description_zh || null, appIdsJson,
+          Object.hasOwn(item, 'name_zh'), Object.hasOwn(item, 'description_zh')]);
+      }
+    });
 
     return success(res, null, '收藏集本地化数据保存成功');
   } catch (err) {
@@ -530,88 +465,34 @@ async function updateCollectionLocalized(req, res) {
  */
 async function getAppPicksLocalized(req, res) {
   try {
-    // 获取本地化数据
-    const locResult = await pool.query('SELECT * FROM app_picks_localized ORDER BY pick_type');
-    const localizedMap = {};
-    for (const row of locResult.rows) {
-      localizedMap[row.pick_type] = row;
-    }
-
-    // 获取缓存数据
-    const cacheResult = await pool.query('SELECT * FROM app_picks ORDER BY pick_type');
-
-    const knownTypes = ['day', 'week'];
-    const result = [];
-
-    for (const cache of cacheResult.rows) {
-      const loc = localizedMap[cache.pick_type] || {};
-
-      // 计算有效的 app_ids: 优先使用本地化中的，否则从缓存中取
-      let appIds = loc.app_ids;
-      if (!appIds || !Array.isArray(appIds) || appIds.length === 0) {
-        // 从 cache.app_id (day) 或 date_info.apps (week) 解析
-        if (cache.app_id) {
-          appIds = [cache.app_id];
-        }
-        // week picks: date_info 中存有完整 apps 数组
-        if (cache.date_info && Array.isArray(cache.date_info.apps)) {
-          appIds = cache.date_info.apps.map(a => a.app_id).filter(Boolean);
-        }
-        if (!appIds || appIds.length === 0) {
-          appIds = [];
-        }
-      }
-
-      // 获取 app 详情
-      let apps = [];
-      if (appIds.length > 0) {
-        const appResult = await pool.query(`
-          SELECT o.app_id, o.name_en, o.summary_en,
-                 l.name_zh, l.summary_zh
-          FROM apps_original o
-          LEFT JOIN apps_localized l ON o.app_id = l.app_id
-          WHERE o.app_id IN ($1)
-        `, [appIds]);
-        const appMap = {};
-        for (const a of appResult.rows) {
-          appMap[a.app_id] = {
-            app_id: a.app_id,
-            name_en: a.name_en,
-            summary_en: a.summary_en,
-            name_zh: a.name_zh || a.name_en,
-            summary_zh: a.summary_zh || a.summary_en,
-          };
-        }
-        apps = appIds.map(id => appMap[id] || { app_id: id }).filter(Boolean);
-      }
-
-      result.push({
-        pick_type: cache.pick_type,
-        title_zh: loc.title_zh || '',
-        subtitle_zh: loc.subtitle_zh || '',
-        description_zh: loc.description_zh || '',
-        app_ids: loc.app_ids || null,
-        apps,
-        synced_at: cache.synced_at,
-      });
-    }
-
-    // 补充缓存中不存在的精选类型（首次运行时）
-    const existingTypes = new Set(result.map(r => r.pick_type));
-    for (const type of knownTypes) {
-      if (!existingTypes.has(type)) {
-        const loc = localizedMap[type] || {};
-        result.push({
-          pick_type: type,
-          title_zh: loc.title_zh || '',
-          subtitle_zh: loc.subtitle_zh || '',
-          description_zh: loc.description_zh || '',
-          app_ids: loc.app_ids || null,
-          apps: [],
-          synced_at: null,
-        });
-      }
-    }
+    const picks = await getPickSelections();
+    const ids = [...new Set(Object.values(picks).flatMap(pick =>
+      [...pick.entries, ...pick.originalApps].map(app => app.app_id)
+    ))];
+    const apps = await getPickApplications(ids);
+    const result = Object.entries(picks).map(([type, pick]) => {
+      const summarize = (entry, customIds) => {
+        const app = apps.get(entry.app_id);
+        return {
+          app_id: entry.app_id,
+          name_en: app?.name_en || entry.name || (type === 'day' && !customIds ? pick.dateInfo.name : undefined),
+          name_zh: app?.name_zh,
+          summary_en: app?.summary_en || entry.summary,
+          summary_zh: app?.summary_zh,
+          unavailable: !isPickVisible(app, customIds),
+        };
+      };
+      return {
+        pick_type: type,
+        title_zh: pick.settings.title_zh || '',
+        subtitle_zh: pick.settings.subtitle_zh || '',
+        description_zh: pick.settings.description_zh || '',
+        app_ids: pick.customIds,
+        apps: pick.entries.map(entry => summarize(entry, pick.customIds)),
+        default_apps: pick.originalApps.map(entry => summarize(entry, null)),
+        synced_at: pick.syncedAt,
+      };
+    });
 
     return success(res, result);
   } catch (err) {
@@ -627,24 +508,35 @@ async function getAppPicksLocalized(req, res) {
 async function updateAppPicksLocalized(req, res) {
   try {
     const data = req.body;
-    if (!data || !data.pick_type) {
-      return fail(res, '请提供有效的本地化数据', 400);
+    if (!['day', 'week'].includes(data?.pick_type)) {
+      return fail(res, '精选类型无效', 400, 400);
     }
 
     const { pick_type, title_zh, subtitle_zh, description_zh, app_ids } = data;
-    const appIdsJson = app_ids && Array.isArray(app_ids) && app_ids.length > 0
-      ? JSON.stringify(app_ids) : null;
+    if (app_ids != null && (!Array.isArray(app_ids) || app_ids.some(id => typeof id !== 'string' || !id.trim()))) {
+      return fail(res, '应用 ID 无效', 400, 400);
+    }
+    const selectedIds = [...new Set(app_ids || [])];
+    if (pick_type === 'day' && selectedIds.length > 1) {
+      return fail(res, '每日精选只能选择一个应用', 400, 400);
+    }
+    const apps = await getPickApplications(selectedIds);
+    if (selectedIds.some(id => !isPickVisible(apps.get(id), selectedIds))) {
+      return fail(res, '请从精选中移除已隐藏或不可用的应用', 400, 400);
+    }
+    const appIdsJson = selectedIds.length ? JSON.stringify(selectedIds) : null;
 
     await pool.query(`
       INSERT INTO app_picks_localized (pick_type, title_zh, subtitle_zh, description_zh, app_ids, updated_at)
       VALUES ($1, $2, $3, $4, $5, NOW())
       ON DUPLICATE KEY UPDATE
-        title_zh = VALUES(title_zh),
-        subtitle_zh = VALUES(subtitle_zh),
-        description_zh = VALUES(description_zh),
+        title_zh = IF($6, VALUES(title_zh), title_zh),
+        subtitle_zh = IF($7, VALUES(subtitle_zh), subtitle_zh),
+        description_zh = IF($8, VALUES(description_zh), description_zh),
         app_ids = VALUES(app_ids),
         updated_at = NOW()
-    `, [pick_type, title_zh || null, subtitle_zh || null, description_zh || null, appIdsJson]);
+    `, [pick_type, title_zh || null, subtitle_zh || null, description_zh || null, appIdsJson,
+      Object.hasOwn(data, 'title_zh'), Object.hasOwn(data, 'subtitle_zh'), Object.hasOwn(data, 'description_zh')]);
 
     return success(res, null, '精选应用本地化数据保存成功');
   } catch (err) {

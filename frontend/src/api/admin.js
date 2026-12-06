@@ -143,6 +143,9 @@ const admin = {
   listUserCollections(params) {
     return request.get('/admin/user-collections', { params });
   },
+  getUserCollectionApps(id) {
+    return request.get(`/admin/user-collections/${encodeURIComponent(id)}/apps`);
+  },
   deleteUserCollection(id) {
     return request.delete(`/admin/user-collections/${id}`);
   },

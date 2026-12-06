@@ -7,7 +7,7 @@ import {
   Alert, AutoComplete, Badge, Button, Card, Checkbox, Col, ConfigProvider,
   DatePicker, Descriptions, Divider, Drawer, Dropdown, Empty, Form, Input,
   Layout, List, Menu, Modal, PageHeader, Popconfirm, Progress, Radio, Result,
-  Row, Select, Space, Spin, Statistic, Switch, Table, Tabs, Tag, Tooltip,
+  Row, Select, Skeleton, Space, Spin, Statistic, Switch, Table, Tabs, Tag, Tooltip,
   Typography, Upload,
 } from 'ant-design-vue';
 import 'ant-design-vue/dist/reset.css';
@@ -23,7 +23,7 @@ for (const component of [
   Alert, AutoComplete, Badge, Button, Card, Checkbox, Col, ConfigProvider,
   DatePicker, Descriptions, Divider, Drawer, Dropdown, Empty, Form, Input,
   Layout, List, Menu, Modal, PageHeader, Popconfirm, Progress, Radio, Result,
-  Row, Select, Space, Spin, Statistic, Switch, Table, Tabs, Tag, Tooltip,
+  Row, Select, Skeleton, Space, Spin, Statistic, Switch, Table, Tabs, Tag, Tooltip,
   Typography, Upload,
 ]) {
   app.use(component);

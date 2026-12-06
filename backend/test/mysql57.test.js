@@ -145,6 +145,45 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     const weekly = await api('/api/v2/app-picks/apps-of-the-week');
     assert.deepEqual(weekly.apps.map((item) => item.app_id), [appId]);
 
+    const alternateAppId = 'org.example.AdminCatalogOrder';
+    await db.query(`INSERT INTO apps_original (app_id, name_en) VALUES ($1, $2)
+      ON DUPLICATE KEY UPDATE name_en = VALUES(name_en)`, [alternateAppId, 'Manual app']);
+    await db.query(`INSERT INTO apps_localized (app_id, description_zh) VALUES ($1, $2)
+      ON DUPLICATE KEY UPDATE description_zh = VALUES(description_zh)`, [alternateAppId, '仅描述已本地化']);
+    assert.equal((await api('/api/admin/apps?keyword=AdminCatalogOrder&localized=yes')).list[0].is_localized, true);
+    assert.deepEqual((await api('/api/admin/apps?keyword=LocalBuilder&dataFilter=public')).list, []);
+    await api('/api/admin/collection/localized', [{
+      collection_type: 'popular', app_ids: [alternateAppId, legacyAppId, appId],
+    }], 'PUT');
+    const savedCollections = await api('/api/admin/collection/localized');
+    assert.deepEqual(savedCollections.find(item => item.collection_type === 'popular').apps.map(item => item.app_id),
+      [alternateAppId, legacyAppId, appId]);
+    assert.deepEqual((await api('/api/v2/collection/popular?pageSize=1')).hits.map(item => item.app_id), [alternateAppId]);
+    assert.deepEqual((await api('/api/v2/collection/popular?pageSize=1&page=2')).hits.map(item => item.app_id), [appId]);
+    await api('/api/admin/collection/localized', [{ collection_type: 'popular', app_ids: [] }], 'PUT');
+    assert.deepEqual((await api('/api/v2/collection/popular')).hits, []);
+    await api('/api/admin/collection/localized', [{ collection_type: 'popular', app_ids: null }], 'PUT');
+    assert.deepEqual((await api('/api/v2/collection/popular')).hits.map(item => item.app_id), [appId]);
+
+    await api('/api/admin/app-picks/localized', { pick_type: 'day', app_ids: [alternateAppId, appId] }, 'PUT', 400);
+    await api('/api/admin/app-picks/localized', { pick_type: 'day', app_ids: [legacyAppId] }, 'PUT', 400);
+    await api('/api/admin/app-picks/localized', { pick_type: 'day', app_ids: [alternateAppId] }, 'PUT');
+    await api('/api/admin/app-picks/localized', { pick_type: 'week', app_ids: [alternateAppId, appId] }, 'PUT');
+    const dailyPick = await api('/api/v2/app-picks/app-of-the-day');
+    assert.equal(dailyPick.app_id, alternateAppId);
+    assert.equal(dailyPick.name, 'Manual app');
+    const adminPicks = await api('/api/admin/app-picks/localized');
+    assert.equal(adminPicks.find(item => item.pick_type === 'day').default_apps[0].app_id, legacyAppId);
+    const dashboard = await api('/api/admin/dashboard/stats');
+    assert.equal(dashboard.todayPick.app_id, alternateAppId);
+    assert.deepEqual(dashboard.weekPicks.map(item => item.app_id), [alternateAppId, appId]);
+    assert.deepEqual((await api('/api/v2/app-picks/apps-of-the-week')).apps.map(item => item.app_id), [alternateAppId, appId]);
+    await api('/api/admin/app-picks/localized', { pick_type: 'day', app_ids: null }, 'PUT');
+    await api('/api/admin/app-picks/localized', { pick_type: 'week', app_ids: null }, 'PUT');
+    await api('/api/v2/app-picks/app-of-the-day', undefined, undefined, 404);
+    await db.query('DELETE FROM apps_localized WHERE app_id = $1', [alternateAppId]);
+    await db.query('DELETE FROM apps_original WHERE app_id = $1', [alternateAppId]);
+
     const collection = await api('/api/v2/user/collections', { name: '迁移🧪' });
     assert.match(collection.id, /^[a-f\d-]{36}$/);
     const members = '/api/v2/user/collections/' + collection.id + '/apps';
@@ -155,6 +194,7 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
       INSERT INTO user_collection_apps (collection_id, app_id) VALUES ($1, $2)
     `, [collection.id, legacyAppId]);
     assert.equal((await api('/api/v2/user/collections?contains=' + appId)).list.find((item) => item.id === collection.id).containsApp, true);
+    assert.deepEqual((await api('/api/admin/user-collections/' + collection.id + '/apps')).list.map(item => item.app_id), [appId]);
     for (const endpoint of [members, '/api/v2/app-collections?sort=hot', '/api/v2/app-collections/for-app/' + appId]) {
       await api(endpoint);
     }

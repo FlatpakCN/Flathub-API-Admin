@@ -80,13 +80,13 @@
             <a-space v-if="canManageAccount(record)">
               <a-button v-if="hasAdminPermission('user:edit')" type="link" size="small" @click="openEditModal(record)">编辑</a-button>
               <template v-if="record.id !== adminUser?.id">
-                <a-button v-if="record.status === 'active' && hasAdminPermission('user:edit')"
-                          type="link" size="small" danger @click="confirmToggleStatus(record, 'disabled')">
-                  禁用
-                </a-button>
-                <a-button v-else-if="record.status !== 'active' && hasAdminPermission('user:edit')" type="link" size="small" @click="confirmToggleStatus(record, 'active')">
-                  启用
-                </a-button>
+                <a-popconfirm v-if="record.status === 'active' && hasAdminPermission('user:edit')"
+                  :title="`禁用账号「${record.username}」？`"
+                  ok-text="确认禁用" cancel-text="取消" @confirm="toggleStatus(record, 'disabled')">
+                  <a-button type="link" size="small" danger :loading="changingStatus.has(record.id)">禁用</a-button>
+                </a-popconfirm>
+                <a-button v-else-if="hasAdminPermission('user:edit')" type="link" size="small"
+                  :loading="changingStatus.has(record.id)" @click="toggleStatus(record, 'active')">启用</a-button>
                 <a-popconfirm
                   v-if="record.logto_sub && hasAdminPermission('user:edit')"
                   title="解除绑定后，该用户将无法再用 Jumbotron 账号登录，确定吗？"
@@ -175,7 +175,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, reactive } from 'vue';
 import admin from '../api/admin';
 import { adminUser, hasAdminPermission } from '../store/adminSession';
 import { message } from 'ant-design-vue';
@@ -190,6 +190,7 @@ const pageSize = ref(20);
 const total = ref(0);
 const searchKeyword = ref('');
 const filterStatus = ref(undefined);
+const changingStatus = reactive(new Set());
 
 // ====== Modal ======
 const modalVisible = ref(false);
@@ -383,17 +384,19 @@ async function unbindJumbotron(id) {
   }
 }
 
-function confirmToggleStatus(record, newStatus) {
-  const label = newStatus === 'active' ? '启用' : '禁用';
-  message.loading({ content: `${label}中...`, key: 'status' });
-  admin.updateUser(record.id, { status: newStatus })
-    .then(() => {
-      message.success({ content: `账号已${label}`, key: 'status' });
-      loadUsers();
-    })
-    .catch((err) => {
-      message.error({ content: `${label}失败: ${err.message}`, key: 'status' });
-    });
+async function toggleStatus(record, status) {
+  if (changingStatus.has(record.id)) return;
+  changingStatus.add(record.id);
+  const label = status === 'active' ? '启用' : '禁用';
+  try {
+    await admin.updateUser(record.id, { status });
+    message.success(`账号已${label}`);
+    await loadUsers();
+  } catch (error) {
+    message.error(error.message || `${label}账号失败`);
+  } finally {
+    changingStatus.delete(record.id);
+  }
 }
 
 onMounted(() => {

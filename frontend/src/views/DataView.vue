@@ -1,316 +1,236 @@
 <template>
-  <div class="data-view">
-    <a-card :bordered="false">
-      <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
-        <a-tab-pane key="categories" tab="分类列表" />
-        <a-tab-pane key="keywords" tab="关键词列表" />
-        <a-tab-pane key="developers" tab="开发者列表" />
-      </a-tabs>
+  <a-card :bordered="false">
+    <a-tabs v-model:active-key="activeType">
+      <a-tab-pane v-for="type in types" :key="type.key" :tab="type.label" />
+    </a-tabs>
 
-      <a-spin :spinning="loading">
-        <!-- 同步时间 -->
-        <a-space style="margin-bottom: 12px">
-          <a-tag v-if="data.syncedAt" color="blue">
-            同步于 {{ new Date(data.syncedAt).toLocaleString() }}
-          </a-tag>
-          <a-tag v-else color="default">尚未同步</a-tag>
-          <span style="color: #999; font-size: 13px">
-            共 {{ data.total }} 条
-          </span>
-        </a-space>
+    <div class="admin-toolbar">
+      <a-input v-model:value="current.keyword" placeholder="搜索原文或中文名称" allow-clear class="meta-search"
+        aria-label="搜索原文或中文名称" />
+      <a-select v-model:value="current.localized" aria-label="本地化状态" :options="localizationOptions" />
+      <a-button :loading="current.loading" @click="loadData(activeType)">刷新</a-button>
+    </div>
+    <div v-if="current.loaded" class="admin-toolbar meta-count" role="status">
+      <span>{{ current.syncedAt ? '同步于 ' + new Date(current.syncedAt).toLocaleString() : '尚未同步' }}</span>
+      <span>显示 {{ items.length }} / {{ current.total }} 条</span>
+    </div>
 
-        <!-- 搜索 -->
-        <a-input
-          v-model:value="filterText"
-          placeholder="搜索..."
-          allow-clear
-          style="margin-bottom: 12px; width: 300px"
-        />
-
-        <!-- 分类 -->
-        <template v-if="activeTab === 'categories'">
-          <a-table
-            :data-source="filteredItems"
-            :columns="categoryColumns"
-            row-key="name"
-            size="small"
-            :pagination="{ pageSize: 50, showTotal: (t) => `共 ${t} 条` }"
-          >
-            <template #bodyCell="{ column, record, index }">
-              <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-              <template v-if="column.key === 'name_zh'">
-                <span v-if="record.name_zh" style="color: #1890ff">{{ record.name_zh }}</span>
-                <span v-else style="color: #999">-</span>
-              </template>
-              <template v-if="column.key === 'actions'">
-                <a-space>
-                  <a-button size="small" type="link" @click="openLocalizeModal(record)">设置本地化</a-button>
-                  <a-button size="small" type="link" @click="openAssociatedApps(record)">查看关联APP</a-button>
-                </a-space>
-              </template>
-            </template>
-          </a-table>
+    <a-alert v-if="current.error" show-icon type="error" message="加载数据失败" :description="current.error">
+      <template #action><a-button size="small" @click="loadData(activeType)">重试</a-button></template>
+    </a-alert>
+    <a-table v-else :key="activeType" :columns="columns" :data-source="items" :row-key="recordKey"
+      :pagination="pagination" :loading="current.loading" :scroll="{ x: 580 }" size="middle"
+      :locale="{ emptyText: current.keyword || current.localized !== 'all' ? '没有符合筛选条件的数据' : '暂无数据' }"
+      @change="setPage">
+      <template #bodyCell="{ column, record }">
+        <template v-if="column.key === 'original'">{{ recordKey(record) }}</template>
+        <template v-else-if="column.key === 'name_zh'">
+          <a-button v-if="canEdit" type="link" class="meta-name" :disabled="current.loading" @click="openEdit(record)">
+            {{ record.name_zh || '设置中文名' }}
+          </a-button>
+          <span v-else>{{ record.name_zh || '未本地化' }}</span>
         </template>
-
-        <!-- 关键词 -->
-        <template v-if="activeTab === 'keywords'">
-          <a-table
-            :data-source="filteredItems"
-            :columns="keywordColumns"
-            row-key="keyword"
-            size="small"
-            :pagination="{ pageSize: 50, showTotal: (t) => `共 ${t} 条` }"
-          >
-            <template #bodyCell="{ column, record, index }">
-              <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-              <template v-if="column.key === 'name_zh'">
-                <span v-if="record.name_zh" style="color: #1890ff">{{ record.name_zh }}</span>
-                <span v-else style="color: #999">-</span>
-              </template>
-              <template v-if="column.key === 'actions'">
-                <a-space>
-                  <a-button size="small" type="link" @click="openLocalizeModal(record)">设置本地化</a-button>
-                  <a-button size="small" type="link" @click="openAssociatedApps(record)">查看关联APP</a-button>
-                </a-space>
-              </template>
-            </template>
-          </a-table>
+        <template v-else-if="column.key === 'actions'">
+          <a-button type="link" @click="openAssociatedApps(record)">查看关联应用</a-button>
         </template>
+      </template>
+    </a-table>
 
-        <!-- 开发者 -->
-        <template v-if="activeTab === 'developers'">
-          <a-table
-            :data-source="filteredItems"
-            :columns="developerColumns"
-            row-key="name"
-            size="small"
-            :pagination="{ pageSize: 50, showTotal: (t) => `共 ${t} 条` }"
-          >
-            <template #bodyCell="{ column, record, index }">
-              <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-              <template v-if="column.key === 'name_zh'">
-                <span v-if="record.name_zh" style="color: #1890ff">{{ record.name_zh }}</span>
-                <span v-else style="color: #999">-</span>
-              </template>
-              <template v-if="column.key === 'actions'">
-                <a-space>
-                  <a-button size="small" type="link" @click="openLocalizeModal(record)">设置本地化</a-button>
-                  <a-button size="small" type="link" @click="openAssociatedApps(record)">查看关联APP</a-button>
-                </a-space>
-              </template>
-            </template>
-          </a-table>
-        </template>
-      </a-spin>
-    </a-card>
-
-    <!-- 本地化弹窗 -->
-    <a-modal
-      v-model:open="localizeModalVisible"
-      title="设置本地化"
-      @ok="handleLocalizeSave"
-      :confirm-loading="localizeSaving"
-    >
-      <a-form :label-col="{ span: 6 }">
-        <a-form-item label="原始名称">
-          <span>{{ localizeTarget?.name || localizeTarget?.keyword }}</span>
-        </a-form-item>
+    <a-modal v-model:open="editorOpen" title="编辑中文名称" :confirm-loading="saving"
+      :ok-button-props="{ disabled: !nameZh.trim() || nameZh.trim() === target?.nameZh }"
+      :cancel-button-props="{ disabled: saving }" :closable="!saving" :mask-closable="false" @ok="saveName(false)">
+      <a-form layout="vertical" :disabled="saving">
+        <a-form-item label="原文"><span class="admin-app-id">{{ target?.key }}</span></a-form-item>
         <a-form-item label="中文名称">
-          <a-input v-model:value="localizeNameZh" placeholder="请输入中文名称" allow-clear />
+          <a-input v-model:value="nameZh" placeholder="请输入中文名称" allow-clear @press-enter="saveName(false)" />
         </a-form-item>
+        <a-popconfirm v-if="target?.nameZh" title="确定移除该中文名称？" @confirm="saveName(true)">
+          <a-button danger type="link" class="meta-name">移除中文名</a-button>
+        </a-popconfirm>
       </a-form>
     </a-modal>
 
-    <!-- 关联应用抽屉 -->
-    <a-drawer
-      v-model:open="associatedAppsVisible"
-      :title="`关联应用 - ${associatedAppsKey}`"
-      width="720"
-      :destroyOnClose="true"
-    >
-      <a-table
-        :data-source="associatedAppsList"
-        :columns="associatedAppsColumns"
-        row-key="app_id"
-        size="small"
-        :pagination="associatedAppsPagination"
-        :loading="associatedAppsLoading"
-        @change="onAssociatedAppsPageChange"
-      >
+    <a-drawer v-model:open="associatedOpen" :width="'min(720px, 100vw)'" :title="'关联应用 · ' + associated?.key">
+      <a-alert v-if="associatedError" show-icon type="error" message="加载关联应用失败" :description="associatedError">
+        <template #action><a-button size="small" @click="loadAssociatedApps">重试</a-button></template>
+      </a-alert>
+      <a-table v-else :columns="associatedColumns" :data-source="associatedRows" row-key="app_id"
+        :pagination="associatedPagination" :loading="associatedLoading" :scroll="{ x: 400 }" size="middle"
+        @change="changeAssociatedPage">
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'">
-            {{ record.name_zh || record.name_en }}
+            <router-link :to="{ name: 'AppEdit', params: { appId: record.app_id } }">{{ record.name_zh || record.name_en || record.app_id }}</router-link>
+            <span class="admin-app-id">{{ record.app_id }}</span>
           </template>
-          <template v-if="column.key === 'summary'">
-            {{ record.summary_zh || record.summary_en }}
-          </template>
+          <template v-else-if="column.key === 'summary'">{{ record.summary_zh || record.summary_en }}</template>
         </template>
       </a-table>
     </a-drawer>
-  </div>
+  </a-card>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
-import admin from '../api/admin';
+import { computed, reactive, ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
+import admin from '../api/admin';
+import { hasAdminPermission } from '../store/adminSession';
 
-const activeTab = ref('categories');
-const loading = ref(false);
-const filterText = ref('');
-const data = reactive({
-  items: [],
-  total: 0,
-  syncedAt: null,
+const types = [
+  { key: 'categories', label: '分类' },
+  { key: 'keywords', label: '关键词' },
+  { key: 'developers', label: '开发者' },
+];
+const localizationOptions = [
+  { label: '全部本地化状态', value: 'all' },
+  { label: '已本地化', value: 'localized' },
+  { label: '未本地化', value: 'original' },
+];
+const activeType = ref('categories');
+const states = reactive(Object.fromEntries(types.map(({ key }) => [key, {
+  keyword: '', localized: 'all', page: 1, pageSize: 50, rows: [], total: 0, syncedAt: null,
+  loading: false, loaded: false, error: '',
+}])));
+const canEdit = computed(() => hasAdminPermission('app:localize'));
+const current = computed(() => states[activeType.value]);
+const columns = computed(() => [
+  { title: types.find(({ key }) => key === activeType.value).label, key: 'original', ellipsis: true },
+  { title: '中文名称', key: 'name_zh', width: 180 },
+  ...(activeType.value === 'keywords' ? [{ title: '应用数', dataIndex: 'count', width: 90 }] : []),
+  { title: '关联应用', key: 'actions', width: 130 },
+]);
+const items = computed(() => {
+  const { rows, keyword, localized } = current.value;
+  const search = keyword.trim().toLowerCase();
+  return rows.filter(row =>
+    (localized === 'all' || Boolean(row.name_zh) === (localized === 'localized')) &&
+    (!search || [recordKey(row), row.name_zh].some(value => value?.toLowerCase().includes(search)))
+  );
 });
-
-const categoryColumns = [
-  { title: '#', key: 'index', width: 60, customRender: ({ index }) => index + 1 },
-  { title: '分类名称', dataIndex: 'name', key: 'name' },
-  { title: '中文名称', key: 'name_zh', width: 150 },
-  { title: '操作', key: 'actions', width: 240 },
-];
-
-const keywordColumns = [
-  { title: '#', key: 'index', width: 60, customRender: ({ index }) => index + 1 },
-  { title: '关键词', dataIndex: 'keyword', key: 'keyword' },
-  { title: '应用数', dataIndex: 'count', key: 'count', width: 100 },
-  { title: '中文名称', key: 'name_zh', width: 150 },
-  { title: '操作', key: 'actions', width: 240 },
-];
-
-const developerColumns = [
-  { title: '#', key: 'index', width: 60, customRender: ({ index }) => index + 1 },
-  { title: '开发者', dataIndex: 'name', key: 'name' },
-  { title: '中文名称', key: 'name_zh', width: 150 },
-  { title: '操作', key: 'actions', width: 240 },
-];
-
-const filteredItems = computed(() => {
-  const keyword = filterText.value.toLowerCase().trim();
-  if (!keyword) return data.items;
-  return data.items.filter(item => {
-    const name = item.name || item.keyword || '';
-    const nameZh = item.name_zh || '';
-    return name.toLowerCase().includes(keyword)
-      || nameZh.toLowerCase().includes(keyword);
-  });
-});
-
-async function loadData(key) {
-  loading.value = true;
-  filterText.value = '';
-  try {
-    const res = await admin.getApiCache(key);
-    if (res.data) {
-      // 后端已返回结构化对象（含 name_zh）
-      data.items = res.data.data || [];
-      data.total = res.data.total || data.items.length;
-      data.syncedAt = res.data.syncedAt;
-    }
-  } catch (err) {
-    message.error('加载数据失败: ' + err.message);
-  } finally {
-    loading.value = false;
-  }
-}
-
-function onTabChange(key) {
-  loadData(key);
-}
-
-// ===== 本地化弹窗 =====
-const localizeModalVisible = ref(false);
-const localizeTarget = ref(null);
-const localizeNameZh = ref('');
-const localizeSaving = ref(false);
-
-function openLocalizeModal(record) {
-  localizeTarget.value = record;
-  localizeNameZh.value = record.name_zh || '';
-  localizeModalVisible.value = true;
-}
-
-async function handleLocalizeSave() {
-  localizeSaving.value = true;
-  try {
-    const key = localizeTarget.value.name || localizeTarget.value.keyword;
-    if (localizeNameZh.value.trim()) {
-      await admin.updateMetaLocalized({
-        type: activeTab.value,
-        key,
-        name_zh: localizeNameZh.value.trim(),
-      });
-    } else {
-      await admin.deleteMetaLocalized({
-        type: activeTab.value,
-        key,
-      });
-    }
-    message.success('本地化设置保存成功');
-    localizeModalVisible.value = false;
-    loadData(activeTab.value);
-  } catch (err) {
-    message.error('保存失败: ' + err.message);
-  } finally {
-    localizeSaving.value = false;
-  }
-}
-
-// ===== 关联应用抽屉 =====
-const associatedAppsVisible = ref(false);
-const associatedAppsKey = ref('');
-const associatedAppsList = ref([]);
-const associatedAppsTotal = ref(0);
-const associatedAppsPage = ref(1);
-const associatedAppsPageSize = ref(20);
-const associatedAppsLoading = ref(false);
-
-const associatedAppsColumns = [
-  { title: 'App ID', dataIndex: 'app_id', key: 'app_id', width: 200 },
-  { title: '名称', key: 'name', ellipsis: true },
-  { title: '简介', key: 'summary', ellipsis: true },
-  { title: '开发者', dataIndex: 'developer_name', key: 'developer_name', width: 150 },
-];
-
-const associatedAppsPagination = computed(() => ({
-  current: associatedAppsPage.value,
-  pageSize: associatedAppsPageSize.value,
-  total: associatedAppsTotal.value,
-  showTotal: (total) => `共 ${total} 条`,
+const pagination = computed(() => ({
+  current: current.value.page,
+  pageSize: current.value.pageSize,
+  total: items.value.length,
+  showSizeChanger: true,
+  showTotal: total => `共 ${total} 条`,
 }));
 
-async function openAssociatedApps(record) {
-  associatedAppsKey.value = record.name || record.keyword;
-  associatedAppsPage.value = 1;
-  associatedAppsVisible.value = true;
-  await loadAssociatedApps();
+function recordKey(row) {
+  return row.name || row.keyword;
 }
 
-async function loadAssociatedApps() {
-  associatedAppsLoading.value = true;
+async function loadData(type) {
+  const state = states[type];
+  if (state.loading) return;
+  state.loading = true;
+  state.error = '';
   try {
-    const res = await admin.getMetaAssociatedApps({
-      type: activeTab.value,
-      key: associatedAppsKey.value,
-      page: associatedAppsPage.value,
-      pageSize: associatedAppsPageSize.value,
-    });
-    associatedAppsList.value = res.data?.list || [];
-    associatedAppsTotal.value = res.data?.total || 0;
-  } catch (err) {
-    message.error('加载关联应用失败: ' + err.message);
+    const { data } = await admin.getApiCache(type);
+    state.rows = data.data || [];
+    state.total = data.total ?? state.rows.length;
+    state.syncedAt = data.syncedAt;
+    state.loaded = true;
+  } catch (error) {
+    state.error = error.message;
   } finally {
-    associatedAppsLoading.value = false;
+    state.loading = false;
   }
 }
 
-function onAssociatedAppsPageChange(pagination) {
-  associatedAppsPage.value = pagination.current;
+function setPage(pager) {
+  current.value.page = pager.current;
+  current.value.pageSize = pager.pageSize;
+}
+
+watch(activeType, type => {
+  if (!states[type].loaded && !states[type].error) loadData(type);
+}, { immediate: true });
+for (const state of Object.values(states)) {
+  watch(() => [state.keyword, state.localized], () => { state.page = 1; });
+}
+
+const editorOpen = ref(false);
+const target = ref(null);
+const nameZh = ref('');
+const saving = ref(false);
+
+function openEdit(record) {
+  target.value = { type: activeType.value, key: recordKey(record), nameZh: record.name_zh || '' };
+  nameZh.value = target.value.nameZh;
+  editorOpen.value = true;
+}
+
+async function saveName(remove) {
+  if (!canEdit.value || saving.value || !target.value) return;
+  const { type, key, nameZh: original } = target.value;
+  const value = nameZh.value.trim();
+  if (!remove && (!value || value === original)) return;
+  saving.value = true;
+  try {
+    if (remove) await admin.deleteMetaLocalized({ type, key });
+    else await admin.updateMetaLocalized({ type, key, name_zh: value });
+    const state = states[type];
+    state.rows = state.rows.map(row => recordKey(row) === key ? { ...row, name_zh: remove ? null : value } : row);
+    editorOpen.value = false;
+    message.success(remove ? '已移除中文名' : '中文名称已保存');
+  } catch (error) {
+    message.error(error.message || '保存失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+const associatedOpen = ref(false);
+const associated = ref(null);
+const associatedRows = ref([]);
+const associatedLoading = ref(false);
+const associatedError = ref('');
+const associatedPager = reactive({ current: 1, pageSize: 20, total: 0 });
+const associatedPagination = computed(() => ({
+  ...associatedPager, showSizeChanger: true, showTotal: total => `共 ${total} 个应用`,
+}));
+const associatedColumns = [
+  { title: '应用', key: 'name', width: 210 },
+  { title: '简介', key: 'summary', ellipsis: true },
+];
+let drawerRequest = 0;
+
+function openAssociatedApps(record) {
+  associated.value = { type: activeType.value, key: recordKey(record) };
+  associatedRows.value = [];
+  Object.assign(associatedPager, { current: 1, total: 0 });
+  associatedOpen.value = true;
   loadAssociatedApps();
 }
 
-onMounted(() => {
-  loadData(activeTab.value);
-});
+async function loadAssociatedApps() {
+  if (!associated.value) return;
+  const request = ++drawerRequest;
+  associatedLoading.value = true;
+  associatedError.value = '';
+  try {
+    const { data } = await admin.getMetaAssociatedApps({
+      ...associated.value, page: associatedPager.current, pageSize: associatedPager.pageSize,
+    });
+    if (request !== drawerRequest) return;
+    associatedRows.value = data?.list || [];
+    associatedPager.total = data?.total || 0;
+  } catch (error) {
+    if (request === drawerRequest) associatedError.value = error.message;
+  } finally {
+    if (request === drawerRequest) associatedLoading.value = false;
+  }
+}
+
+function changeAssociatedPage(pager) {
+  Object.assign(associatedPager, { current: pager.current, pageSize: pager.pageSize });
+  loadAssociatedApps();
+}
+
+watch(associatedOpen, open => { if (!open) drawerRequest++; });
 </script>
+
+<style scoped>
+.meta-search { width: min(100%, 300px); }
+.meta-count { color: #595959; }
+.meta-name { max-width: 100%; height: auto; padding-inline: 0; white-space: normal; text-align: start; }
+</style>

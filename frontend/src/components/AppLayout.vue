@@ -4,6 +4,7 @@
     <a-layout-sider
       v-model:collapsed="collapsed"
       collapsible
+      :trigger="null"
       breakpoint="lg"
       theme="dark"
       class="sidebar"
@@ -14,8 +15,9 @@
       </div>
       <div class="sidebar-menu-wrap">
         <a-menu
-          v-model:selectedKeys="selectedKeys"
-          v-model:openKeys="openKeys"
+          :selected-keys="selectedKeys"
+          :open-keys="openKeys"
+          @openChange="handleOpenChange"
           theme="dark"
           mode="inline"
           @click="handleMenuClick"
@@ -121,16 +123,19 @@
       <!-- 头部 -->
       <a-layout-header class="header">
         <div class="header-left">
-          <menu-unfold-outlined v-if="collapsed" @click="collapsed = !collapsed" class="trigger" />
-          <menu-fold-outlined v-else @click="collapsed = !collapsed" class="trigger" />
+          <button type="button" class="trigger" :aria-label="collapsed ? '展开菜单' : '收起菜单'"
+            :aria-expanded="!collapsed" @click="collapsed = !collapsed">
+            <menu-unfold-outlined v-if="collapsed" />
+            <menu-fold-outlined v-else />
+          </button>
           <span class="header-title">{{ currentTitle }}</span>
         </div>
         <div class="header-right">
-          <a-dropdown>
-            <span class="header-user">
+          <a-dropdown :trigger="['click']">
+            <button type="button" class="header-user" aria-haspopup="menu">
               <user-outlined /> {{ currentUser?.displayName || currentUser?.username || '管理员' }}
               <down-outlined class="header-user-arrow" />
-            </span>
+            </button>
             <template #overlay>
               <a-menu @click="handleUserMenu">
                 <a-menu-item key="profile">
@@ -150,7 +155,9 @@
 
       <!-- 内容 -->
       <a-layout-content class="content">
-        <router-view />
+        <router-view v-slot="{ Component, route: viewRoute }">
+          <component :is="Component" :key="viewRoute.name === 'AppEdit' ? viewRoute.path : undefined" />
+        </router-view>
       </a-layout-content>
 
       <!-- 底部 -->
@@ -163,7 +170,7 @@
 
 <script setup>
 import { adminUser as currentUser, endAdminSession, hasAdminPermission } from '../store/adminSession';
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import {
   DashboardOutlined,
@@ -186,14 +193,17 @@ import {
   RobotOutlined,
   CloudOutlined,
   CloudUploadOutlined,
-  BuildOutlined,
 } from '@ant-design/icons-vue';
 
 const router = useRouter();
 const route = useRoute();
 const collapsed = ref(false);
-const selectedKeys = ref(['dashboard']);
-const openKeys = ref([]);
+const expandedGroup = ref();
+const popupGroup = ref();
+const openKeys = computed(() => {
+  const group = collapsed.value ? popupGroup.value : expandedGroup.value;
+  return group ? [group] : [];
+});
 
 const currentTitle = computed(() => {
   const matched = route.matched[route.matched.length - 1];
@@ -223,8 +233,11 @@ const menuRouteMap = {
 };
 
 function handleMenuClick({ key }) {
-  selectedKeys.value = [key];
   const name = menuRouteMap[key];
+  if (name === route.name && key === 'dashboard') {
+    expandedGroup.value = undefined;
+    popupGroup.value = undefined;
+  }
   if (name) router.push({ name });
 }
 
@@ -235,31 +248,33 @@ function canSee(menuKey) {
 }
 const hasAnyVisible = (keys) => keys.some((k) => canSee(k));
 
-// 同步路由 → 菜单高亮 & 子菜单展开
-function syncMenuWithRoute() {
-  const name = route.name;
-  if (!name) return;
-  const entry = Object.entries(menuRouteMap).find(([, v]) => v === name);
-  if (entry) {
-    selectedKeys.value = [entry[0]];
-  } else if (name === 'Profile') {
-    selectedKeys.value = [];
-  }
-  const key = selectedKeys.value[0];
-  if (['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'].includes(key)) {
-    openKeys.value = ['data-management'];
-  } else if (['comments', 'sensitive-words'].includes(key)) {
-    openKeys.value = ['comment-management'];
-  } else if (['users', 'roles', 'user-logs', 'permissions', 'operations'].includes(key)) {
-    openKeys.value = ['user-management'];
-  } else if (['config-basic', 'config-ai', 'config-storage', 'config-backup'].includes(key)) {
-    openKeys.value = ['config'];
-  }
+const menuGroups = {
+  'data-management': ['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'],
+  'comment-management': ['comments', 'sensitive-words'],
+  'user-management': ['users', 'roles', 'user-logs', 'permissions', 'operations'],
+  config: ['config-basic', 'config-ai', 'config-storage', 'config-backup'],
+};
+const activeMenu = computed(() => route.meta.menuRoute || route.name);
+const selectedKeys = computed(() => {
+  const key = Object.keys(menuRouteMap).find((key) => menuRouteMap[key] === activeMenu.value);
+  return key && canSee(key) ? [key] : [];
+});
+
+function handleOpenChange(keys) {
+  const group = keys.find((key) => !openKeys.value.includes(key)) || keys[0];
+  if (collapsed.value) popupGroup.value = group;
+  else expandedGroup.value = group;
 }
 
-function handleLogout() {
-  endAdminSession();
-  router.push({ name: 'Login' });
+watch(() => route.path, () => {
+  const key = selectedKeys.value[0];
+  expandedGroup.value = Object.keys(menuGroups).find((group) => menuGroups[group].includes(key));
+  popupGroup.value = undefined;
+}, { immediate: true });
+
+async function handleLogout() {
+  const failure = await router.push({ name: 'Login' });
+  if (!failure) endAdminSession();
 }
 
 function handleUserMenu({ key }) {
@@ -267,14 +282,6 @@ function handleUserMenu({ key }) {
   else if (key === 'logout') handleLogout();
 }
 
-onMounted(() => {
-  syncMenuWithRoute();
-});
-
-// 路由变化时更新菜单
-watch(() => route.name, () => {
-  syncMenuWithRoute();
-});
 </script>
 
 <style scoped>
@@ -298,6 +305,7 @@ watch(() => route.name, () => {
   border-radius: 2px;
 }
 .main-area {
+  min-width: 0;
   overflow: visible;
 }
 .main-area :deep(.ant-layout-content) {
@@ -329,16 +337,25 @@ watch(() => route.name, () => {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
 }
 .header-left {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 16px;
 }
 .trigger {
+  flex: none;
+  border: 0;
+  padding: 4px;
+  background: transparent;
+  line-height: 1;
   font-size: 18px;
   cursor: pointer;
   color: #333;
 }
 .header-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 16px;
   font-weight: 500;
 }
@@ -348,6 +365,12 @@ watch(() => route.name, () => {
   gap: 16px;
 }
 .header-user {
+  max-width: min(44vw, 260px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
   font-size: 13px;
   color: #333;
   padding: 0 8px;

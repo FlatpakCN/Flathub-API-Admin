@@ -7,6 +7,7 @@ const pool = require('../config/database');
 const { buildAppDetail, recordAppView, getRankedAppSummaries } = require('../services/appService');
 const { success, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
+const { getPickSelections, getPickApplications, isPickVisible } = require('../services/appPickService');
 
 const LEGACY_BUILD_APP = "JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder'";
 
@@ -242,98 +243,71 @@ async function getCollection(req, res) {
       return fail(res, `无效的收藏集类型: ${type}`, 400, 400);
     }
 
-    // 自定义收藏集（domestic / recommended）：列表存在 collection_localized.app_ids，
-    // 由后台「收藏集 App 列表管理」维护
-    if (type === 'domestic' || type === 'recommended') {
-      const locResult = await pool.query(
-        'SELECT app_ids FROM collection_localized WHERE collection_type = $1',
-        [type]
-      );
-      const savedIds = locResult.rows[0] ? locResult.rows[0].app_ids : null;
-      const hasSavedList = Array.isArray(savedIds) && savedIds.length > 0;
+    const isCustomType = type === 'domestic' || type === 'recommended';
+    const [localized, cache] = await Promise.all([
+      pool.query('SELECT app_ids FROM collection_localized WHERE collection_type = $1', [type]),
+      isCustomType ? { rows: [] } : pool.query(
+        'SELECT raw_data FROM collection_cache WHERE collection_type = $1', [type]
+      ),
+    ]);
+    const savedIds = localized.rows[0]?.app_ids;
+    const raw = cache.rows[0]?.raw_data;
+    const originalItems = Array.isArray(raw) ? raw : (raw?.hits || raw?.apps || []);
 
-      // recommended 特例：后台还没维护过列表时，回退到管理员逐个标记的「推荐」应用
-      // （两处是同一份数据；后台保存列表之后即以列表为准）
-      if (type === 'recommended' && !hasSavedList) {
-        const recResult = await pool.query(`
-          SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
-                 NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
-                 l.name_zh, l.summary_zh, l.description_zh
-          FROM apps_localized l
-          JOIN apps_original o ON o.app_id = l.app_id
-          WHERE l.is_recommended = true
-            AND (l.is_hidden IS NULL OR l.is_hidden = false)
-            AND NOT (${LEGACY_BUILD_APP})
-          ORDER BY l.updated_at DESC, o.app_id ASC
-        `);
-        return success(res, recResult.rows.map((row) => ({
-          app_id: row.app_id,
-          name: row.name_zh || row.name_en || row.app_id,
-          summary: row.summary_zh || row.summary_en || '',
-          description: row.description_zh || row.description_en || '',
-          ...(row.local_logo ? { icon: row.local_logo } : {}),
-          _localized: true,
-        })));
-      }
-
-      if (!hasSavedList) {
-        return fail(res, '收藏集数据尚未同步', 404, 404);
-      }
-      // app_ids 为 JSONB，兜底成数组，避免脏数据导致 500
-      const allAppIds = savedIds;
-
-      // 与其它收藏集保持一致的分页（否则前端「加载更多」会重复拉到同一批）
-      const page = safePage(req.query.page);
-      const pageSize = safePageSize(req.query.pageSize, 20, 500);
-      const offset = (page - 1) * pageSize;
-      const appIds = allAppIds.slice(offset, offset + pageSize);
-
-      // 查询 apps_original 和 apps_localized 获取详情（隐藏应用跳过，与详情 API 404 语义一致）
-      const result = [];
-      for (const appId of appIds) {
-        const appResult = await pool.query(`
-          SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
-                 NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
-                 l.name_zh, l.summary_zh, l.description_zh
-          FROM apps_original o
-          LEFT JOIN apps_localized l ON o.app_id = l.app_id
-          WHERE o.app_id = $1
-            AND (l.is_hidden IS NULL OR l.is_hidden = false)
-            AND NOT (${LEGACY_BUILD_APP})
-        `, [appId]);
-        if (appResult.rows.length > 0) {
-          const row = appResult.rows[0];
-          result.push({
-            app_id: row.app_id,
-            name: row.name_zh || row.name_en || row.app_id,
-            summary: row.summary_zh || row.summary_en || '',
-            description: row.description_zh || row.description_en || '',
-            // 与其它收藏集一样注入本地图标，否则首页卡片没有图标
-            ...(row.local_logo ? { icon: row.local_logo } : {}),
-            _localized: true,
-          });
-        }
-        // 查不到（应用已下架或已被管理员隐藏）直接跳过：
-        // 兜底展示纯 app_id 没有意义，点进去同样是 404
-      }
-      return success(res, result);
+    if (type === 'recommended' && !Array.isArray(savedIds)) {
+      const recommendations = await pool.query(`
+        SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
+               NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
+               l.name_zh, l.summary_zh, l.description_zh
+        FROM apps_localized l
+        JOIN apps_original o ON o.app_id = l.app_id
+        WHERE l.is_recommended = true
+          AND (l.is_hidden IS NULL OR l.is_hidden = false)
+          AND NOT (${LEGACY_BUILD_APP})
+        ORDER BY l.updated_at DESC, o.app_id ASC
+      `);
+      return success(res, recommendations.rows.map((row) => ({
+        app_id: row.app_id,
+        name: row.name_zh || row.name_en || row.app_id,
+        summary: row.summary_zh || row.summary_en || '',
+        description: row.description_zh || row.description_en || '',
+        ...(row.local_logo ? { icon: row.local_logo } : {}),
+        _localized: true,
+      })));
     }
 
-    const result = await pool.query(
-      'SELECT raw_data, synced_at FROM collection_cache WHERE collection_type = $1',
-      [type]
-    );
-
-    if (result.rows.length === 0) {
+    if (raw == null && !Array.isArray(savedIds)) {
       return fail(res, '收藏集数据尚未同步', 404, 404);
     }
 
-    // 解析原始数据
-    const raw = result.rows[0].raw_data;
-    const collectionData = Array.isArray(raw) ? raw : (raw.hits || raw.apps || []);
+    let collectionData = originalItems;
+    if (Array.isArray(savedIds)) {
+      const originalById = new Map(originalItems.map(item => [item.app_id || item.id, item]));
+      const appsById = new Map();
+      for (let offset = 0; offset < savedIds.length; offset += 500) {
+        const batch = savedIds.slice(offset, offset + 500);
+        const { rows } = await pool.query(`
+          SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
+                 (COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
+          FROM apps_original o
+          LEFT JOIN apps_localized l ON o.app_id = l.app_id
+          WHERE o.app_id IN ($1)
+        `, [batch]);
+        for (const row of rows) appsById.set(row.app_id, row);
+      }
+      collectionData = savedIds.flatMap(id => {
+        const app = appsById.get(id);
+        if (app?.unavailable) return [];
+        if (originalById.has(id)) return [originalById.get(id)];
+        if (!app) return [];
+        return [{
+          app_id: id, name: app.name_en || id, summary: app.summary_en || '', description: app.description_en || '',
+        }];
+      });
+    }
 
     // 在分页前过滤下架应用，使列表与详情的可见性保持一致。
-    const allCollectionIds = collectionData
+    const allCollectionIds = Array.isArray(savedIds) ? [] : collectionData
       .map(item => item.app_id || item.id)
       .filter(Boolean);
     const hiddenSet = new Set();
@@ -357,8 +331,6 @@ async function getCollection(req, res) {
     // ===== 分页参数 =====
     const page = safePage(req.query.page);
     const pageSize = safePageSize(req.query.pageSize, 20, 500);
-    const total = visibleData.length;
-    const totalPages = Math.ceil(total / pageSize) || 1;
     const offset = (page - 1) * pageSize;
     const pageItems = visibleData.slice(offset, offset + pageSize);
 
@@ -434,9 +406,9 @@ async function getCollection(req, res) {
     let responseData;
     if (Array.isArray(raw)) {
       responseData = localizedData;
-    } else if (raw.hits) {
+    } else if (raw?.hits) {
       responseData = { ...raw, hits: localizedData };
-    } else if (raw.apps) {
+    } else if (raw?.apps) {
       responseData = { ...raw, apps: localizedData };
     } else {
       responseData = localizedData;
@@ -455,61 +427,31 @@ async function getCollection(req, res) {
  */
 async function getAppOfDay(req, res) {
   try {
-    const result = await pool.query(
-      'SELECT app_id, date_info, synced_at FROM app_picks WHERE pick_type = $1',
-      ['day']
-    );
-
-    if (result.rows.length === 0) {
+    const { day } = await getPickSelections();
+    if (!day.hasCache && !day.customIds) {
       return fail(res, 'App Pick 数据尚未同步', 404, 404);
     }
 
-    const row = result.rows[0];
-    const dateInfo = typeof row.date_info === 'string' ? JSON.parse(row.date_info) : row.date_info;
+    const { app_id: appId } = day.entries[0] || {};
+    const app = (await getPickApplications(appId ? [appId] : [])).get(appId);
+    if (!isPickVisible(app, day.customIds)) return fail(res, '应用不存在', 404, 404);
 
-    // 查询本地化数据
-    const appId = dateInfo.app_id || row.app_id;
-    let localized = null;
-    if (appId) {
-      const locResult = await pool.query(
-        `SELECT o.app_id, o.name_en, o.summary_en, o.description_en, o.metadata,
-                o.screenshots,
-                l.name_zh, l.summary_zh, l.description_zh, l.screenshots_zh,
-                (COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
-         FROM apps_original o
-         LEFT JOIN apps_localized l ON o.app_id = l.app_id
-         WHERE o.app_id = $1`,
-        [appId]
-      );
-      // 当日精选应用已被管理员隐藏：按"应用不存在"处理，避免精选可见但详情 404
-      if (locResult.rows.length > 0 && locResult.rows[0].unavailable) {
-        return fail(res, '应用不存在', 404, 404);
-      }
-      if (locResult.rows.length > 0) {
-        const loc = locResult.rows[0];
-        const meta = loc.metadata || {};
-
-        const localScreenshots = (meta._localScreenshots && Array.isArray(meta._localScreenshots))
-          ? meta._localScreenshots
-          : null;
-        const screenshotsZh = loc.screenshots_zh ? parseJson(loc.screenshots_zh) : null;
-
-        const finalScreenshots = buildFinalScreenshots(localScreenshots, screenshotsZh);
-
-        localized = {
-          name: loc.name_zh || loc.name_en,
-          summary: loc.summary_zh || loc.summary_en,
-          description: loc.description_zh || dateInfo.description,
-          icon: meta._localLogo || dateInfo.icon,
-          screenshots: finalScreenshots,
-        };
-      }
-    }
-
-    // 兼容 Flathub 原生格式，注入本地化字段
+    const info = day.customIds ? { app_id: appId } : day.dateInfo;
+    const metadata = app?.metadata || {};
+    const screenshots = buildFinalScreenshots(
+      metadata._localScreenshots || (day.customIds ? app?.screenshots : null),
+      parseJson(app?.screenshots_zh),
+    );
     const responseData = {
-      ...dateInfo,
-      ...(localized || {}),
+      ...info,
+      ...(appId ? { app_id: appId } : {}),
+      ...(app ? {
+        name: app.name_zh || app.name_en || info.name,
+        summary: app.summary_zh || app.summary_en || info.summary,
+        description: app.description_zh || (day.customIds ? app.description_en : info.description),
+        icon: metadata._localLogo || info.icon,
+        screenshots,
+      } : {}),
       _localized: true,
     };
 
@@ -526,82 +468,27 @@ async function getAppOfDay(req, res) {
  */
 async function getAppsOfWeek(req, res) {
   try {
-    const result = await pool.query(
-      'SELECT app_id, date_info, synced_at FROM app_picks WHERE pick_type = $1',
-      ['week']
-    );
-
-    if (result.rows.length === 0) {
+    const { week } = await getPickSelections();
+    if (!week.hasCache && !week.customIds) {
       return fail(res, 'App Pick 数据尚未同步', 404, 404);
     }
 
-    const row = result.rows[0];
-    const dateInfo = typeof row.date_info === 'string' ? JSON.parse(row.date_info) : row.date_info;
-
-    // 获取本地化自定义 app_ids（管理员设置的），否则用缓存的
-    const locResult = await pool.query(
-      'SELECT app_ids, title_zh, subtitle_zh, description_zh FROM app_picks_localized WHERE pick_type = $1',
-      ['week']
-    );
-    const loc = locResult.rows[0] || {};
-
-    let apps;
-    if (loc.app_ids && Array.isArray(loc.app_ids) && loc.app_ids.length > 0) {
-      // 管理员自定义了 app 列表
-      apps = loc.app_ids.map((id, idx) => ({
-        app_id: id,
-        position: idx + 1,
-        isFullscreen: false,
-      }));
-    } else {
-      // 使用 Flathub 缓存的原始 apps 列表
-      apps = Array.isArray(dateInfo?.apps) ? dateInfo.apps : [];
-    }
-
-    // 批量查询本地化信息
-    const appIds = apps.map(a => a.app_id).filter(Boolean);
-    let localizedMap = {};
-    const hiddenAppIds = new Set();
-    if (appIds.length > 0) {
-      const locAppResult = await pool.query(
-        `SELECT o.app_id, o.name_en, o.summary_en, o.metadata,
-                o.screenshots,
-                l.name_zh, l.summary_zh, l.screenshots_zh,
-                (COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
-         FROM apps_original o
-         LEFT JOIN apps_localized l ON o.app_id = l.app_id
-         WHERE o.app_id IN ($1)`,
-        [appIds]
-      );
-      for (const a of locAppResult.rows) {
-        if (a.unavailable) {
-          hiddenAppIds.add(a.app_id);
-          continue;
-        }
-        const meta = a.metadata || {};
-        const localScreenshots = (meta._localScreenshots && Array.isArray(meta._localScreenshots))
-          ? meta._localScreenshots
-          : null;
-        const screenshotsZh = a.screenshots_zh ? parseJson(a.screenshots_zh) : null;
-
-        const finalScreenshots = buildFinalScreenshots(localScreenshots, screenshotsZh);
-
-        localizedMap[a.app_id] = {
-          name: a.name_zh || a.name_en,
-          summary: a.summary_zh || a.summary_en,
-          icon: meta._localLogo,
-          screenshots: finalScreenshots,
+    const loc = week.settings;
+    const apps = await getPickApplications(week.entries.map(app => app.app_id));
+    const appsLocalized = week.entries
+      .filter(entry => isPickVisible(apps.get(entry.app_id), week.customIds))
+      .map(entry => {
+        const app = apps.get(entry.app_id);
+        if (!app) return entry;
+        const metadata = app.metadata || {};
+        return {
+          ...entry,
+          name: app.name_zh || app.name_en,
+          summary: app.summary_zh || app.summary_en,
+          icon: metadata._localLogo,
+          screenshots: buildFinalScreenshots(metadata._localScreenshots, parseJson(app.screenshots_zh)),
         };
-      }
-    }
-
-    // 注入本地化信息到每个 app（隐藏应用跳过，与详情 API 404 语义一致）
-    const appsLocalized = apps
-      .filter(app => !hiddenAppIds.has(app.app_id))
-      .map(app => ({
-        ...app,
-        ...(localizedMap[app.app_id] || {}),
-      }));
+      });
 
     const responseData = { apps: appsLocalized, _localized: true };
 

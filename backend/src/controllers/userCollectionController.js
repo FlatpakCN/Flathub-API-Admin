@@ -246,6 +246,37 @@ async function remove(req, res) {
   }
 }
 
+async function listVisibleMembers(collectionId) {
+  const { rows } = await pool.query(
+    `SELECT a.app_id, a.added_at,
+            COALESCE(l.name_zh, o.name_en, a.app_id) AS name,
+            COALESCE(l.summary_zh, o.summary_en, '') AS summary,
+            o.developer_name,
+            NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
+            NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null') AS origin,
+            COALESCE(l.is_hidden, false) AS is_hidden,
+            l.is_recommended
+     FROM user_collection_apps a
+     LEFT JOIN apps_original o ON o.app_id = a.app_id
+     LEFT JOIN apps_localized l ON l.app_id = a.app_id
+     WHERE a.collection_id = $1
+     ORDER BY a.added_at DESC`,
+    [collectionId]
+  );
+  // 已隐藏应用与自建应用直接跳过：与公共目录"列表不可见"的口径一致
+  return rows
+    .filter((row) => !row.is_hidden && row.origin !== 'builder')
+    .map((row) => ({
+      app_id: row.app_id,
+      name: row.name,
+      summary: row.summary,
+      developer_name: row.developer_name || '',
+      ...(row.local_logo ? { icon: row.local_logo } : {}),
+      ...(row.is_recommended ? { is_recommended: true } : {}),
+      addedAt: row.added_at,
+    }));
+}
+
 /** GET /api/v2/user/collections/:id/apps —— 应用集内应用（开放读取：游客可见，登录用户附带收藏状态） */
 async function listApps(req, res) {
   try {
@@ -266,34 +297,7 @@ async function listApps(req, res) {
       isFavorited = fav.rows.length > 0;
     }
 
-    const { rows } = await pool.query(
-      `SELECT a.app_id, a.added_at,
-              COALESCE(l.name_zh, o.name_en, a.app_id) AS name,
-              COALESCE(l.summary_zh, o.summary_en, '') AS summary,
-              o.developer_name,
-              NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS local_logo,
-              NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null') AS origin,
-              COALESCE(l.is_hidden, false) AS is_hidden,
-              l.is_recommended
-       FROM user_collection_apps a
-       LEFT JOIN apps_original o ON o.app_id = a.app_id
-       LEFT JOIN apps_localized l ON l.app_id = a.app_id
-       WHERE a.collection_id = $1
-       ORDER BY a.added_at DESC`,
-      [collection.id]
-    );
-    // 已隐藏应用与自建应用直接跳过：与公共目录"列表不可见"的口径一致
-    const list = rows
-      .filter((row) => !row.is_hidden && row.origin !== 'builder')
-      .map((row) => ({
-        app_id: row.app_id,
-        name: row.name,
-        summary: row.summary,
-        developer_name: row.developer_name || '',
-        ...(row.local_logo ? { icon: row.local_logo } : {}),
-        ...(row.is_recommended ? { is_recommended: true } : {}),
-        addedAt: row.added_at,
-      }));
+    const list = await listVisibleMembers(collection.id);
     return success(res, {
       collection: {
         id: collection.id,
@@ -548,6 +552,20 @@ async function adminList(req, res) {
   }
 }
 
+async function adminListApps(req, res) {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id || '')) return fail(res, '应用集不存在', 404, 404);
+    const { rows } = await pool.query('SELECT id FROM user_collections WHERE id = $1', [id]);
+    if (!rows.length) return fail(res, '应用集不存在', 404, 404);
+    const list = await listVisibleMembers(id);
+    return success(res, { list, total: list.length });
+  } catch (err) {
+    console.error('[UserCollection] adminListApps error:', err.message);
+    return fail(res, '获取应用集应用失败', 500, 500);
+  }
+}
+
 /** DELETE /api/admin/user-collections/:id —— 管理端：删除违规应用集（成员级联清理） */
 async function adminDelete(req, res) {
   try {
@@ -571,4 +589,4 @@ async function adminDelete(req, res) {
   }
 }
 
-module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminDelete, attachCollectionIcons };
+module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminListApps, adminDelete, attachCollectionIcons };

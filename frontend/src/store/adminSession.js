@@ -61,3 +61,11 @@ export async function refreshAdminSession(token) {
   refresh = { token, promise };
   return promise;
 }
+
+export function findAdminLanding(router) {
+  if (hasAdminPermission('dashboard:view')) return { name: 'Dashboard' };
+  const available = router.getRoutes().find(({ meta }) =>
+    meta.permission && !meta.hidden && hasAdminPermission(meta.permission)
+  );
+  return { name: available?.name || 'Profile' };
+}

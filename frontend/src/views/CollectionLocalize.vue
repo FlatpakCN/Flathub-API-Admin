@@ -1,477 +1,232 @@
 <template>
-  <div class="collection-localize">
-    <a-page-header title="收藏集 App 列表管理" sub-title="原数据（来自同步缓存）可隐藏/展示，本地化添加自定义 app" />
+  <a-card :bordered="false">
+    <a-tabs :active-key="activeType" @change="selectCollection">
+      <a-tab-pane v-for="collection in collectionTypes" :key="collection.key" :tab="collection.label" />
+    </a-tabs>
 
-    <a-card :bordered="false">
-      <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
-        <a-tab-pane
-          v-for="opt in collectionOptions"
-          :key="opt.value"
-          :tab="opt.label"
-        >
-          <a-spin v-if="tabData[opt.value]._loading" />
-          <template v-else-if="loadedTabs.has(opt.value)">
-            <!-- 状态标签 -->
-            <a-space style="margin-bottom: 12px">
-              <a-tag v-if="tabData[opt.value].synced_at" color="blue">
-                同步于 {{ new Date(tabData[opt.value].synced_at).toLocaleString() }}
-              </a-tag>
-              <a-tag v-else color="default">尚未同步</a-tag>
-              <a-tag v-if="tabData[opt.value]._customized" color="orange">已自定义</a-tag>
-              <span style="color: #999; font-size: 13px">
-                ({{ totalAppCount(tabData[opt.value]) }} 个 app)
-              </span>
-            </a-space>
+    <a-skeleton v-if="loading && !current" active />
+    <a-alert v-else-if="loadError" type="error" show-icon message="加载收藏集失败" :description="loadError">
+      <template #action><a-button size="small" @click="loadCollections">重试</a-button></template>
+    </a-alert>
+    <template v-else-if="current">
+      <div class="admin-toolbar">
+        <a-tag :color="current.app_ids ? 'blue' : undefined">{{ sourceLabel(current) }}</a-tag>
+        <span v-if="current.synced_at">同步于 {{ new Date(current.synced_at).toLocaleString() }}</span>
+        <span v-else-if="current.default_source === 'sync'">尚未同步</span>
+        <span>{{ visibleApps.length }} 个可展示应用</span>
+        <a-tag v-if="dirtyTypes.includes(activeType)" color="orange">有未保存更改</a-tag>
+      </div>
 
-            <!-- 原数据表格（仅当有缓存数据时显示） -->
-            <div v-if="tabData[opt.value].cache_apps?.length > 0" style="margin-bottom: 16px">
-              <h4 style="margin-bottom: 8px">
-                原数据
-                <span style="font-weight: normal; font-size: 13px; color: #999">
-                  — 来自同步缓存（{{ tabData[opt.value]._cacheApps?.filter(a => a._visible).length || 0 }}/{{ tabData[opt.value]._cacheApps?.length || 0 }}）
-                </span>
-              </h4>
-              <a-input
-                v-model:value="tabData[opt.value]._cacheFilter"
-                placeholder="搜索原数据 (App ID / 名称 / 简介)..."
-                allow-clear
-                style="margin-bottom: 8px; width: 400px"
-              />
-              <a-table
-                :dataSource="filterApps(tabData[opt.value]._cacheApps, tabData[opt.value]._cacheFilter)"
-                :columns="cacheColumns"
-                rowKey="app_id"
-                size="small"
-                :pagination="cacheTablePagination"
-                :scroll="{ y: 400 }"
-                :locale="{ emptyText: '暂无同步数据' }"
-                @change="(pag) => onCachePageChange(opt.value, pag)"
-              >
-                <template #bodyCell="{ column, record, index }">
-                  <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-                  <template v-if="column.key === 'name'">{{ record.name_zh || record.name_en }}</template>
-                  <template v-if="column.key === 'summary'">{{ record.summary_zh || record.summary_en }}</template>
-                  <template v-if="column.key === 'visible'">
-                    <a-switch
-                      :checked="record._visible"
-                      size="small"
-                      @change="(val) => toggleCacheApp(opt.value, record, val)"
-                    />
-                  </template>
-                  <template v-if="column.key === 'actions'">
-                    <a-space>
-                      <a-button size="small" :disabled="realIndexOf(tabData[opt.value]._cacheApps, record) === 0" @click="moveCacheApp(opt.value, record, -1)">
-                        <arrow-up-outlined />
-                      </a-button>
-                      <a-button size="small" :disabled="realIndexOf(tabData[opt.value]._cacheApps, record) === tabData[opt.value]._cacheApps.length - 1" @click="moveCacheApp(opt.value, record, 1)">
-                        <arrow-down-outlined />
-                      </a-button>
-                    </a-space>
-                  </template>
-                </template>
-              </a-table>
+      <div class="admin-toolbar">
+        <AppPicker v-if="canEdit && canSearch" :key="activeType" :exclude="draftApps.map(app => app.app_id)"
+          :disabled="saving" placeholder="搜索并添加应用" @select="addApp" />
+        <a-select v-if="canEdit && omittedOptions.length" :value="undefined" :options="omittedOptions"
+          :disabled="saving" aria-label="添加默认名单中的应用" placeholder="添加默认名单中的应用"
+          class="default-app-picker" @select="restoreApp" />
+        <a-button @click="previewOpen = true">预览名单</a-button>
+      </div>
+
+      <a-list item-layout="horizontal" :data-source="pageApps" row-key="app_id" :locale="{ emptyText: '当前名单为空' }">
+        <template #header><strong>{{ dirtyTypes.includes(activeType) ? '待保存顺序' : '前台展示顺序' }}</strong></template>
+        <template #renderItem="{ item, index }">
+          <a-list-item class="admin-ordered-row">
+            <span class="admin-position">{{ (currentPage - 1) * pageSize + index + 1 }}</span>
+            <div class="admin-app-name">
+              <strong>{{ item.name_zh || item.name_en || item.app_id }}</strong>
+              <span class="admin-app-id">{{ item.app_id }}</span>
             </div>
-
-            <!-- 本地化表格 -->
-            <div>
-              <h4 style="margin-bottom: 8px">
-                本地化
-                <span style="font-weight: normal; font-size: 13px; color: #999">
-                  — 自定义添加（{{ tabData[opt.value]._customApps?.length || 0 }} 个）
-                </span>
-              </h4>
-
-              <a-space style="margin-bottom: 12px">
-                <a-select
-                  v-model:value="tabData[opt.value]._searchKeyword"
-                  show-search
-                  :filter-option="false"
-                  :loading="tabData[opt.value]._searching"
-                  :not-found-content="undefined"
-                  :options="tabData[opt.value]._searchResults?.map(r => ({ value: r.app_id, label: `${r.app_id} — ${r.name_zh || r.name_en}` })) || []"
-                  placeholder="搜索应用并直接选择添加..."
-                  style="width: 400px"
-                  @search="(val) => handleSearch(opt.value, val)"
-                  @change="(val) => handleAddCustomApp(opt.value, val)"
-                />
-                <a-button
-                  v-if="tabData[opt.value]._customized"
-                  size="small"
-                  @click="loadFromCache(opt.value)"
-                >
-                  重置为缓存
-                </a-button>
-              </a-space>
-
-              <a-input
-                v-model:value="tabData[opt.value]._customFilter"
-                placeholder="搜索本地化 (App ID / 名称 / 简介)..."
-                allow-clear
-                style="margin-bottom: 8px; width: 400px"
-              />
-              <a-table
-                :dataSource="filterApps(tabData[opt.value]._customApps, tabData[opt.value]._customFilter)"
-                :columns="customColumns"
-                rowKey="app_id"
-                size="small"
-                :pagination="customTablePagination"
-                :scroll="{ y: 400 }"
-                :locale="{ emptyText: '暂无自定义 app，在上方搜索添加' }"
-                @change="(pag) => onCustomPageChange(opt.value, pag)"
-              >
-                <template #bodyCell="{ column, record, index }">
-                  <template v-if="column.key === 'index'">{{ index + 1 }}</template>
-                  <template v-if="column.key === 'name'">{{ record.name_zh || record.name_en }}</template>
-                  <template v-if="column.key === 'summary'">{{ record.summary_zh || record.summary_en }}</template>
-                  <template v-if="column.key === 'actions'">
-                    <a-space>
-                      <a-button size="small" :disabled="realIndexOf(tabData[opt.value]._customApps, record) === 0" @click="moveCustomApp(opt.value, record, -1)">
-                        <arrow-up-outlined />
-                      </a-button>
-                      <a-button size="small" :disabled="realIndexOf(tabData[opt.value]._customApps, record) === tabData[opt.value]._customApps.length - 1" @click="moveCustomApp(opt.value, record, 1)">
-                        <arrow-down-outlined />
-                      </a-button>
-                      <a-popconfirm title="确定移除此应用？" @confirm="removeCustomApp(opt.value, record)">
-                        <a-button size="small" danger>
-                          <delete-outlined />
-                        </a-button>
-                      </a-popconfirm>
-                    </a-space>
-                  </template>
-                </template>
-              </a-table>
+            <div class="admin-row-meta">
+              <a-tag>{{ defaultIds.has(item.app_id) ? defaultLabel(current.default_source) : '手动添加' }}</a-tag>
+              <a-tag v-if="item.unavailable" color="red">前台不可用</a-tag>
             </div>
+            <div v-if="canEdit" class="admin-row-actions">
+              <a-button size="small" :disabled="saving || item.app_id === draftApps[0]?.app_id" aria-label="上移" @click="moveApp(item, -1)">上移</a-button>
+              <a-button size="small" :disabled="saving || item.app_id === draftApps.at(-1)?.app_id" aria-label="下移" @click="moveApp(item, 1)">下移</a-button>
+              <a-button size="small" type="link" :disabled="saving" @click="removeApp(item)">移出</a-button>
+            </div>
+          </a-list-item>
+        </template>
+      </a-list>
 
-            <a-button
-              type="primary"
-              @click="() => handleSave(opt.value)"
-              :loading="saving"
-              style="margin-top: 16px"
-            >
-              保存{{ opt.label }}
-            </a-button>
-          </template>
-        </a-tab-pane>
-      </a-tabs>
-    </a-card>
-  </div>
+      <div class="admin-toolbar admin-list-footer">
+        <a-pagination v-if="draftApps.length > pageSize" :current="currentPage" :total="draftApps.length"
+          :page-size="pageSize" :show-size-changer="false" size="small" @change="setPage" />
+        <template v-if="canEdit">
+          <a-button v-if="draftIsCustom" :disabled="saving" @click="restoreDefaults">恢复默认名单</a-button>
+          <a-button v-if="dirtyTypes.includes(activeType)" :disabled="saving" @click="discardCurrent">撤销修改</a-button>
+          <a-button type="primary" :loading="saving" :disabled="!dirtyTypes.includes(activeType)" @click="save">保存收藏集</a-button>
+        </template>
+      </div>
+    </template>
+
+    <a-modal v-model:open="previewOpen" title="前台名单预览" :footer="null">
+      <a-empty v-if="!visibleApps.length" description="当前没有可展示的应用" />
+      <ol v-else class="admin-preview-list">
+        <li v-for="app in visibleApps" :key="app.app_id">
+          {{ app.name_zh || app.name_en || app.app_id }}
+          <span class="admin-app-id">{{ app.app_id }}</span>
+        </li>
+      </ol>
+    </a-modal>
+  </a-card>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
-import { useRouter, useRoute } from 'vue-router';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { message } from 'ant-design-vue';
-import { ArrowUpOutlined, ArrowDownOutlined, DeleteOutlined } from '@ant-design/icons-vue';
+import AppPicker from '../components/AppPicker.vue';
+import { useUnsavedChanges } from '../composables/useUnsavedChanges';
+import { hasAdminPermission } from '../store/adminSession';
 import admin from '../api/admin';
 
-const router = useRouter();
+const collectionTypes = [
+  { key: 'popular', label: '热门应用' },
+  { key: 'trending', label: '趋势应用' },
+  { key: 'recently-added', label: '最新应用' },
+  { key: 'recently-updated', label: '最近更新' },
+  { key: 'mobile', label: '手机应用' },
+  { key: 'domestic', label: '国产应用' },
+  { key: 'recommended', label: '推荐应用' },
+];
 const route = useRoute();
-
-// Tab 和分页参数
-const activeTab = ref('popular');
-const loadedTabs = reactive(new Set());
+const router = useRouter();
+const pageSize = 20;
+const savedCollections = ref({});
+const drafts = reactive({});
+const pages = reactive({});
+const loading = ref(false);
+const loadError = ref('');
 const saving = ref(false);
-
-const cachePage = ref(Number(route.query.cachePage) || 1);
-const customPage = ref(Number(route.query.customPage) || 1);
-const cacheTablePagination = computed(() => ({
-  current: cachePage.value,
-  pageSize: 20,
-  showSizeChanger: false,
-  showTotal: (total) => `共 ${total} 条`,
-}));
-const customTablePagination = computed(() => ({
-  current: customPage.value,
-  pageSize: 20,
-  showSizeChanger: false,
-  showTotal: (total) => `共 ${total} 条`,
-}));
-
-const collectionOptions = [
-  { value: 'popular', label: '热门应用 (Popular)' },
-  { value: 'trending', label: '趋势应用 (Trending)' },
-  { value: 'recently-added', label: '最新应用 (Recently Added)' },
-  { value: 'recently-updated', label: '最近更新 (Recently Updated)' },
-  { value: 'mobile', label: '手机应用 (Mobile)' },
-  { value: 'domestic', label: '国产应用' },
-  { value: 'recommended', label: '推荐应用' },
-];
-
-function initCollectionData() {
-  return {
-    apps: [],
-    cache_apps: [],
-    _cacheApps: [],
-    _customApps: [],
-    _searchKeyword: '',
-    _searchResults: [],
-    _searching: false,
-    _customized: false,
-    synced_at: null,
-    _loading: false,
-    _cacheFilter: '',
-    _customFilter: '',
-  };
-}
-
-const tabData = reactive({
-  popular: initCollectionData(),
-  trending: initCollectionData(),
-  'recently-added': initCollectionData(),
-  'recently-updated': initCollectionData(),
-  mobile: initCollectionData(),
-  domestic: initCollectionData(),
-  recommended: initCollectionData(),
+const previewOpen = ref(false);
+const canEdit = computed(() => hasAdminPermission('collection:edit'));
+const canSearch = computed(() => hasAdminPermission('app:list'));
+const activeType = computed(() => collectionTypes.some(({ key }) => key === route.query.tab) ? route.query.tab : 'popular');
+const current = computed(() => savedCollections.value[activeType.value]);
+const draft = computed(() => drafts[activeType.value]);
+const draftApps = computed(() => draft.value?.apps || current.value?.apps || []);
+const draftIsCustom = computed(() => draft.value ? draft.value.custom : Array.isArray(current.value?.app_ids));
+const visibleApps = computed(() => draftApps.value.filter(app => !app.unavailable));
+const defaultIds = computed(() => new Set(current.value?.cache_apps.map(app => app.app_id)));
+const omittedOptions = computed(() => {
+  const displayed = new Set(draftApps.value.map(app => app.app_id));
+  return (current.value?.cache_apps || []).filter(app => !displayed.has(app.app_id)).map(app => ({
+    value: app.app_id, label: app.name_zh || app.name_en || app.app_id,
+  }));
 });
+const initialPage = parseInt(route.query.page, 10) || parseInt(route.query.cachePage, 10) ||
+  parseInt(route.query.customPage, 10) || 1;
+pages[activeType.value] = initialPage;
+const currentPage = computed(() => Math.max(1, Math.min(
+  pages[activeType.value] || 1, Math.ceil(draftApps.value.length / pageSize)
+)));
+const pageApps = computed(() => draftApps.value.slice((currentPage.value - 1) * pageSize, currentPage.value * pageSize));
+const dirtyTypes = computed(() => Object.keys(drafts).filter(type => {
+  const saved = savedCollections.value[type]?.app_ids ?? null;
+  const pending = drafts[type].custom ? drafts[type].apps.map(app => app.app_id) : null;
+  return JSON.stringify(saved) !== JSON.stringify(pending);
+}));
+const dirty = computed(() => dirtyTypes.value.length > 0 || saving.value);
 
-const cacheColumns = [
-  { title: '#', dataIndex: 'index', key: 'index', width: 50 },
-  { title: 'App ID', dataIndex: 'app_id', key: 'app_id', width: 180 },
-  { title: '名称', key: 'name', ellipsis: true },
-  { title: '简介', key: 'summary', ellipsis: true },
-  { title: '显示', dataIndex: 'visible', key: 'visible', width: 70 },
-  { title: '排序', dataIndex: 'actions', key: 'actions', width: 110 },
-];
+useUnsavedChanges(dirty);
 
-const customColumns = [
-  { title: '#', dataIndex: 'index', key: 'index', width: 50 },
-  { title: 'App ID', dataIndex: 'app_id', key: 'app_id', width: 180 },
-  { title: '名称', key: 'name', ellipsis: true },
-  { title: '简介', key: 'summary', ellipsis: true },
-  { title: '排序', dataIndex: 'actions', key: 'actions', width: 160 },
-];
-
-function totalAppCount(item) {
-  const visibleCache = item._cacheApps?.filter(a => a._visible).length || 0;
-  const custom = item._customApps?.length || 0;
-  return visibleCache + custom;
+function defaultLabel(source) {
+  return source === 'recommendations' ? '应用推荐标记' : source === 'none' ? '无默认名单' : '同步名单';
 }
 
-function filterApps(apps, keyword) {
-  if (!keyword) return apps;
-  const kw = keyword.toLowerCase();
-  return apps.filter(a =>
-    (a.app_id && a.app_id.toLowerCase().includes(kw)) ||
-    (a.name_zh && a.name_zh.toLowerCase().includes(kw)) ||
-    (a.name_en && a.name_en.toLowerCase().includes(kw)) ||
-    (a.summary_zh && a.summary_zh.toLowerCase().includes(kw)) ||
-    (a.summary_en && a.summary_en.toLowerCase().includes(kw))
-  );
+function sourceLabel(collection) {
+  return Array.isArray(collection.app_ids) ? '当前生效：手动名单' : '当前生效：' + defaultLabel(collection.default_source);
 }
 
-async function loadTab(type) {
-  const item = tabData[type];
-  if (loadedTabs.has(type) || item._loading) return;
-  item._loading = true;
+async function loadCollections() {
+  if (loading.value) return;
+  loading.value = true;
+  loadError.value = '';
   try {
-    const res = await admin.getCollectionLocalized();
-    if (res?.data) {
-      const data = res.data.find(d => d.collection_type === type);
-      if (data) {
-        const cacheAppIds = new Set((data.cache_apps || []).map(a => a.app_id));
-        item.apps = data.apps || [];
-        item.cache_apps = data.cache_apps || [];
-        item._cacheApps = (data.cache_apps || []).map(a => ({
-          ...a,
-          _visible: !data.app_ids || data.app_ids.includes(a.app_id),
-        }));
-        item._customApps = data.app_ids
-          ? (data.apps || []).filter(a => !cacheAppIds.has(a.app_id))
-          : [];
-        item.synced_at = data.synced_at;
-        item._customized = !!(data.app_ids && Array.isArray(data.app_ids) && data.app_ids.length > 0);
-      }
-      loadedTabs.add(type);
-    }
-  } catch (err) {
-    message.error('加载数据失败: ' + err.message);
+    const { data } = await admin.getCollectionLocalized();
+    savedCollections.value = Object.fromEntries(data.map(collection => [collection.collection_type, collection]));
+  } catch (error) {
+    loadError.value = error.message;
   } finally {
-    item._loading = false;
+    loading.value = false;
   }
 }
 
-function onTabChange(key) {
-  activeTab.value = key;
-  cachePage.value = 1;
-  customPage.value = 1;
-  syncParamsToUrl();
-  loadTab(key);
+function selectCollection(type) {
+  previewOpen.value = false;
+  syncLocation(type, pages[type] || 1);
 }
 
-// 重置为缓存默认列表
-function loadFromCache(type) {
-  const item = tabData[type];
-  item._cacheApps = (item.cache_apps || []).map(a => ({ ...a, _visible: true }));
-  item._customApps = [];
-  item._customized = false;
-  message.info('已重置为缓存默认列表，保存后生效');
+function syncLocation(type, page) {
+  router.replace({ query: {
+    ...(type === 'popular' ? {} : { tab: type }),
+    ...(page > 1 ? { page } : {}),
+  } });
 }
 
-// 表格 #bodyCell 的 index 是「过滤 + 分页后」的下标，直接用它操作全量数组会改错行；
-// 统一按 record.app_id 在全量数组中定位真实下标
-function realIndexOf(list, record) {
-  return (list || []).findIndex(a => a.app_id === record?.app_id);
+function setPage(page) {
+  pages[activeType.value] = page;
+  syncLocation(activeType.value, page);
 }
 
-// 原数据：显示/隐藏切换
-function toggleCacheApp(type, record, visible) {
-  const idx = realIndexOf(tabData[type]._cacheApps, record);
-  if (idx === -1) return;
-  tabData[type]._cacheApps[idx]._visible = visible;
-  tabData[type]._customized = true;
+function setManual(apps) {
+  drafts[activeType.value] = { custom: true, apps };
 }
 
-// 原数据：移动排序
-function moveCacheApp(type, record, delta) {
-  const item = tabData[type]._cacheApps;
-  const index = realIndexOf(item, record);
-  if (index === -1) return;
-  const newIndex = index + delta;
-  if (newIndex < 0 || newIndex >= item.length) return;
-  const temp = item[index];
-  item[index] = item[newIndex];
-  item[newIndex] = temp;
-  tabData[type]._customized = true;
+function addApp(app) {
+  setManual([...draftApps.value, app]);
+  setPage(Math.ceil(draftApps.value.length / pageSize));
 }
 
-// 防抖搜索
-const searchTimers = {};
-async function handleSearch(type, keyword) {
-  const item = tabData[type];
-  if (!keyword || keyword.length < 1) {
-    item._searchResults = [];
-    return;
-  }
-  item._searching = true;
-  if (searchTimers[type]) clearTimeout(searchTimers[type]);
-  searchTimers[type] = setTimeout(async () => {
-    try {
-      const res = await admin.listApps({ keyword, pageSize: 20 });
-      const list = res?.data?.list || [];
-      const existingIds = new Set([
-        ...(item._cacheApps || []).map(a => a.app_id),
-        ...(item._customApps || []).map(a => a.app_id),
-      ]);
-      item._searchResults = list.filter(a => !existingIds.has(a.app_id));
-    } catch (err) {
-      console.log('搜索失败:', err.message);
-    } finally {
-      item._searching = false;
-    }
-  }, 300);
+function restoreApp(id) {
+  const app = current.value.cache_apps.find(app => app.app_id === id);
+  if (app) addApp(app);
 }
 
-// 本地化：添加自定义 app
-function handleAddCustomApp(type, appId) {
-  const item = tabData[type];
-  if (!appId) return;
-  if (item._customApps.some(a => a.app_id === appId)) {
-    message.warning('该应用已在本地化列表中');
-    return;
-  }
-  const found = item._searchResults?.find(r => r.app_id === appId);
-  item._customApps.push({
-    app_id: appId,
-    name_en: found?.name_en || '',
-    name_zh: found?.name_zh || '',
-    summary_en: found?.summary_en || '',
-    summary_zh: found?.summary_zh || '',
-  });
-  item._searchKeyword = '';
-  item._searchResults = [];
-  item._customized = true;
+function moveApp(app, offset) {
+  const apps = [...draftApps.value];
+  const from = apps.findIndex(item => item.app_id === app.app_id);
+  const to = from + offset;
+  if (from < 0 || to < 0 || to >= apps.length) return;
+  [apps[from], apps[to]] = [apps[to], apps[from]];
+  setManual(apps);
+  setPage(Math.floor(to / pageSize) + 1);
 }
 
-// 本地化：移除
-function removeCustomApp(type, record) {
-  const idx = realIndexOf(tabData[type]._customApps, record);
-  if (idx === -1) return;
-  tabData[type]._customApps.splice(idx, 1);
-  tabData[type]._customized = true;
+function removeApp(app) {
+  setManual(draftApps.value.filter(item => item.app_id !== app.app_id));
 }
 
-// 本地化：移动排序
-function moveCustomApp(type, record, delta) {
-  const item = tabData[type]._customApps;
-  const index = realIndexOf(item, record);
-  if (index === -1) return;
-  const newIndex = index + delta;
-  if (newIndex < 0 || newIndex >= item.length) return;
-  const temp = item[index];
-  item[index] = item[newIndex];
-  item[newIndex] = temp;
-  tabData[type]._customized = true;
+function restoreDefaults() {
+  drafts[activeType.value] = { custom: false, apps: [...current.value.cache_apps] };
+  setPage(1);
 }
 
-async function handleSave(type) {
+function discardCurrent() {
+  delete drafts[activeType.value];
+}
+
+async function save() {
+  const type = activeType.value;
+  if (saving.value || !canEdit.value || !dirtyTypes.value.includes(type)) return;
+  const { custom, apps } = drafts[type];
+  const ids = custom ? apps.map(app => app.app_id) : null;
   saving.value = true;
   try {
-    const item = tabData[type];
-    const allAppIds = [
-      ...item._cacheApps.filter(a => a._visible).map(a => a.app_id),
-      ...item._customApps.map(a => a.app_id),
-    ];
-
-    // 判断是否与缓存默认一致（逐位比较：仅调整顺序也算自定义，否则重排会被静默丢弃）
-    const cacheIds = (item.cache_apps || []).map(a => a.app_id);
-    const isDefault = item._customApps.length === 0
-      && allAppIds.length === cacheIds.length
-      && allAppIds.every((id, i) => id === cacheIds[i]);
-
-    const saveItem = {
-      collection_type: type,
-      name_zh: null,
-      description_zh: null,
-      app_ids: isDefault ? null : allAppIds,
-    };
-
-    await admin.updateCollectionLocalized([saveItem]);
-    message.success(`「${collectionOptions.find(o => o.value === type)?.label || type}」保存成功`);
-
-    // 重新加载当前 tab
-    loadedTabs.delete(type);
-    await loadTab(type);
-  } catch (err) {
-    message.error('保存失败: ' + err.message);
+    await admin.updateCollectionLocalized([{ collection_type: type, app_ids: ids }]);
+    savedCollections.value[type] = { ...savedCollections.value[type], app_ids: ids, apps };
+    delete drafts[type];
+    message.success('收藏集已保存');
+  } catch (error) {
+    message.error(error.message || '保存收藏集失败');
   } finally {
     saving.value = false;
   }
 }
 
-// URL 参数同步
-function syncParamsToUrl() {
-  const query = {};
-  if (activeTab.value !== 'popular') query.tab = activeTab.value;
-  if (cachePage.value > 1) query.cachePage = cachePage.value;
-  if (customPage.value > 1) query.customPage = customPage.value;
-  router.replace({ query });
-}
-
-function readParamsFromUrl() {
-  const q = route.query;
-  if (q.tab) activeTab.value = q.tab;
-  if (q.cachePage) cachePage.value = Number(q.cachePage);
-  if (q.customPage) customPage.value = Number(q.customPage);
-}
-
-function onCachePageChange(type, pagination) {
-  cachePage.value = pagination.current;
-  syncParamsToUrl();
-}
-
-function onCustomPageChange(type, pagination) {
-  customPage.value = pagination.current;
-  syncParamsToUrl();
-}
-
-onMounted(() => {
-  readParamsFromUrl();
-  loadTab(activeTab.value);
-});
+onMounted(loadCollections);
 </script>
 
 <style scoped>
-.collection-localize {
-  padding: 24px;
-}
+.default-app-picker { width: min(100%, 240px); }
 </style>

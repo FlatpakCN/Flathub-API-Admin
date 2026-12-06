@@ -5,6 +5,7 @@
 const { createHmac } = require('node:crypto');
 const pool = require('../config/database');
 const config = require('../config');
+const { getPickSelections, getPickApplications, isPickVisible } = require('./appPickService');
 
 /**
  * 构建对外响应的应用详情
@@ -261,12 +262,9 @@ async function getAppList(params) {
     values.push(`%${keyword}%`);
     idx++;
   }
-  if (localized === 'yes') {
-    // 外层括号必须保留：该条件含 OR，与其他条件 AND 拼接时优先级会出错
-    where.push(`((l.name_zh IS NOT NULL AND l.name_zh != '') OR (l.summary_zh IS NOT NULL AND l.summary_zh != '') OR (l.description_zh IS NOT NULL AND l.description_zh != ''))`);
-  } else if (localized === 'no') {
-    where.push(`((l.name_zh IS NULL OR l.name_zh = '') AND (l.summary_zh IS NULL OR l.summary_zh = '') AND (l.description_zh IS NULL OR l.description_zh = ''))`);
-  }
+  const localizedExpression = `(COALESCE(l.name_zh, '') <> '' OR COALESCE(l.summary_zh, '') <> '' OR COALESCE(l.description_zh, '') <> '')`;
+  if (localized === 'yes') where.push(localizedExpression);
+  else if (localized === 'no') where.push(`NOT ${localizedExpression}`);
   if (nameLocalized === 'yes') {
     where.push(`l.name_zh IS NOT NULL AND l.name_zh != ''`);
   } else if (nameLocalized === 'no') {
@@ -282,7 +280,9 @@ async function getAppList(params) {
   } else if (hidden === 'no') {
     where.push(`(l.is_hidden IS NULL OR l.is_hidden = false)`);
   }
-  if (dataFilter === 'logo') {
+  if (dataFilter === 'public') {
+    where.push(`COALESCE(l.is_hidden, false) = false AND NOT (JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder')`);
+  } else if (dataFilter === 'logo') {
     where.push(`NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') IS NOT NULL AND NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') != ''`);
   } else if (dataFilter === 'screenshot') {
     where.push(`JSON_TYPE(JSON_EXTRACT(o.metadata, '$._localScreenshots')) = 'ARRAY' AND JSON_LENGTH(JSON_EXTRACT(o.metadata, '$._localScreenshots')) > 0`);
@@ -340,6 +340,7 @@ async function getAppList(params) {
       l.summary_zh,
       l.is_recommended,
       l.is_hidden,
+      ${localizedExpression} AS is_localized,
       l.updated_at AS localized_updated_at
     FROM apps_original o
     LEFT JOIN apps_localized l ON o.app_id = l.app_id
@@ -390,51 +391,19 @@ async function getDashboardStats() {
     collectionCounts[row.collection_type] = { count, synced_at: row.synced_at };
   }
 
-  // 今日精选应用
-  let todayPick = null;
-  const pickResult = await pool.query(
-    `SELECT p.app_id, p.date_info,
-            COALESCE(l.name_zh, o.name_en, p.app_id) AS app_name
-     FROM app_picks p
-     LEFT JOIN apps_original o ON o.app_id = p.app_id
-     LEFT JOIN apps_localized l ON l.app_id = p.app_id
-     WHERE p.pick_type = 'day'
-     LIMIT 1`
-  );
-  if (pickResult.rows.length > 0) {
-    todayPick = {
-      app_id: pickResult.rows[0].app_id,
-      app_name: pickResult.rows[0].app_name,
-    };
-  }
-
-  // 本周精选
-  let weekPicks = [];
-  const weekResult = await pool.query(
-    `SELECT p.app_id, p.date_info
-     FROM app_picks p
-     WHERE p.pick_type = 'week'
-     LIMIT 1`
-  );
-  if (weekResult.rows.length > 0) {
-    const dateInfo = weekResult.rows[0].date_info;
-    // date_info 是 { apps: [{ app_id: '...', position: N, isFullscreen: bool }, ...] }
-    if (dateInfo && Array.isArray(dateInfo.apps)) {
-      for (const app of dateInfo.apps) {
-        const nameResult = await pool.query(
-          `SELECT COALESCE(l.name_zh, o.name_en, $1) AS app_name
-           FROM apps_original o
-           LEFT JOIN apps_localized l ON l.app_id = o.app_id
-           WHERE o.app_id = $1`,
-          [app.app_id]
-        );
-        weekPicks.push({
-          app_id: app.app_id,
-          app_name: nameResult.rows.length > 0 ? nameResult.rows[0].app_name : app.app_id,
-        });
-      }
-    }
-  }
+  const { day, week } = await getPickSelections();
+  const pickIds = [...new Set([...day.entries, ...week.entries].map(app => app.app_id))];
+  const pickApps = await getPickApplications(pickIds);
+  const summarizePicks = (pick) => pick.entries.flatMap(entry => {
+    const app = pickApps.get(entry.app_id);
+    if (!isPickVisible(app, pick.customIds)) return [];
+    return [{
+      app_id: entry.app_id,
+      app_name: app?.name_zh || app?.name_en || entry.name || entry.app_id,
+    }];
+  });
+  const todayPick = summarizePicks(day)[0] || null;
+  const weekPicks = summarizePicks(week);
 
   // 评论统计（总数 / 可见 / 已隐藏 / 置顶 / 今日新增）
   const commentStats = await pool.query(`

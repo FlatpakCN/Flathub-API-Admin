@@ -2,24 +2,30 @@
   <div class="app-edit">
     <a-card :bordered="false">
       <template #title>
-        <a-space>
-          <a-button @click="goBack" type="text">
+        <a-space wrap>
+          <a-button @click="goBack" aria-label="返回应用列表" type="text">
             <arrow-left-outlined />
           </a-button>
-          <span>编辑 - {{ appId }}</span>
+          <span>{{ canEdit ? '编辑' : '详情' }} · {{ appId }}</span>
+          <a-tag v-if="dirty" color="orange">未保存</a-tag>
         </a-space>
       </template>
 
-      <a-spin :spinning="loading">
+      <a-skeleton v-if="loading" active />
+      <a-alert v-else-if="loadError" type="error" show-icon message="加载应用详情失败" :description="loadError">
+        <template #action><a-button size="small" @click="loadApp">重试</a-button></template>
+      </a-alert>
+      <template v-else>
         <a-row :gutter="24">
           <!-- 左边：编辑区 -->
           <a-col :xs="24" :lg="14">
-            <a-form :model="form" layout="vertical">
+            <a-form :model="form" layout="vertical" :disabled="!canEdit || busy">
               <!-- LOGO 显示区 -->
-              <div style="display: flex; gap: 24px; align-items: flex-start; margin-bottom: 16px; padding: 12px; background: #fafafa; border-radius: 8px; border: 1px solid #f0f0f0;">
+              <div class="logo-panel">
                 <!-- 自定义 LOGO（picture-card 上传样式） -->
-                <div style="text-align: center;">
+                <div v-if="canEdit || customLogoUrl" style="text-align: center;">
                   <a-upload
+                    :disabled="!canEdit || busy"
                     name="logo"
                     list-type="picture-card"
                     :show-upload-list="false"
@@ -106,6 +112,8 @@
                       @click="previewImage(cs.url)"
                     />
                     <a-button
+                      v-if="canEdit"
+                      aria-label="删除自定义截图"
                       type="link" danger size="small"
                       style="position: absolute; top: 2px; right: 2px; background: rgba(255,255,255,0.85); border-radius: 2px; min-width: 18px; width: 18px; height: 18px; line-height: 1; padding: 0; font-size: 12px;"
                       @click="deleteCustomScreenshot(cs)"
@@ -114,7 +122,10 @@
                 </div>
                 <a-upload
                   :show-upload-list="false"
+                  v-if="canEdit"
+                  :disabled="busy"
                   :custom-request="uploadCustomScreenshot"
+                  :before-upload="beforeLogoUpload"
                   accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
                 >
                   <a-button type="dashed" size="small">
@@ -143,18 +154,18 @@
               <a-form-item label="管理员备注">
                 <a-textarea v-model:value="form.admin_note" :rows="3" placeholder="内部备注，仅管理员可见" />
               </a-form-item>
-              <a-form-item>
-                <a-space>
-                <a-button type="primary" @click="handleSave" :loading="saving">保存</a-button>
-                <a-popconfirm title="确定要重置为原始英文数据吗？这将清空所有本地化内容。" @confirm="handleReset">
-                  <a-button danger>一键重置</a-button>
-                </a-popconfirm>
-                <a-button type="dashed" @click="handleAiTranslate" :loading="aiTranslating">🤖 AI 生成</a-button>
-                <a-button @click="showApiPreview">API 输出预览</a-button>
-                <a-button @click="goBack">返回</a-button>
-              </a-space>
-              </a-form-item>
             </a-form>
+            <div class="admin-toolbar">
+              <template v-if="canEdit">
+                <a-button type="primary" :loading="saving" :disabled="!dirty || busy" @click="handleSave">保存</a-button>
+                <a-button :loading="aiTranslating" :disabled="busy" @click="handleAiTranslate">AI 生成</a-button>
+                <a-popconfirm title="重置会清除本地化内容。确定继续？" @confirm="handleReset">
+                  <a-button danger :loading="resetting" :disabled="busy">重置汉化</a-button>
+                </a-popconfirm>
+              </template>
+              <a-button @click="showApiPreview">API 输出预览</a-button>
+              <a-button @click="goBack">返回列表</a-button>
+            </div>
           </a-col>
 
           <!-- 右边：原始数据预览 -->
@@ -271,7 +282,7 @@
             </div>
           </a-spin>
         </a-modal>
-      </a-spin>
+      </template>
     </a-card>
   </div>
 </template>
@@ -279,7 +290,9 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue';
 import DOMPurify from 'dompurify';
-import { useRoute, useRouter } from 'vue-router';
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
+import { confirmDiscardChanges, useUnsavedChanges } from '../composables/useUnsavedChanges';
+import { hasAdminPermission } from '../store/adminSession';
 import admin from '../api/admin';
 import { message, Upload } from 'ant-design-vue';
 import { ArrowLeftOutlined, LoadingOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons-vue';
@@ -295,10 +308,15 @@ const route = useRoute();
 const router = useRouter();
 const appId = route.params.appId;
 
-const loading = ref(false);
+const loading = ref(true);
+const loadError = ref('');
+const resetting = ref(false);
+const screenshotWorking = ref(false);
 const saving = ref(false);
 const aiTranslating = ref(false);
 const logoUploading = ref(false);
+const canEdit = computed(() => hasAdminPermission('app:localize'));
+const busy = computed(() => saving.value || resetting.value || aiTranslating.value || logoUploading.value || screenshotWorking.value);
 
 // 截图大图预览
 const previewVisible = ref(false);
@@ -321,6 +339,17 @@ const form = reactive({
   admin_note: '',
   updated_at: null,
 });
+
+const savedForm = ref(null);
+function draftData() {
+  const { updated_at, ...values } = form;
+  return values;
+}
+const dirty = computed(() => savedForm.value !== null && JSON.stringify(draftData()) !== savedForm.value);
+useUnsavedChanges(dirty);
+onBeforeRouteUpdate((to, from) =>
+  to.params.appId === from.params.appId || !dirty.value || confirmDiscardChanges()
+);
 
 const original = reactive({
   app_id: '',
@@ -361,15 +390,7 @@ const customLogoUrl = computed(() => {
 });
 
 // 官方截图列表（合并 localScreenshots 与 Flathub screenshots 数据）
-const officialScreenshots = computed(() => {
-  const list = Array.isArray(original.screenshots) ? original.screenshots : [];
-  // 确保 screenshots_zh.official 与 official 截图数量一致
-  const off = Array.isArray(form.screenshots_zh.official) ? form.screenshots_zh.official : [];
-  while (form.screenshots_zh.official.length < list.length) {
-    form.screenshots_zh.official.push({ hidden: false, caption: '' });
-  }
-  return list;
-});
+const officialScreenshots = computed(() => original.screenshots);
 
 // 自定义截图列表
 const customScreenshots = computed(() => {
@@ -421,11 +442,12 @@ function getOfficialScreenshotUrl(ss, idx) {
 }
 
 function goBack() {
-  router.push({ name: 'AppList' });
+  router.push({ name: 'AppList', query: route.query });
 }
 
 async function loadApp() {
   loading.value = true;
+  loadError.value = '';
   try {
     const res = await admin.getApp(appId);
     const data = res.data;
@@ -462,24 +484,23 @@ async function loadApp() {
     form.admin_note = data.admin_note || '';
     form.updated_at = data.localized_updated_at;
 
-    // 截图管理数据
     const rawZh = data.screenshots_zh;
-    if (rawZh && typeof rawZh === 'object') {
-      form.screenshots_zh.official = Array.isArray(rawZh.official)
-        ? rawZh.official.map((o) => ({ hidden: !!o.hidden }))
-        : [];
-      form.screenshots_zh.custom = Array.isArray(rawZh.custom)
-        ? rawZh.custom.map((c) => ({ url: c.url }))
-        : [];
-    }
+    form.screenshots_zh = {
+      official: original.screenshots.map((_, index) => ({
+        ...rawZh?.official?.[index], hidden: Boolean(rawZh?.official?.[index]?.hidden),
+      })),
+      custom: Array.isArray(rawZh?.custom) ? rawZh.custom.filter(item => item?.url) : [],
+    };
+    savedForm.value = JSON.stringify(draftData());
   } catch (err) {
-    message.error('加载应用数据失败: ' + err.message);
+    loadError.value = err.message || '暂时无法获取应用详情';
   } finally {
     loading.value = false;
   }
 }
 
 async function handleSave() {
+  if (!canEdit.value || busy.value || !dirty.value) return;
   saving.value = true;
   try {
     await admin.localizeApp(appId, {
@@ -495,6 +516,7 @@ async function handleSave() {
     });
     message.success('本地化数据保存成功');
     form.updated_at = new Date().toISOString();
+    savedForm.value = JSON.stringify(draftData());
   } catch (err) {
     message.error('保存失败: ' + err.message);
   } finally {
@@ -503,17 +525,22 @@ async function handleSave() {
 }
 
 async function handleReset() {
+  if (!canEdit.value || busy.value) return;
+  resetting.value = true;
   try {
     await admin.resetApp(appId);
     message.success('已重置为官方原始数据');
     await loadApp();
   } catch (err) {
     message.error('重置失败: ' + err.message);
+  } finally {
+    resetting.value = false;
   }
 }
 
 /** AI 智能生成中文本地化数据 */
 async function handleAiTranslate() {
+  if (!canEdit.value || busy.value) return;
   aiTranslating.value = true;
   try {
     const res = await admin.aiTranslate(appId);
@@ -550,13 +577,15 @@ function beforeLogoUpload(file) {
 }
 
 /** 上传自定义 LOGO */
-async function uploadLogo({ file, onError }) {
+async function uploadLogo({ file, onError, onSuccess }) {
+  if (!canEdit.value || busy.value) return;
   logoUploading.value = true;
   const formData = new FormData();
   formData.append('logo', file);
   try {
     const res = await admin.uploadLogo(appId, formData);
     original.customLogo = res.data.url;
+    onSuccess?.(res.data);
     message.success('LOGO 上传成功');
   } catch (err) {
     message.error('LOGO 上传失败: ' + err.message);
@@ -566,32 +595,42 @@ async function uploadLogo({ file, onError }) {
   }
 }
 
-/** 上传自定义截图 */
-async function uploadCustomScreenshot({ file, onError }) {
+function updateCustomScreenshots(items) {
+  form.screenshots_zh.custom = items;
+  const saved = JSON.parse(savedForm.value);
+  saved.screenshots_zh.custom = items;
+  savedForm.value = JSON.stringify(saved);
+}
+
+async function uploadCustomScreenshot({ file, onError, onSuccess }) {
+  if (!canEdit.value || busy.value) return;
+  screenshotWorking.value = true;
   const formData = new FormData();
   formData.append('screenshot', file);
   try {
-    const res = await admin.uploadScreenshot(appId, formData);
-    form.screenshots_zh.custom.push({ url: res.data.url });
-    // 立即保存一次，确保后端持久化
-    await handleSave();
+    const { data } = await admin.uploadScreenshot(appId, formData);
+    updateCustomScreenshots([...form.screenshots_zh.custom, { url: data.url }]);
+    onSuccess?.(data);
     message.success('自定义截图已上传');
   } catch (err) {
     message.error('截图上传失败: ' + err.message);
     onError(err);
+  } finally {
+    screenshotWorking.value = false;
   }
 }
 
-/** 删除自定义截图 */
 async function deleteCustomScreenshot(cs) {
+  if (!canEdit.value || busy.value) return;
+  screenshotWorking.value = true;
   try {
     await admin.deleteCustomScreenshot(appId, { url: cs.url });
-    form.screenshots_zh.custom = form.screenshots_zh.custom.filter((c) => c.url !== cs.url);
-    // 立即保存
-    await handleSave();
+    updateCustomScreenshots(form.screenshots_zh.custom.filter(c => c.url !== cs.url));
     message.success('自定义截图已删除');
   } catch (err) {
     message.error('删除失败: ' + err.message);
+  } finally {
+    screenshotWorking.value = false;
   }
 }
 
@@ -623,6 +662,25 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.app-edit { overflow-wrap: anywhere; }
+.app-edit :deep(.ant-card-head-title) { white-space: normal; }
+.app-edit :deep(.ant-col) { min-width: 0; }
+.logo-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 12px;
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+}
+@media (max-width: 576px) {
+  .app-edit :deep(.ant-card-body) { padding: 12px; }
+  .app-edit :deep(.ant-card-head) { padding-inline: 12px; }
+}
+
 .preview-card {
   background: #fafafa;
   position: sticky;
