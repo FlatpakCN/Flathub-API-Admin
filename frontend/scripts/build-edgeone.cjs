@@ -37,9 +37,10 @@ async function main() {
     'for (const host of (process.env.API_ONLY_HOSTS || "").split(",")) {',
     '  if (host.trim()) apiOnlyHosts.add(host.trim().toLowerCase());',
     '}',
-    '// Host first, then X-Forwarded-Host in case the platform rewrites Host before forwarding',
+    '// The EdgeOne edge passes the requested domain in eo-pages-host; Host and X-Forwarded-Host',
+    '// are only fallbacks, because the platform rewrites Host before forwarding the request',
     'function isApiOnlyHost(req) {',
-    '  for (const name of ["host", "x-forwarded-host"]) {',
+    '  for (const name of ["eo-pages-host", "x-forwarded-host", "host"]) {',
     '    const value = req.headers[name];',
     '    if (value && apiOnlyHosts.has(String(value).split(",")[0].trim().toLowerCase().replace(/:\\d+$/, ""))) {',
     '      return true;',
@@ -57,11 +58,9 @@ async function main() {
     'export default app;',
     '',
   ].join('\n');
-  // "/" is routed to index.js and deeper paths to the catch-all [[default]].js, so both carry
-  // the same entry.
-  for (const name of ['index.js', '[[default]].js']) {
-    await writeFile(path.join(functions, name), entry);
-  }
+  // The catch-all [[default]].js covers "/" as well. Framework entries must use the [[name]]
+  // format: an index.js exporting an Express instance is skipped by the EdgeOne builder.
+  await writeFile(path.join(functions, '[[default]].js'), entry);
   await rm(path.join(output, 'index.html'));
 
   const backendPackage = JSON.parse(await readFile(path.join(backend, 'package.json'), 'utf8'));
