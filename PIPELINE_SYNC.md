@@ -175,6 +175,11 @@ imports:
 - CNB 会解析 `.cnb.yml`，自动注册 `"crontab: 0 */6 * * *"` 定时任务（仓库 → 云原生构建 → 定时任务可见）；
 - 定时任务每次执行身份为「最后修改该配置并推送的用户」；
 - 也可在**代码 → 分支详情页**点击「增量同步 / 同步 Meta 数据 / 全量同步 / 全量同步（不含媒体）」按钮手动触发。
+- 推送 `main` 时，提交信息包含 `[translate]` 才会额外执行一次 AI 翻译（流水线「Flathub 按需 AI 翻译」）；不含该标记的推送只做一次提交信息检查即结束：
+
+  ```bash
+  git commit --allow-empty -m "chore: 触发一次 AI 翻译 [translate]" && git push origin main
+  ```
 
 ### 4. 验证
 
