@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const pool = require('../config/database');
+const { AppError } = require('../utils/errorHandler');
 
 const production = process.env.NODE_ENV === 'production';
 const sessionCookie = production ? '__Host-flatpak_session' : 'flatpak_session';
@@ -8,6 +9,8 @@ const cookieOptions = { httpOnly: true, secure: production, sameSite: 'lax', pat
 const random = () => crypto.randomBytes(32).toString('base64url');
 const hash = (token) => crypto.createHash('sha256').update(token).digest('hex');
 const subjectPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const sessionRefClaim = 'https://jumbotron.cn/claims/session_ref';
+const sessionRefPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$/;
 const webOrigin = new URL(process.env.JUMBOTRON_WEB_ORIGIN || 'https://apps.flatpak.cn').origin;
 
 let discovery;
@@ -47,7 +50,9 @@ async function discover() {
   const execute = [oidc.enableNonRepudiationChecks];
   if (devHTTP) execute.unshift(oidc.allowInsecureRequests);
   const config = await oidc.discovery(issuer, id, undefined, oidc.ClientSecretBasic(secret), { execute, timeout: 6 });
-  return { oidc, config, callback };
+  const sessionStatusURL = new URL('/oauth/session-status', issuer);
+  const clientAuthorization = 'Basic ' + Buffer.from(id + ':' + secret).toString('base64');
+  return { oidc, config, callback, sessionStatusURL, clientAuthorization };
 }
 
 function returnPath(value) {
@@ -104,17 +109,20 @@ async function completeLogin(query, browser, previous) {
     pkceCodeVerifier: request.verifier,
     idTokenExpected: true,
   });
-  const subject = tokens.claims()?.sub;
+  const claims = tokens.claims();
+  const subject = claims?.sub;
+  const sessionRef = claims?.[sessionRefClaim];
   if (typeof subject !== 'string' || !subjectPattern.test(subject)) return null;
+  if (typeof sessionRef !== 'string' || !sessionRefPattern.test(sessionRef)) return null;
   const profile = await oidc.fetchUserInfo(config, tokens.access_token, subject);
   const name = textField(profile.name, 80) || 'Jumbotron 用户';
   const avatar = pictureUrl(profile.picture);
   const session = random();
-  const saved = await commitSession(subject, name, avatar, session, previous);
+  const saved = await commitSession(subject, name, avatar, sessionRef, session, previous);
   return saved ? { session, path: returnPath(request.return_path) } : null;
 }
 
-async function commitSession(subject, name, avatar, session, previous) {
+async function commitSession(subject, name, avatar, sessionRef, session, previous) {
   const insert = () => pool.transaction(async (db) => {
     const { rows: [identity] } = await db.query(
       'SELECT user_id FROM jumbotron_identities WHERE subject=$1 FOR UPDATE', [subject],
@@ -131,8 +139,8 @@ async function commitSession(subject, name, avatar, session, previous) {
     if (user?.status !== 'active') return false;
     await db.query('UPDATE users SET display_name=$1, avatar=$2, last_login_at=UTC_TIMESTAMP(3) WHERE id=$3', [name, avatar, userId]);
     if (previous) await db.query('DELETE FROM jumbotron_web_sessions WHERE token_hash=$1', [hash(previous)]);
-    await db.query(`INSERT INTO jumbotron_web_sessions (token_hash,user_id,expires_at)
-      VALUES ($1,$2,DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 12 HOUR))`, [hash(session), userId]);
+    await db.query(`INSERT INTO jumbotron_web_sessions (token_hash,user_id,auth_session_ref,expires_at)
+      VALUES ($1,$2,$3,DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 12 HOUR))`, [hash(session), userId, sessionRef]);
     return true;
   });
   try {
@@ -159,10 +167,34 @@ function pictureUrl(value) {
 
 async function loadWebSession(token) {
   if (typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) return null;
-  const { rows: [user] } = await pool.query(`SELECT u.id,u.username,u.display_name,u.avatar,u.role_id,u.is_super_admin,u.status
+  const { rows: [user] } = await pool.query(`SELECT u.id,u.username,u.display_name,u.avatar,u.role_id,u.is_super_admin,u.status,s.auth_session_ref
     FROM jumbotron_web_sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=$1 AND s.expires_at>UTC_TIMESTAMP(3) AND u.status='active'`, [hash(token)]);
-  return user || null;
+  if (!user) return null;
+  const { auth_session_ref: sessionRef, ...profile } = user;
+  if (!sessionRef || !await isAuthSessionActive(sessionRef)) {
+    await deleteWebSession(token);
+    return null;
+  }
+  return profile;
+}
+
+async function isAuthSessionActive(sessionRef) {
+  try {
+    const { sessionStatusURL, clientAuthorization } = await getProvider();
+    const response = await fetch(sessionStatusURL, {
+      method: 'POST',
+      headers: { Authorization: clientAuthorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_ref: sessionRef }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+    });
+    const result = await response.json();
+    if (response.ok && typeof result?.active === 'boolean') return result.active;
+  } catch {
+    // Only a confirmed revocation may delete the session. A failed check blocks this request.
+  }
+  throw new AppError('暂时无法确认账号登录状态，请稍后重试。', 503, 503);
 }
 
 async function deleteWebSession(token) {

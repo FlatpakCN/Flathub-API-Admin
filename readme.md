@@ -318,7 +318,7 @@ JUMBOTRON_CLIENT_SECRET=
 
 1. 在 Jumbotron Auth 的 `cloud-functions` 目录，使用认证库连接配置运行 `go run . client`，登记客户端 `flatpakcn` 和精确回调 `https://api.flatpak.cn/api/v2/auth/callback`。将登记时使用的密钥填入业务 API 的 `JUMBOTRON_CLIENT_SECRET`。
 2. 在业务数据库运行 `npm --prefix backend run migrate`。保留 Logto 用户原有的收藏、评论和应用集时，在开放登录前使用账号导入生成的映射文件运行 `npm --prefix backend run bind:jumbotron -- <映射文件>` 预检，再加 `--apply` 写入绑定。首次登录的新用户会自动创建业务记录。同邮箱的旧账号需要使用映射绑定。
-3. 部署业务 API 后，从 Flatpak Apps 的「我的」发起登录并验证回跳。业务 API 的 `GET /api/v2/auth/session` 响应中，`data.loginAvailable` 表示服务端已配置登录所需的环境变量。
+3. 先部署支持 `POST /oauth/session-status` 的 Jumbotron Auth，再部署业务 API。从 Flatpak Apps 的「我的」发起登录并验证回跳，然后从账号中心退出并确认业务会话失效。升级前创建的本站会话需要重新登录一次。业务 API 的 `GET /api/v2/auth/session` 响应中，`data.loginAvailable` 表示服务端已配置登录所需的环境变量。
 
 ### 其他配置位置
 
