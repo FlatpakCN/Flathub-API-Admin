@@ -9,7 +9,8 @@
     "migrate": "node scripts/migrate.js",
     "import:postgres": "node scripts/importPostgres.js",
     "jobs": "node scripts/runJobs.js",
-    "bind:jumbotron": "node scripts/bind-jumbotron-users.js"
+    "bind:jumbotron": "node scripts/bind-jumbotron-users.js",
+    "match:jumbotron": "node scripts/match-jumbotron-users.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
