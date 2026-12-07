@@ -33,6 +33,53 @@
       </div>
     </a-card>
 
+    <!-- Jumbotron 账号匹配绑定 -->
+    <a-card v-if="hasAdminPermission('user:edit')" :bordered="false" style="margin-bottom: 16px">
+      <template #title>Jumbotron 账号匹配绑定</template>
+      <p class="match-hint">
+        打开
+        <a v-if="matchExportUrl" :href="matchExportUrl" target="_blank" rel="noopener">账号中心用户列表</a>
+        <span v-else>账号中心「用户管理」列表接口</span>
+        ，逐页复制返回的 JSON（分页时每页都要，直到 <code>next</code> 为空）粘贴到下面。
+        规则：邮箱唯一命中优先，其次用户名唯一命中；已有绑定不动，歧义、冲突自动跳过并报告。
+      </p>
+      <a-textarea
+        v-model:value="matchRaw"
+        :rows="6"
+        placeholder='粘贴示例：{"users":[{"id":"<uuid>","username":"…","email":"…","state":"active"}],"next":""}'
+      />
+      <a-space style="margin-top: 12px">
+        <a-button :loading="matching" @click="runMatch(false)">匹配预览</a-button>
+        <a-popconfirm title="确认按预览规则写库绑定？已有绑定不会被改动。" ok-text="确认绑定" cancel-text="取消" @confirm="runMatch(true)">
+          <a-button type="primary" :loading="matching">确认绑定</a-button>
+        </a-popconfirm>
+        <span v-if="matchReport?.parse?.incomplete" class="match-warning">粘贴内容中存在未复制完的分页（next 非空），清单可能不完整</span>
+      </a-space>
+
+      <div v-if="matchReport" class="match-report">
+        <a-alert
+          :type="matchReport.apply ? 'success' : 'info'"
+          show-icon
+          :message="matchReport.apply ? '绑定完成' : '匹配预览（未写库）'"
+          :description="`账号 ${matchReport.counts.total} · 绑定 ${matchReport.counts.bound} · 未变化 ${matchReport.counts.unchanged} · 未匹配 ${matchReport.counts.noMatch} · 歧义 ${matchReport.counts.ambiguous} · 冲突 ${matchReport.counts.conflict} · 自动重复 ${matchReport.counts.autoDuplicates}`"
+        />
+        <a-collapse v-if="matchIssues.length" class="match-issues">
+          <a-collapse-panel v-for="issue in matchIssues" :key="issue.key" :header="`${issue.label}（${issue.rows.length}）`">
+            <div v-for="row in issue.rows" :key="row.subject ?? row.userId" class="match-issue-row">
+              <span class="match-issue-subject">{{ row.subject }}</span>
+              <span v-if="row.username" class="match-issue-meta">{{ row.username }}</span>
+              <span v-if="row.email" class="match-issue-meta">{{ row.email }}</span>
+              <span v-if="row.rule" class="match-issue-meta">按{{ row.rule === 'email' ? '邮箱' : '用户名' }}命中</span>
+              <span v-if="row.userId" class="match-issue-meta">业务用户 #{{ row.userId }}</span>
+              <span v-if="row.boundTo" class="match-issue-meta">已被 {{ row.boundTo }} 绑定</span>
+              <span v-if="row.emailUsers?.length" class="match-issue-meta">邮箱命中 #{{ row.emailUsers.join('、#') }}</span>
+              <span v-if="row.nameUsers?.length" class="match-issue-meta">用户名命中 #{{ row.nameUsers.join('、#') }}</span>
+            </div>
+          </a-collapse-panel>
+        </a-collapse>
+      </div>
+    </a-card>
+
     <!-- 数据表格 -->
     <a-card :bordered="false">
       <a-table
@@ -182,6 +229,53 @@ const total = ref(0);
 const searchKeyword = ref('');
 const filterStatus = ref(undefined);
 const changingStatus = reactive(new Set());
+
+// ====== Jumbotron 账号匹配 ======
+const matchExportUrl = ref('');
+const matchRaw = ref('');
+const matching = ref(false);
+const matchReport = ref(null);
+const matchIssues = computed(() => {
+  if (!matchReport.value) return [];
+  return [
+    { key: 'bound', label: '绑定明细', rows: matchReport.value.bound ?? [] },
+    { key: 'ambiguous', label: '歧义（命中多个用户，未绑定）', rows: matchReport.value.ambiguous ?? [] },
+    { key: 'noMatch', label: '未匹配', rows: matchReport.value.noMatch ?? [] },
+    { key: 'conflicts', label: '冲突（目标用户已有其他绑定）', rows: matchReport.value.conflicts ?? [] },
+    { key: 'autoDuplicates', label: '自动重复账号（登录时自动创建，待人工合并）', rows: matchReport.value.autoDuplicates ?? [] },
+  ].filter((issue) => issue.rows.length);
+});
+
+async function loadMatchInfo() {
+  try {
+    const res = await admin.jumbotronMatchInfo();
+    matchExportUrl.value = res.data?.exportUrl || '';
+  } catch {
+    // 仅影响快捷链接，页面其余功能不受影响
+  }
+}
+
+async function runMatch(apply) {
+  if (!matchRaw.value.trim()) {
+    message.warning('请先粘贴账号中心用户列表 JSON');
+    return;
+  }
+  matching.value = true;
+  try {
+    const res = await admin.jumbotronMatch({ raw: matchRaw.value, apply });
+    matchReport.value = res.data;
+    if (apply) {
+      message.success(`已绑定 ${res.data.counts.bound} 个账号`);
+      await loadUsers();
+    } else {
+      message.info(`预览完成：可绑定 ${res.data.counts.bound} 个，未匹配 ${res.data.counts.noMatch} 个，歧义 ${res.data.counts.ambiguous} 个，冲突 ${res.data.counts.conflict} 个`);
+    }
+  } catch (err) {
+    message.error(err.message || '匹配失败');
+  } finally {
+    matching.value = false;
+  }
+}
 
 // ====== Modal ======
 const modalVisible = ref(false);
@@ -383,6 +477,7 @@ async function toggleStatus(record, status) {
 onMounted(() => {
   loadUsers();
   if (adminUser.value?.isSuperAdmin) loadRoles();
+  loadMatchInfo();
 });
 </script>
 
@@ -410,5 +505,33 @@ onMounted(() => {
 }
 .filter-actions {
   margin-left: auto;
+}
+.match-hint {
+  margin-bottom: 8px;
+  color: #8c8c8c;
+  font-size: 13px;
+}
+.match-warning {
+  color: #fa8c16;
+  font-size: 13px;
+}
+.match-report {
+  margin-top: 12px;
+}
+.match-issues {
+  margin-top: 12px;
+}
+.match-issue-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 13px;
+}
+.match-issue-subject {
+  font-family: monospace;
+}
+.match-issue-meta {
+  color: #8c8c8c;
 }
 </style>

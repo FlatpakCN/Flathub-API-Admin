@@ -111,6 +111,14 @@ const admin = {
     return request.delete(`/admin/users/${id}`);
   },
 
+  // ===== Jumbotron 账号匹配绑定 =====
+  jumbotronMatchInfo() {
+    return request.get('/admin/jumbotron/match');
+  },
+  jumbotronMatch(data) {
+    return request.post('/admin/jumbotron/match', data);
+  },
+
   // ===== 个人中心 =====
   getMe() {
     return request.get('/admin/auth/me');

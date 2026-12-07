@@ -20,6 +20,7 @@ const { AppError } = require('../utils/errorHandler');
 const adminCtrl = require('../controllers/adminController');
 const authCtrl = require('../controllers/authController');
 const userCtrl = require('../controllers/userController');
+const jumbotronCtrl = require('../controllers/jumbotronController');
 const backupCtrl = require('../controllers/backupController');
 const commentCtrl = require('../controllers/commentController');
 const sensitiveWordCtrl = require('../controllers/sensitiveWordController');
@@ -100,6 +101,10 @@ router.post('/users', requirePermission('user:create'), userCtrl.createUser);
 router.get('/users/:id', requirePermission('user:list'), userCtrl.getUser);
 router.put('/users/:id', requirePermission('user:edit'), userCtrl.updateUser);
 router.delete('/users/:id', requirePermission('user:delete'), userCtrl.deleteUser);
+
+// ========== Jumbotron 账号匹配绑定（按用户名/邮箱，先预览后写库） ==========
+router.get('/jumbotron/match', requirePermission('user:edit'), jumbotronCtrl.matchInfo);
+router.post('/jumbotron/match', requirePermission('user:edit'), jumbotronCtrl.match);
 
 // ========== 评论管理 ==========
 router.get('/comments', requirePermission('comment:list'), commentCtrl.adminList);

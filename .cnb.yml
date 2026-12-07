@@ -139,19 +139,6 @@ main:
           script:
             - npm --prefix backend ci --omit=dev --no-audit --no-fund
             - npm --prefix backend run migrate
-        # 账号清单（backend/scripts/jumbotron-accounts.jsonl）存在时自动按用户名/邮箱匹配绑定，
-        # 上面的迁移阶段已装好 backend 依赖；清单确认绑定完成后可删除文件，本阶段自动跳过。
-        - name: 匹配绑定 Jumbotron 账号
-          imports:
-            - >-
-              https://cnb.cool/FlatpakCN/EO-Token/-/blob/main/Flathub-Sync.yml
-          script:
-            - |
-              if [ -f backend/scripts/jumbotron-accounts.jsonl ]; then
-                npm --prefix backend run match:jumbotron -- scripts/jumbotron-accounts.jsonl --apply
-              else
-                echo "未提供 jumbotron-accounts.jsonl，跳过账号匹配"
-              fi
         - name: 验证后端 MySQL 5.7 接口
           script:
             - bash backend/test/run-mysql57.sh
