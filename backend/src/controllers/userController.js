@@ -10,7 +10,7 @@ const { AppError } = require('../utils/errorHandler');
 
 async function requireManageableUser(db, actor, id) {
   const { rows: [user] } = await db.query(
-    'SELECT id, role_id, is_super_admin, logto_sub FROM users WHERE id = $1 FOR UPDATE', [id]
+    'SELECT id, role_id, is_super_admin FROM users WHERE id = $1 FOR UPDATE', [id]
   );
   if (!user) throw new AppError('用户不存在', 404);
   if (!actor.isSuperAdmin && (user.is_super_admin || user.role_id !== null)) {
@@ -75,9 +75,10 @@ async function listUsers(req, res) {
     params.push(offset);
     const { rows } = await pool.query(`
       SELECT u.id, u.username, u.display_name, u.email, u.is_super_admin, u.status,
-             u.role_id, r.name AS role_name, u.logto_sub, u.last_login_at, u.last_login_ip, u.created_at
+             u.role_id, r.name AS role_name, j.subject AS jumbotron_sub, u.last_login_at, u.last_login_ip, u.created_at
       FROM users u
       LEFT JOIN roles r ON r.id = u.role_id
+      LEFT JOIN jumbotron_identities j ON j.user_id = u.id
       ${where}
       ORDER BY u.created_at DESC
       LIMIT $${idx} OFFSET $${idx + 1}
@@ -171,6 +172,7 @@ async function updateUser(req, res) {
       if (roleId != null) await lockRole(db, roleId);
       const current = await requireManageableUser(db, req.user, id);
       await db.query(`UPDATE users SET ${sets.join(', ')} WHERE id = $${idx}`, params);
+      if (status === 'disabled') await db.query('DELETE FROM jumbotron_web_sessions WHERE user_id=$1', [id]);
       await auditChange(db, req, 'user:update', 'user', id, {
         roleIdBefore: current.role_id,
         ...(roleId !== undefined && { roleId }),
@@ -215,9 +217,10 @@ async function getUser(req, res) {
     const { id } = req.params;
     const { rows } = await pool.query(`
       SELECT u.id, u.username, u.display_name, u.email, u.is_super_admin, u.status,
-             u.role_id, r.name AS role_name, u.logto_sub, u.last_login_at, u.last_login_ip, u.created_at, u.updated_at
+             u.role_id, r.name AS role_name, j.subject AS jumbotron_sub, u.last_login_at, u.last_login_ip, u.created_at, u.updated_at
       FROM users u
       LEFT JOIN roles r ON r.id = u.role_id
+      LEFT JOIN jumbotron_identities j ON j.user_id = u.id
       WHERE u.id = $1
     `, [id]);
     if (rows.length === 0) return fail(res, '用户不存在', 404);
@@ -228,23 +231,7 @@ async function getUser(req, res) {
   }
 }
 
-/** 解除 Jumbotron 账号（Jumbotron 单点登录身份）绑定 */
-async function unbindLogto(req, res) {
-  try {
-    const id = parseId(req.params.id);
-    await pool.transaction(async (db) => {
-      const user = await requireManageableUser(db, req.user, id);
-      if (!user.logto_sub) throw new AppError('该账号尚未绑定 Jumbotron 账号', 400);
-      await db.query('UPDATE users SET logto_sub = NULL, updated_at = NOW() WHERE id = $1', [id]);
-      await auditChange(db, req, 'user:unbind-logto', 'user', id, {});
-    });
-    return success(res, { id }, '已解除 Jumbotron 账号绑定');
-  } catch (err) {
-    if (err instanceof AppError) return fail(res, err.message, err.status, err.status);
-    console.error('[User] unbindLogto error:', err.message);
-    return fail(res, '解除绑定失败');
-  }
-}
+
 
 // ======================== 角色管理 ========================
 
@@ -499,7 +486,6 @@ module.exports = {
   updateUser,
   deleteUser,
   getUser,
-  unbindLogto,
   listRoles,
   createRole,
   updateRole,

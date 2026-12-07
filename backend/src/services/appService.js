@@ -415,12 +415,12 @@ async function getDashboardStats() {
     FROM comments
   `);
 
-  // 用户统计（users 表含后台账号与评论登录用户，logto_sub 区分）
+  // 用户统计（评论登录用户通过 Jumbotron 身份关联）
   const userStats = await pool.query(`
     SELECT COUNT(*) AS total,
-           COUNT(CASE WHEN logto_sub IS NOT NULL THEN 1 END) AS comment_users,
-           COUNT(CASE WHEN last_login_at >= NOW() - INTERVAL 30 DAY THEN 1 END) AS active_30d
-    FROM users
+           COUNT(j.user_id) AS comment_users,
+           COUNT(CASE WHEN u.last_login_at >= NOW() - INTERVAL 30 DAY THEN 1 END) AS active_30d
+    FROM users u LEFT JOIN jumbotron_identities j ON j.user_id = u.id
   `);
 
   // API 访问统计：热门应用（全时段）与趋势应用（近 7 天），排除隐藏应用

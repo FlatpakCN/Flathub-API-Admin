@@ -4,7 +4,7 @@
  * （数据同步已移至 CNB 流水线，仅保留同步日志只读查询）
  *
  * 权限模型：authMiddleware 校验登录身份后，各路由再用 requirePermission(code)
- * 校验角色权限（超管放行）。个人自助接口（me/password/profile/logto 绑定）无需权限码。
+ * 校验角色权限（超管放行）。个人自助接口（me/password/profile）无需权限码。
  */
 const fs = require('fs');
 const express = require('express');
@@ -45,32 +45,13 @@ router.post('/auth/login',
   authCtrl.login
 );
 
-// Logto（OIDC）登录：前端传 Logto 签发的 idToken/accessToken，后端校验并换取后台 JWT
-router.post('/auth/logto', authCtrl.logtoLogin);
-// Logto 配置发现（供前端初始化 SDK 使用；未启用时 enabled=false）
-router.get('/auth/logto/config', (req, res) => {
-  const { isLogtoEnabled } = require('../middleware/logtoAuth');
-  const config = require('../config');
-  res.json({
-    code: 0,
-    data: {
-      enabled: isLogtoEnabled(),
-      endpoint: isLogtoEnabled() ? config.LOGTO_ENDPOINT : '',
-      appId: isLogtoEnabled() ? config.LOGTO_APP_ID : '',
-      resource: isLogtoEnabled() ? config.LOGTO_API_RESOURCE : '',
-    },
-  });
-});
-
-// ========== 以下所有路由均需认证 ==========
+// 以下接口需要后台登录。
 router.use(authMiddleware);
 
 // ----- 个人自助（仅需登录，无需权限码） -----
 router.get('/auth/me', authCtrl.me);
 router.put('/auth/password', authCtrl.changePassword);
 router.put('/auth/profile', authCtrl.updateProfile);
-router.post('/auth/logto/bind', authCtrl.logtoBind);
-router.post('/auth/logto/unbind', authCtrl.logtoUnbind);
 
 // ========== 仪表盘 ==========
 router.get('/dashboard/stats', requirePermission('dashboard:view'), adminCtrl.dashboardStats);
@@ -119,7 +100,6 @@ router.post('/users', requirePermission('user:create'), userCtrl.createUser);
 router.get('/users/:id', requirePermission('user:list'), userCtrl.getUser);
 router.put('/users/:id', requirePermission('user:edit'), userCtrl.updateUser);
 router.delete('/users/:id', requirePermission('user:delete'), userCtrl.deleteUser);
-router.post('/users/:id/unbind-logto', requirePermission('user:edit'), userCtrl.unbindLogto);
 
 // ========== 评论管理 ==========
 router.get('/comments', requirePermission('comment:list'), commentCtrl.adminList);

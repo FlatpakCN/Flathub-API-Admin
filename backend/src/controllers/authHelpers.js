@@ -1,12 +1,12 @@
 /**
  * 认证公共辅助函数
- * 供 authController（管理端登录）与 sessionController（跨站会话）共用
+ * 管理后台本地登录及审计记录
  */
 const jwt = require('jsonwebtoken');
 const pool = require('../config/database');
 const config = require('../config');
 
-/** 签发后台 JWT（本地登录与 Logto 登录共用） */
+/** 签发后台 JWT */
 function issueToken(user) {
   return jwt.sign(
     {

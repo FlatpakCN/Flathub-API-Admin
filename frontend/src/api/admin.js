@@ -110,9 +110,6 @@ const admin = {
   deleteUser(id) {
     return request.delete(`/admin/users/${id}`);
   },
-  unbindUserLogto(id) {
-    return request.post(`/admin/users/${id}/unbind-logto`);
-  },
 
   // ===== 个人中心 =====
   getMe() {

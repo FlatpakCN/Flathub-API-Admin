@@ -16,7 +16,7 @@
                 allow-clear
               />
             </a-form-item>
-            <a-form-item label="邮箱" extra="用于 Jumbotron 账号绑定匹配">
+            <a-form-item label="邮箱">
               <a-input v-model:value="infoForm.email" placeholder="example@mail.com" allow-clear />
             </a-form-item>
             <a-form-item>

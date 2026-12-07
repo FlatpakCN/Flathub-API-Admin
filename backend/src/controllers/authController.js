@@ -5,9 +5,7 @@
 const bcrypt = require('bcryptjs');
 const pool = require('../config/database');
 const { updateAndRead } = require('../config/dbWrites');
-const config = require('../config');
 const { success, fail } = require('../utils/response');
-const { isLogtoEnabled, getAppIds, verifyLogtoToken, findOrCreateLogtoUser } = require('../middleware/logtoAuth');
 const { issueToken, postLoginBookkeeping } = require('./authHelpers');
 const { getUserPermissionCodes } = require('../middleware/permission');
 
@@ -58,93 +56,6 @@ const authController = {
           isSuperAdmin: user.is_super_admin, roleId: user.role_id, permissions,
         },
       }, '登录成功');
-    } catch (err) {
-      next(err);
-    }
-  },
-
-  /** Logto 登录：校验 Logto 签发的 token → 映射本地用户 → 签发后台 JWT */
-  async logtoLogin(req, res, next) {
-    try {
-      if (!isLogtoEnabled()) {
-        return fail(res, '服务端未启用 Logto 登录', 404, 404);
-      }
-      const { idToken, accessToken } = req.body || {};
-      if (!idToken && !accessToken) {
-        return fail(res, '缺少 idToken 或 accessToken', 400, 400);
-      }
-
-      // ID token 的 audience 是应用 ID（支持多个前端应用）；access token 的 audience 是 API 资源标识
-      let payload;
-      if (idToken) {
-        payload = await verifyLogtoToken(idToken, getAppIds());
-      } else {
-        if (!config.LOGTO_API_RESOURCE) {
-          return fail(res, '服务端未配置 LOGTO_API_RESOURCE，无法校验 accessToken', 400, 400);
-        }
-        payload = await verifyLogtoToken(accessToken, config.LOGTO_API_RESOURCE);
-      }
-
-      const { user, action } = await findOrCreateLogtoUser(payload);
-      if (!user) {
-        return fail(res, '该 Logto 账号尚未绑定后台用户，请联系管理员', 403, 403);
-      }
-      if (user.status !== 'active') {
-        return fail(res, '账号已被禁用，请联系管理员', 403, 403);
-      }
-
-      const token = issueToken(user);
-      await postLoginBookkeeping(req, user, `Logto 登录（${action === 'created' ? '自动建号' : action === 'linked' ? '邮箱绑定' : '已有绑定'}）`);
-
-      const permissions = await getUserPermissionCodes({ isSuperAdmin: user.is_super_admin, roleId: user.role_id });
-      success(res, {
-        token,
-        user: {
-          id: user.id, username: user.username, displayName: user.display_name,
-          isSuperAdmin: user.is_super_admin, roleId: user.role_id, permissions,
-        },
-      }, '登录成功');
-    } catch (err) {
-      if (['ERR_JWT_EXPIRED', 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED', 'ERR_JWT_CLAIM_VALIDATION_FAILED', 'ERR_JWT_INVALID'].includes(err.code)) {
-        return fail(res, 'Logto 令牌无效或已过期', 401, 401);
-      }
-      next(err);
-    }
-  },
-
-  /** 绑定 Logto 账号（需先以本地账号登录） */
-  async logtoBind(req, res, next) {
-    try {
-      if (!isLogtoEnabled()) {
-        return fail(res, '服务端未启用 Logto 登录', 404, 404);
-      }
-      const { idToken } = req.body || {};
-      if (!idToken) {
-        return fail(res, '缺少 idToken', 400, 400);
-      }
-      const payload = await verifyLogtoToken(idToken, getAppIds());
-
-      // 该 Logto 身份是否已被其他账号绑定
-      const { rows } = await pool.query('SELECT id, username FROM users WHERE logto_sub = $1', [payload.sub]);
-      if (rows.length > 0 && rows[0].id !== req.user.id) {
-        return fail(res, `该 Logto 账号已绑定用户 ${rows[0].username}`, 409, 409);
-      }
-
-      await pool.query('UPDATE users SET logto_sub = $1, updated_at = NOW() WHERE id = $2', [payload.sub, req.user.id]);
-      success(res, { logtoSub: payload.sub }, 'Logto 账号绑定成功');
-    } catch (err) {
-      if (['ERR_JWT_EXPIRED', 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED', 'ERR_JWT_CLAIM_VALIDATION_FAILED', 'ERR_JWT_INVALID'].includes(err.code)) {
-        return fail(res, 'Logto 令牌无效或已过期', 401, 401);
-      }
-      next(err);
-    }
-  },
-
-  /** 解绑 Logto 账号（需先登录） */
-  async logtoUnbind(req, res, next) {
-    try {
-      await pool.query('UPDATE users SET logto_sub = NULL, updated_at = NOW() WHERE id = $1', [req.user.id]);
-      success(res, null, 'Logto 账号解绑成功');
     } catch (err) {
       next(err);
     }
@@ -233,7 +144,7 @@ const authController = {
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
             return fail(res, '邮箱格式不正确', 400, 400);
           }
-          // 邮箱用于 Jumbotron 账号绑定匹配，需保证唯一
+          // 账号邮箱需保持唯一
           const dup = await pool.query(
             'SELECT id FROM users WHERE lower(email) = lower($1) AND id <> $2',
             [mail, req.user.id]

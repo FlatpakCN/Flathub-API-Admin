@@ -4,7 +4,7 @@
  * 依赖 authMiddleware 先行挂载 req.user（isSuperAdmin / roleId）。
  * 规则：
  *   - 超级管理员（is_super_admin）直接放行
- *   - 未分配角色（roleId 为空，如 Logto 评论用户）一律拒绝
+ *   - 未分配角色（roleId 为空，如 Jumbotron 社区用户）一律拒绝
  *   - 其余按 role_permissions × permissions 精确匹配权限码
  *
  * 用法：router.get('/users', requirePermission('user:list'), userCtrl.listUsers)

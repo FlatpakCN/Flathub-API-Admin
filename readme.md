@@ -269,16 +269,15 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 | `DB_NAME` | 必填 | 目标数据库名称。 |
 | `DB_USER` | 必填 | 云函数运行使用的数据库账号。 |
 | `DB_PASSWORD` | 必填 | 数据库账号密码。 |
-| `JWT_SECRET` | 必填 | 后台 JWT 和会话签名密钥。迁移时可沿用旧站密钥以延续已有登录，首次部署可用 `openssl rand -hex 32` 生成。 |
+| `JWT_SECRET` | 必填 | 后台 JWT 签名密钥。首次部署可用 `openssl rand -hex 32` 生成。 |
 | `CONFIG_ENCRYPTION_KEY` | 通过后台保存 DeepSeek 或 COS 密钥时 | 通过 `openssl rand -base64 32` 生成。EdgeOne 和读取同一数据库配置的 CNB 作业使用相同的值。 |
 | `DEEPSEEK_API_KEY`、`DEEPSEEK_API_BASE` | 由部署环境管理 DeepSeek 凭据时 | 密钥优先于数据库配置。设置环境密钥时，若未提供服务地址，则使用官方默认地址。 |
 | `DB_SSL` | 公网连接 | 填 `true` 启用 TLS，生产构建默认开启。 |
 | `DB_SSL_CA_BASE64` | 数据库使用专用 CA 时 | 将腾讯云提供的 CA PEM 转成单行 Base64。 |
 | `DB_SSL_VERIFY_IDENTITY` | 有特殊证书要求时 | 默认 `true` 校验主机名。确认数据库证书只支持 CA 校验时可填 `false`，证书链仍会校验。 |
-| `COOKIE_DOMAIN` | 跨子域共享会话时 | 生产站点可填 `.flatpak.cn`，按实际站点域名调整。 |
-| `LOGTO_ENDPOINT`、`LOGTO_APP_ID`、`LOGTO_API_RESOURCE` | 沿用或更换 Logto 时核对 | 填现网 Logto 地址、应用 ID 和 API 资源标识。多个应用 ID 用英文逗号分隔。 |
-| `LOGTO_M2M_APP_ID`、`LOGTO_M2M_APP_SECRET` | 修改昵称或头像需要回退到 Management API 时 | 填有相应权限的 Logto Machine-to-machine 应用凭据。 |
-| `LOGTO_ISSUER`、`LOGTO_JWKS_URI`、`LOGTO_AUTO_CREATE_USERS` | 需要覆盖默认登录行为时 | 前两项默认从 Logto 地址推导。禁止首次登录自动创建本地账号时，第三项填 `false`。 |
+| `JUMBOTRON_ISSUER` | 开放社区登录时 | 新账号中心的 HTTPS Issuer，例如 `https://auth.jumbotron.cn`。 |
+| `JUMBOTRON_CLIENT_ID`、`JUMBOTRON_CLIENT_SECRET` | 开放社区登录时 | 在 Jumbotron Auth 服务登记的客户端 ID 与密钥。 |
+| `JUMBOTRON_CALLBACK_URL`、`JUMBOTRON_WEB_ORIGIN` | 开放社区登录时 | 回调需与登记值一致，网页来源用于校验本站会话写操作。 |
 | `COS_SECRET_ID`、`COS_SECRET_KEY`、`COS_BUCKET`、`COS_REGION` | 通过环境变量配置媒体 COS 时 | 四项一起填写。后台已保存完整 COS 配置时可沿用数据库中的配置。 |
 | `COS_URL` | 媒体 COS 使用自定义域名时 | 填完整的 HTTPS 基址。用环境变量设置此项时，也要一并填写上面的四项 COS 变量。 |
 | `COS_BACKUP_BUCKET`、`COS_BACKUP_REGION` | 启用后台备份和恢复时 | 填私有备份桶。地域默认沿用媒体桶地域。CNB 备份作业也要配置对应桶和访问凭据。 |
@@ -291,7 +290,7 @@ EdgeOne 文档列出的环境变量值上限为 1000 字节。如果 CA 的 Base
 
 #### 云函数环境变量示例
 
-复制前换成实际的 MySQL 公网连接信息，并补上数据库密码和 JWT 签名密钥。使用专用 CA 时，按上表添加 `DB_SSL_CA_BASE64`。媒体 COS 走环境变量时填齐账号、密钥、桶名和地域。后台备份使用 `COS_BACKUP_BUCKET` 指定私有桶。Logto 示例沿用当前站点设置，留空的可选项可省略。
+复制前换成实际的 MySQL 公网连接信息，并补上数据库密码和 JWT 签名密钥。使用专用 CA 时，按上表添加 `DB_SSL_CA_BASE64`。媒体 COS 走环境变量时填齐账号、密钥、桶名和地域。后台备份使用 `COS_BACKUP_BUCKET` 指定私有桶。Jumbotron 客户端密钥从账户中心登记配置取得。
 
 ```dotenv
 DB_HOST=mysql-public.example.com
@@ -308,15 +307,18 @@ COS_REGION=
 COS_URL=
 COS_BACKUP_BUCKET=
 COS_BACKUP_REGION=
-LOGTO_ENDPOINT=https://auth.jumbotron.cn
-LOGTO_APP_ID=c2r6gi7qwog87l2gfw226,7olvb727nx6cznyuo3zl7
-LOGTO_API_RESOURCE=https://api.flatpak.cn
-LOGTO_ISSUER=
-LOGTO_JWKS_URI=
-LOGTO_AUTO_CREATE_USERS=true
-LOGTO_M2M_APP_ID=
-LOGTO_M2M_APP_SECRET=
+JUMBOTRON_ISSUER=https://auth.jumbotron.cn
+JUMBOTRON_WEB_ORIGIN=https://apps.flatpak.cn
+JUMBOTRON_CALLBACK_URL=https://api.flatpak.cn/api/v2/auth/callback
+JUMBOTRON_CLIENT_ID=flatpakcn
+JUMBOTRON_CLIENT_SECRET=
 ```
+
+### 启用 Flatpak Apps 登录
+
+1. 在 Jumbotron Auth 的 `cloud-functions` 目录，使用认证库连接配置运行 `go run . client`，登记客户端 `flatpakcn` 和精确回调 `https://api.flatpak.cn/api/v2/auth/callback`。将登记时使用的密钥填入业务 API 的 `JUMBOTRON_CLIENT_SECRET`。
+2. 在业务数据库运行 `npm --prefix backend run migrate`。保留 Logto 用户原有的收藏、评论和应用集时，在开放登录前使用账号导入生成的映射文件运行 `npm --prefix backend run bind:jumbotron -- <映射文件>` 预检，再加 `--apply` 写入绑定。首次登录的新用户会自动创建业务记录。同邮箱的旧账号需要使用映射绑定。
+3. 部署业务 API 后，从 Flatpak Apps 的「我的」发起登录并验证回跳。业务 API 的 `GET /api/v2/auth/session` 响应中，`data.loginAvailable` 表示服务端已配置登录所需的环境变量。
 
 ### 其他配置位置
 
