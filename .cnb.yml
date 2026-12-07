@@ -130,6 +130,15 @@ main:
         enable: true
         submodules: false
       stages:
+        # 迁移幂等（schema_migrations 台账 + CREATE TABLE IF NOT EXISTS），
+        # 部署前先应用未执行的 migrations/mysql/*.sql，避免新代码引用缺失的表。
+        - name: 应用生产数据库迁移
+          imports:
+            - >-
+              https://cnb.cool/FlatpakCN/EO-Token/-/blob/main/Flathub-Sync.yml
+          script:
+            - npm --prefix backend ci --omit=dev --no-audit --no-fund
+            - npm --prefix backend run migrate
         - name: 验证后端 MySQL 5.7 接口
           script:
             - bash backend/test/run-mysql57.sh
