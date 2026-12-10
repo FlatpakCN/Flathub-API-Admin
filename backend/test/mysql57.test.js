@@ -80,6 +80,19 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal((await api('/api/v2/search?keyword=%25&category=graphic&keyword_tag=PIXEL')).total, 1);
     assert.equal((await api('/api/v2/search?keyword=Builder')).total, 0);
     await api('/api/v2/appstream/' + legacyAppId, undefined, undefined, 404);
+    const seedViews = await db.query('SELECT count FROM app_view_daily WHERE app_id = $1', [appId]);
+    const hiddenAppId = 'org.example.HiddenSummary';
+    await db.query('INSERT INTO apps_original (app_id, name_en) VALUES ($1, $2)', [hiddenAppId, 'Hidden']);
+    await db.query('INSERT INTO apps_localized (app_id, is_hidden) VALUES ($1, true)', [hiddenAppId]);
+    const summaryUrl = '/api/v2/appstream/batch/summary';
+    const summaries = await api(`${summaryUrl}?id=${legacyAppId}&id=${hiddenAppId}&id=${appId}&id=missing&id=${appId}`);
+    assert.deepEqual(summaries.map(({ id, name, icon }) => ({ id, name, icon })), [
+      { id: appId, name: 'Migration % Name', icon: 'https://example.com/logo.png' },
+    ]);
+    assert.deepEqual(await db.query('SELECT count FROM app_view_daily WHERE app_id = $1', [appId]), seedViews);
+    await api(summaryUrl, undefined, undefined, 400);
+    assert.equal((await api('/api/v2/app-collections/hot')).kind, 'hot');
+    assert.equal((await api('/api/v2/app-collections/trending')).kind, 'trending');
     await api('/api/admin/builder/config', undefined, undefined, 404);
 
     await db.query(

@@ -1,4 +1,4 @@
-const { readFile, writeFile, mkdir, copyFile, rm } = require('node:fs/promises');
+const { readFile, writeFile, mkdir, copyFile, cp, rm } = require('node:fs/promises');
 const path = require('node:path');
 const esbuild = require('esbuild');
 
@@ -73,6 +73,7 @@ async function main() {
   };
   await writeFile(path.join(output, 'package.json'), JSON.stringify(dependencies, null, 2) + '\n');
   await copyFile(path.join(backend, 'package-lock.json'), path.join(output, 'package-lock.json'));
+  await cp(path.join(frontend, 'edge-functions'), path.join(output, 'edge-functions'), { recursive: true });
   await copyFile(path.join(frontend, 'edgeone.json'), path.join(output, 'edgeone.json'));
 }
 

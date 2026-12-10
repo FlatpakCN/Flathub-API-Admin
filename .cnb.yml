@@ -147,6 +147,7 @@ main:
             - npm --prefix frontend ci
         - name: 构建 Vite 项目
           script:
+            - node --test frontend/test/catalog.test.mjs
             - npm --prefix frontend run build:edgeone
         - name: 部署到 EdgeOne Pages
           imports:

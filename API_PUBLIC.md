@@ -165,6 +165,10 @@
 { "code": 404, "message": "应用不存在", "data": null }
 ```
 
+### 批量获取应用摘要 `GET /api/v2/appstream/batch/summary`
+
+使用重复的 `id` 参数，每次最多 25 个应用，例如 `?id=org.gimp.GIMP&id=org.videolan.VLC`。`data` 是由 `{ id, name, summary, icon }` 组成的数组，优先返回本地化内容，按请求顺序去重，并省略不存在、已隐藏或已下线的自建应用。调用此接口不会增加详情访问计数。
+
 ---
 
 ## 3. 搜索应用 `GET /api/v2/search`
@@ -785,6 +789,7 @@ LOGO 和截图本地路径格式：
 |---|------|------|------|:----:|:------------:|
 | 1 | GET | `/api/v2/appstream` | 应用 ID 列表（分页） | ✅ | ✅ |
 | 2 | GET | `/api/v2/appstream/:app_id` | 应用详情 | — | ✅ |
+| — | GET | `/api/v2/appstream/batch/summary` | 批量应用摘要 | — | — |
 | 3 | GET | `/api/v2/search` | 搜索应用（多条件筛选） | ✅ | — |
 | 4 | GET | `/api/v2/collection/:type` | 收藏集数据 | ✅ | ✅ |
 | 5 | GET | `/api/v2/collection/category` | 分类列表 | — | ✅ |

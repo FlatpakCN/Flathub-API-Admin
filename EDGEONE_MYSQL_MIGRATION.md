@@ -125,5 +125,6 @@ EdgeOne 通过函数入口把请求交给 Express，无需设置 HTTP 服务端�
 - 存量数据库从空 MySQL 库开始，安装含开发依赖的后端包，并执行 `npm --prefix backend run import:postgres`。配置 `SOURCE_DB_HOST`、`SOURCE_DB_PORT`、`SOURCE_DB_NAME`、`SOURCE_DB_USER`、`SOURCE_DB_PASSWORD`、可选的 `SOURCE_DB_SCHEMA`、`SOURCE_DB_SSL`、`SOURCE_DB_SSL_CA_BASE64`，以及 PostgreSQL 历史无时区时间所用的 `SOURCE_DB_TIMEZONE`。源端使用只读快照，目标端按表校验行数并在同一事务中导入。旧运行中的任务标为中断，需按业务重提。
 - 原服务的 `/uploads/...` 文件按相同相对路径迁至媒体桶的 `legacy-uploads/`，已有链接由同路径跳转到 COS。应用级备份归档保存五张应用表和其中的 COS 引用，历史归档内的本地媒体在恢复时上传。COS 数据保留依赖桶策略。
 - 运行 `npm --prefix frontend ci` 和 `npm --prefix frontend run build:edgeone` 得到 `frontend/dist`。部署产物包含 Vue 静态文件、Express 云函数入口和运行依赖清单。CI 延续 CNB 中的 EdgeOne 项目绑定。预发布先核对项目依赖安装、函数路由、数据库 TLS、真实客户端 IP、Cookie 与 COS，再绑定或切换 `api.flatpak.cn`。
+- 部署产物同时包含公开目录 Edge Function。预览部署后，对同一访问节点连续请求 `/api/v2/catalog?section=collections&limit=8`，确认响应 `X-Catalog-Cache` 从 `MISS` 变为 `HIT`，并核对命中时没有新的 `/api/v2/app-collections` 云函数日志。首次填充与命中之间预留缓存写入时间，并绕过浏览器缓存。精选及分类缓存 5 分钟，排行及应用集缓存 1 分钟。
 
 为保持既有调用方式，小文件继续通过原 multipart 上传。超过 4 MB 的自带后台页面通过同一 API 申请 COS 直传，上传完成后回到原 API 获取原响应结构。单请求超过 EdgeOne 6 MB 上限的第三方 multipart 调用也需采用直传流程。备份下载保留原路径，授权后返回 COS 短期链接，原下载入口可跟随重定向。 [Cloud Functions 上限](https://pages.edgeone.ai/zh/document/cloud-functions)

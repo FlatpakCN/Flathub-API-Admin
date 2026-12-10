@@ -79,14 +79,12 @@ router.get('/app-collections',
 );
 
 // 热门 / 飙升应用排行（本站访问统计；公开，替代原 Flathub 收藏集数据源）
-router.get('/app-collections/hot',
-  rateLimit(60 * 1000, 60),
-  publicCtrl.getRankedApps
-);
-router.get('/app-collections/trending',
-  rateLimit(60 * 1000, 60),
-  publicCtrl.getRankedApps
-);
+for (const kind of ['hot', 'trending']) {
+  router.get(`/app-collections/${kind}`,
+    rateLimit(60 * 1000, 60),
+    (req, res) => publicCtrl.getRankedApps(req, res, kind)
+  );
+}
 
 // 包含某应用的应用集（应用详情页"相关应用集"；公开，按访问量取前 6）
 router.get('/app-collections/for-app/:appId',
@@ -162,6 +160,9 @@ router.get('/search', publicCtrl.searchApps);
 
 // 应用列表
 router.get('/appstream', publicCtrl.listApps);
+
+// 已安装应用卡片的公开摘要，不增加详情访问计数
+router.get('/appstream/batch/summary', publicCtrl.getAppSummaries);
 
 // 应用详情
 router.get('/appstream/:app_id', publicCtrl.getAppDetail);

@@ -228,6 +228,37 @@ async function getAppDetail(req, res) {
   }
 }
 
+/** GET /api/v2/appstream/batch/summary?id=app.one&id=app.two */
+async function getAppSummaries(req, res) {
+  const ids = Array.isArray(req.query.id) ? req.query.id : [req.query.id];
+  if (!ids.length || ids.length > 25 || ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 255)) {
+    return fail(res, '请提供 1–25 个有效的应用 ID', 400, 400);
+  }
+
+  try {
+    const uniqueIds = [...new Set(ids)];
+    const { rows } = await pool.query(`
+      SELECT o.app_id, o.name_en, o.summary_en, l.name_zh, l.summary_zh,
+             NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS icon
+      FROM apps_original o
+      LEFT JOIN apps_localized l ON l.app_id = o.app_id
+      WHERE o.app_id IN ($1)
+        AND (l.is_hidden IS NULL OR l.is_hidden = false)
+        AND NOT (${LEGACY_BUILD_APP})
+    `, [uniqueIds]);
+    const items = new Map(rows.map(row => [row.app_id, {
+      id: row.app_id,
+      name: row.name_zh || row.name_en,
+      summary: row.summary_zh || row.summary_en,
+      icon: row.icon || null,
+    }]));
+    return success(res, uniqueIds.map(id => items.get(id)).filter(Boolean));
+  } catch (err) {
+    console.error('[Public] getAppSummaries error:', err.message);
+    return fail(res, '获取应用摘要失败');
+  }
+}
+
 /**
  * GET /api/v2/collection/:type
  * 获取缓存的 Flathub 收藏集数据（已本地化）
@@ -622,12 +653,10 @@ async function getCategoryApps(req, res) {
 }
 
 /**
- * GET /api/v2/search
  * GET /api/v2/app-collections/hot|trending —— 热门/飙升应用排行（本站访问统计）
  */
-async function getRankedApps(req, res) {
+async function getRankedApps(req, res, kind) {
   try {
-    const kind = req.params.kind === 'trending' ? 'trending' : 'hot';
     const limit = Math.min(24, Math.max(1, parseInt(req.query.limit, 10) || 12));
     const days = kind === 'trending' ? 7 : null;
     const list = await getRankedAppSummaries({ days, limit });
@@ -793,4 +822,4 @@ async function searchApps(req, res) {
   }
 }
 
-module.exports = { listApps, getAppDetail, getCollection, getAppOfDay, getAppsOfWeek, getCategoryList, getCategoryApps, searchApps, getRankedApps };
+module.exports = { listApps, getAppDetail, getAppSummaries, getCollection, getAppOfDay, getAppsOfWeek, getCategoryList, getCategoryApps, searchApps, getRankedApps };
