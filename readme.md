@@ -17,7 +17,7 @@
 - 🔐 **用户与权限管理** — 多用户、角色、权限的细粒度管理
 - 💾 **数据备份/恢复** — 应用数据归档和 COS 存储，支持上传恢复
 
-对外提供的公共 API **100% 兼容 Flathub 原生 OpenAPI 规范**，用户只需更换域名即可使用。
+对外提供两套公共 API：`/api/v2`（站内统一包裹，字段本地化）与 `/api/v2/flathub`（直接对齐 Flathub 官方 OpenAPI 结构，无需改造即可对接官方客户端）。
 
 ---
 
@@ -233,6 +233,21 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 | GET | `/api/v2/search` | 搜索应用（名称/分类/关键词/开发者/许可证/移动端等筛选） |
 | GET | `/api/v2/collection/:type` | 收藏集数据 |
 | GET | `/api/v2/app-picks/:type` | App Picks |
+
+### 官方兼容 API（无需认证，`/api/v2/flathub`）
+
+直接返回 Flathub 官方 OpenAPI 结构（无 `{ code, message, data }` 包裹）：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/v2/flathub/appstream` | 应用 ID 列表（`filter` / `sort`） |
+| GET | `/api/v2/flathub/appstream/:app_id` | 应用详情（`locale`） |
+| POST | `/api/v2/flathub/search` | 官方搜索（`query` + `filters` + `hits_per_page`） |
+| GET | `/api/v2/flathub/collection/{popular\|trending\|recently-added\|...}` | 收藏集（`page` / `per_page` / `locale`） |
+| GET | `/api/v2/flathub/summary/:app_id`、`/runtimes`、`/platforms` 等 | 摘要 / 运行时 / 平台 |
+| GET | `/api/v2/flathub/app-picks/app-of-the-day[/:date]` | 每日精选 |
+
+完整端点与数据缺口说明见 `API_PUBLIC.md` 第 9 节。
 
 ### 管理 API（需 JWT 认证）
 

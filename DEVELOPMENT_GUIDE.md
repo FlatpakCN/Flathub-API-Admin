@@ -6,7 +6,7 @@
 
 ## 📋 项目概述
 
-本系统为 Flathub 官方应用商店提供镜像加速与中文本地化编辑能力。应用数据由 **CNB 流水线**从 Flathub 官方 API 同步并缓存到本地 PostgreSQL（服务进程内不再执行同步），前端提供管理后台进行本地化编辑、同步日志查看、系统配置、用户权限管理等操作。对外公共 API 100% 兼容 Flathub 原生 OpenAPI 规范。
+本系统为 Flathub 官方应用商店提供镜像加速与中文本地化编辑能力。应用数据由 **CNB 流水线**从 Flathub 官方 API 同步并缓存到本地 MySQL（服务进程内不再执行同步），前端提供管理后台进行本地化编辑、同步日志查看、系统配置、用户权限管理等操作。对外提供 `/api/v2`（站内统一包裹）与 `/api/v2/flathub`（Flathub 官方 OpenAPI 结构）两套公共 API。
 
 ---
 
@@ -88,12 +88,14 @@ backend/
 │   │   ├── authController.js     # 登录、获取当前用户、修改密码
 │   │   ├── backupController.js   # 备份创建/列表/恢复/删除/上传校验
 │   │   ├── publicController.js   # 对外公共 API（镜像加速）
+│   │   ├── flathubCompatController.js # Flathub 官方 v2 兼容层（无包裹）
 │   │   └── userController.js     # 用户/角色/权限/操作定义/操作日志 CRUD
 │   ├── middleware/
 │   │   └── auth.js               # JWT Bearer Token 验证中间件
 │   ├── routes/
 │   │   ├── admin.js              # 所有管理 API 路由（含 multer 配置）
-│   │   └── public.js             # 对外公共 API 路由
+│   │   ├── public.js             # 对外公共 API 路由
+│   │   └── flathubCompat.js      # Flathub 官方 v2 兼容路由
 │   ├── services/
 │   │   ├── appService.js         # 应用数据合并：本地化 > 英文，对外 API 响应构建
 │   │   ├── syncService.js        # 全量/增量同步核心逻辑，并发 Worker 池（仅流水线脚本调用）
@@ -268,9 +270,30 @@ backup_20260524_231322.tar.gz
 | GET | `/api/v2/appstream` | 应用 ID 列表（支持 `filter` 和 `sort` 参数） | ✅ |
 | GET | `/api/v2/appstream/:app_id` | 应用详情（本地化优先） | ✅ |
 | GET | `/api/v2/search` | 搜索应用（多条件筛选，返回本地化摘要列表） | — |
-| GET | `/api/v2/search` | 搜索应用（多条件筛选，本地化优先） | — |
 | GET | `/api/v2/collection/:type` | 收藏集数据（popular/trending/recently-added/recently-updated/mobile） | ✅ |
 | GET | `/api/v2/app-picks/:type` | App Picks（day/week） | ✅ |
+
+> `/api/v2` 接口的响应为站内统一包裹 `{ code, message, data }`。
+
+### 官方兼容 API（无需认证，`/api/v2/flathub`）
+
+直接返回 Flathub 官方 OpenAPI 结构（无包裹），使用官方分页参数 `page` / `per_page` / `hits_per_page` 与 `locale`：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/v2/flathub/appstream` | 应用 ID 列表（`filter` / `sort`） |
+| GET | `/api/v2/flathub/appstream/:app_id` | 应用详情（`locale`，含 `bundle`） |
+| POST | `/api/v2/flathub/search` | 官方搜索（`query` + `filters`） |
+| GET | `/api/v2/flathub/summary/:app_id` | 应用摘要 |
+| GET | `/api/v2/flathub/runtimes`、`/platforms` | 运行时 / 平台 |
+| GET | `/api/v2/flathub/addon/:app_id`、`/is-fullscreen-app/:app_id` | 附加组件 / 全屏标记 |
+| GET | `/api/v2/flathub/eol/rebase[/:app_id]`、`/eol/message[/:app_id]` | EOL 信息 |
+| GET | `/api/v2/flathub/collection/category[/:category[/subcategories]]` | 分类 |
+| GET | `/api/v2/flathub/collection/{popular,trending,recently-added,recently-updated,mobile,verified,favorites}` | 收藏集 |
+| GET | `/api/v2/flathub/collection/developer[/:developer]`、`/keywords`、`/keyword?keyword=` | 开发者 / 关键词 |
+| GET | `/api/v2/flathub/app-picks/app-of-the-day[/:date]`、`/apps-of-the-week[/:date]` | 精选 |
+
+实现见 `backend/src/routes/flathubCompat.js` 与 `backend/src/controllers/flathubCompatController.js`，端点的数据缺口说明见 `API_PUBLIC.md` 第 9 节。
 
 ### 管理 API（需 JWT 认证）
 

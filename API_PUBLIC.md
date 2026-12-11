@@ -1,8 +1,8 @@
 # Flathub 镜像加速 — 公共 API 文档
 
-> 对外公共 API 路径前缀：`/api/v2`
+> 对外公共 API 路径前缀：`/api/v2`（站内统一包裹：`{ code, message, data }`）
 >
-> **设计目标**：100% 兼容 Flathub 原生 OpenAPI 规范，用户只需更换域名即可使用。
+> **官方兼容层**：`/api/v2/flathub` 直接返回 Flathub 官方 OpenAPI 结构（无包裹），适合直接对接官方 v2 的客户端，详见第 9 节。
 > **数据策略**：优先返回本地化字段（`name_zh` / `summary_zh` / `description_zh`），无自定义时自动 fallback 到官方原始英文。
 > **隐藏策略**：管理后台标记为「隐藏」的应用在公共 API 中**完全不可见**。
 
@@ -18,6 +18,7 @@
 6. [分类下应用](#6-获取分类下应用列表-get-apiv2collectioncategorycategory)
 7. [每日精选](#7-获取每日精选-get-apiv2app-picksapp-of-the-daydate)
 8. [每周精选](#8-获取每周精选-get-apiv2app-picksapps-of-the-weekdate)
+9. [官方兼容 API](#9-官方兼容-api-apiv2flathub)
 
 ---
 
@@ -721,6 +722,73 @@ apps 条目中的每个对象包含：`app_id`、`position`、`isFullscreen`，�
 
 ---
 
+## 9. 官方兼容 API（`/api/v2/flathub`）
+
+> 面向需要直接对接 Flathub 官方 v2 的客户端，响应结构与
+> [flathub.org/api/v2/openapi.json](https://flathub.org/api/v2/openapi.json) 对齐。
+
+与上文 `/api/v2` 接口的区别：
+
+- **不使用** `{ code, message, data }` 包裹，直接返回官方 JSON 结构
+- 分页参数使用官方命名：`page` / `per_page` / `hits_per_page`
+- `locale` 按官方语义：`zh*` 返回中文，其余返回英文
+- 隐藏应用、自建应用的可见性规则与站内接口一致
+
+### 已实现端点
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/v2/flathub/appstream` | 应用 ID 列表（`filter`、`sort`，返回 `string[]`） |
+| GET | `/api/v2/flathub/appstream/:app_id` | 应用详情（`locale`，补官方 `bundle` 字段） |
+| POST | `/api/v2/flathub/search` | 官方搜索（body：`query`、`filters`、`hits_per_page`、`page`） |
+| GET | `/api/v2/flathub/summary/:app_id` | 应用大小 / 架构摘要 |
+| GET | `/api/v2/flathub/runtimes` | 运行时使用统计 |
+| GET | `/api/v2/flathub/platforms` | 平台信息（本站未同步，返回 `{}`） |
+| GET | `/api/v2/flathub/addon/:app_id` | 附加组件（本站未同步，返回 `[]`） |
+| GET | `/api/v2/flathub/is-fullscreen-app/:app_id` | 是否全屏应用 |
+| GET | `/api/v2/flathub/eol/rebase[/:app_id]` | EOL 迁移信息 |
+| GET | `/api/v2/flathub/eol/message[/:app_id]` | EOL 提示 |
+| GET | `/api/v2/flathub/collection/category` | 分类列表（返回 `string[]`） |
+| GET | `/api/v2/flathub/collection/category/:category[/subcategories]` | 分类下应用（支持 `page` / `per_page` / `locale` / `sort_by` / `subcategory`） |
+| GET | `/api/v2/flathub/collection/{popular,trending,recently-added,recently-updated,mobile,verified,favorites}` | 收藏集，返回 Meilisearch 结构 |
+| GET | `/api/v2/flathub/collection/developer[/:developer]` | 开发者列表 / 开发者应用 |
+| GET | `/api/v2/flathub/collection/keywords`、`/collection/keyword?keyword=` | 关键词列表 / 关键词应用 |
+| GET | `/api/v2/flathub/app-picks/app-of-the-day[/:date]` | 每日精选（`{ app_id, day }`） |
+| GET | `/api/v2/flathub/app-picks/apps-of-the-week[/:date]` | 每周精选（`{ apps: [...] }`） |
+
+### 搜索请求示例
+
+```http
+POST /api/v2/flathub/search?locale=zh
+Content-Type: application/json
+
+{
+  "query": "gimp",
+  "filters": [{ "filterType": "category", "value": "Graphics" }],
+  "hits_per_page": 21,
+  "page": 1
+}
+```
+
+`filters[].filterType` 支持：`category`、`keyword`、`developer`、`license`、`type`、`mobile`、`free`、`eol`；未知类型会被忽略。
+
+### 数据缺口说明
+
+以下官方字段依赖 flatpak summary / verification 数据，本站未同步，兼容层返回官方允许的空值或最小合法值：
+
+| 端点 / 字段 | 返回值 |
+|-------------|--------|
+| `platforms` | `{}` |
+| `addon/:app_id` | `[]` |
+| `collection/verified`、`collection/favorites` | 空 `hits` |
+| `eol/*` | 空映射或 `null`（应用不存在时为 404） |
+| `summary` 的 `arches` / 大小字段 | `[]` / `null` |
+| `AppsIndex.verification_*` | 默认值 |
+
+> 收藏集数据来自同步缓存（每个类型约一页），分页只能在已缓存条目范围内生效。
+
+---
+
 ## 全局说明
 
 ### 统一响应格式
@@ -797,6 +865,9 @@ LOGO 和截图本地路径格式：
 | 7 | GET | `/api/v2/app-picks/app-of-the-day[/:date]` | 每日精选 | — | ✅ |
 | 8 | GET | `/api/v2/app-picks/apps-of-the-week[/:date]` | 每周精选 | — | ✅ |
 | — | GET | `/api/v2/app-picks/app-of-the-week[/:date]` | 每周精选（别名） | — | ✅ |
+
+> **关于「兼容 Flathub」**：上表 `/api/v2` 接口在字段语义上与官方对齐，但响应仍为站内统一包裹结构。
+> 需要直接使用官方裸 JSON 的客户端请使用 `/api/v2/flathub`（见第 9 节）。
 
 ---
 

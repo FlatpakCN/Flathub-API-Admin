@@ -1,7 +1,11 @@
 # Flathub 镜像加速 & 本地化增强后台管理系统 — API 文档
 
+> 本文档覆盖 `/api/v2`（站内包裹）与 `/api/admin` 接口。
+> 新增的 `/api/v2/flathub` Flathub 官方兼容层（官方裸 JSON）见根目录 `API_PUBLIC.md` 第 9 节。
+
 **基础 URL：**
 - 公共 API: `/api/v2`
+- 官方兼容 API: `/api/v2/flathub`
 - 管理后台 API: `/api/admin`
 
 **认证方式：** 管理后台接口除 `POST /auth/login` 外均需携带 JWT Token（Authorization: Bearer `<token>`）
