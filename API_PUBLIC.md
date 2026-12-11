@@ -726,6 +726,8 @@ apps 条目中的每个对象包含：`app_id`、`position`、`isFullscreen`，�
 
 > 面向需要直接对接 Flathub 官方 v2 的客户端，响应结构与
 > [flathub.org/api/v2/openapi.json](https://flathub.org/api/v2/openapi.json) 对齐。
+>
+> 在线文档与调试：`/api/v2/flathub/docs`；OpenAPI 描述：`/api/v2/flathub/openapi.json`。
 
 与上文 `/api/v2` 接口的区别：
 

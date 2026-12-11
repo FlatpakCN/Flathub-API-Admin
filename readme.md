@@ -247,7 +247,7 @@ apps_localized ← 管理员手动编辑（同步永不修改）
 | GET | `/api/v2/flathub/summary/:app_id`、`/runtimes`、`/platforms` 等 | 摘要 / 运行时 / 平台 |
 | GET | `/api/v2/flathub/app-picks/app-of-the-day[/:date]` | 每日精选 |
 
-完整端点与数据缺口说明见 `API_PUBLIC.md` 第 9 节。
+完整端点与数据缺口说明见 `API_PUBLIC.md` 第 9 节，在线文档与调试入口：`/api/v2/flathub/docs`。
 
 ### 管理 API（需 JWT 认证）
 

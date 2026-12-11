@@ -14,6 +14,58 @@ const express = require('express');
 const router = express.Router();
 const ctrl = require('../controllers/flathubCompatController');
 const { publicRawCache } = require('../middleware/publicCache');
+const flathubOpenapi = require('../docs/flathubOpenapi');
+
+const DOCS_HTML = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FlatpakCN Flathub 兼容 API 文档</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css">
+  <style>
+    body { margin: 0; }
+    .compat-banner {
+      padding: 10px 20px;
+      background: #f5f7fa;
+      border-bottom: 1px solid #e4e7ed;
+      font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #606266;
+    }
+    .compat-banner a { color: #409eff; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="compat-banner">
+    本页为 FlatpakCN 的 Flathub 官方兼容层（/api/v2/flathub），未包裹站内 code/message/data 结构；
+    依赖 flatpak summary / verification 的字段未同步时返回空值。
+    官方原版文档：<a href="https://flathub.org/api/v2/docs" target="_blank" rel="noopener">flathub.org/api/v2/docs</a>
+  </div>
+  <div id="swagger-ui"></div>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js" crossorigin></script>
+  <script>
+    window.onload = function () {
+      window.ui = SwaggerUIBundle({
+        url: './openapi.json',
+        dom_id: '#swagger-ui',
+        deepLinking: true,
+        presets: [SwaggerUIBundle.presets.apis],
+        layout: 'BaseLayout'
+      });
+    };
+  </script>
+</body>
+</html>`;
+
+// 在线文档与 OpenAPI 描述
+router.get('/docs', (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=300');
+  res.type('html').send(DOCS_HTML);
+});
+router.get('/openapi.json', (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json(flathubOpenapi);
+});
 
 // 应用列表 / 详情 / 搜索
 router.get('/appstream', publicRawCache(60 * 1000), ctrl.listAppstream);
