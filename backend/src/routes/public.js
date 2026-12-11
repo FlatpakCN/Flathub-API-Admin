@@ -41,6 +41,7 @@ const userCollectionCtrl = require('../controllers/userCollectionController');
 const userFavoriteCtrl = require('../controllers/userFavoriteController');
 const { optionalUser, requireUser } = require('../middleware/sessionAuth');
 const { rateLimit } = require('../middleware/rateLimit');
+const { publicCache } = require('../middleware/publicCache');
 
 // Jumbotron OIDC 登录和本站会话
 router.get('/auth/start', rateLimit(60 * 1000, 30), sessionCtrl.start);
@@ -73,8 +74,10 @@ router.post('/notifications/read',
 );
 
 // 应用集专区（首页右侧栏；公开，仅非空应用集）
+// 关键词搜索的 key 空间不可控，带 keyword 时不进缓存
 router.get('/app-collections',
   rateLimit(60 * 1000, 60),
+  publicCache(60 * 1000, 30, (req) => Boolean(String(req.query.keyword || '').trim())),
   userCollectionCtrl.listPublic
 );
 
@@ -82,6 +85,7 @@ router.get('/app-collections',
 for (const kind of ['hot', 'trending']) {
   router.get(`/app-collections/${kind}`,
     rateLimit(60 * 1000, 60),
+    publicCache(60 * 1000),
     (req, res) => publicCtrl.getRankedApps(req, res, kind)
   );
 }
@@ -167,19 +171,19 @@ router.get('/appstream/batch/summary', publicCtrl.getAppSummaries);
 // 应用详情
 router.get('/appstream/:app_id', publicCtrl.getAppDetail);
 
-// 分类列表（必须在 collection/:type 之前）
-router.get('/collection/category', publicCtrl.getCategoryList);
-router.get('/collection/category/:category', publicCtrl.getCategoryApps);
+// 分类列表（必须在 collection/:type 之前；分类几乎不变，缓存 5 分钟）
+router.get('/collection/category', publicCache(5 * 60 * 1000, 120), publicCtrl.getCategoryList);
+router.get('/collection/category/:category', publicCache(60 * 1000), publicCtrl.getCategoryApps);
 
 // 收藏集缓存
-router.get('/collection/:type', publicCtrl.getCollection);
+router.get('/collection/:type', publicCache(60 * 1000), publicCtrl.getCollection);
 
 // App Picks（兼容 Flathub 原生路径，可选日期参数）
-router.get('/app-picks/app-of-the-day', publicCtrl.getAppOfDay);
-router.get('/app-picks/app-of-the-day/:date', publicCtrl.getAppOfDay);
-router.get('/app-picks/apps-of-the-week', publicCtrl.getAppsOfWeek);
-router.get('/app-picks/apps-of-the-week/:date', publicCtrl.getAppsOfWeek);
-router.get('/app-picks/app-of-the-week', publicCtrl.getAppsOfWeek);
-router.get('/app-picks/app-of-the-week/:date', publicCtrl.getAppsOfWeek);
+router.get('/app-picks/app-of-the-day', publicCache(60 * 1000), publicCtrl.getAppOfDay);
+router.get('/app-picks/app-of-the-day/:date', publicCache(5 * 60 * 1000), publicCtrl.getAppOfDay);
+router.get('/app-picks/apps-of-the-week', publicCache(60 * 1000), publicCtrl.getAppsOfWeek);
+router.get('/app-picks/apps-of-the-week/:date', publicCache(5 * 60 * 1000), publicCtrl.getAppsOfWeek);
+router.get('/app-picks/app-of-the-week', publicCache(60 * 1000), publicCtrl.getAppsOfWeek);
+router.get('/app-picks/app-of-the-week/:date', publicCache(5 * 60 * 1000), publicCtrl.getAppsOfWeek);
 
 module.exports = router;

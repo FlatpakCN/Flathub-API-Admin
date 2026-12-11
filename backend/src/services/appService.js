@@ -170,6 +170,11 @@ async function recordAppView(appId, ip = '') {
         VALUES ($1, CURRENT_DATE, 1)
         ON DUPLICATE KEY UPDATE count = count + 1
       `, [appId]);
+      // 热门排行读这张预聚合表，避免每次都全表汇总按日明细
+      await db.query(`
+        INSERT INTO app_view_total (app_id, views) VALUES ($1, 1)
+        ON DUPLICATE KEY UPDATE views = views + 1
+      `, [appId]);
     });
   } catch (error) {
     console.error('[AppService] 记录访问计数失败:', error.message);
@@ -184,22 +189,34 @@ async function recordAppView(appId, ip = '') {
  * @returns {Array} [{ app_id, app_name, views }]
  */
 async function getAppViewRanking({ days = null, limit = 10 } = {}) {
-  const windowClause = days ? `AND v.view_date >= DATE_SUB(CURRENT_DATE, INTERVAL ($2 - 1) DAY)` : '';
-  const params = days ? [limit, days] : [limit];
-  const { rows } = await pool.query(`
-    SELECT v.app_id,
-           SUM(v.count) AS views,
-           COALESCE(l.name_zh, o.name_en, v.app_id) AS app_name
-    FROM app_view_daily v
-    LEFT JOIN apps_original o ON o.app_id = v.app_id
-    LEFT JOIN apps_localized l ON l.app_id = v.app_id
-    WHERE COALESCE(l.is_hidden, false) = false
-      AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null'), '') <> 'builder'
-      ${windowClause}
-    GROUP BY v.app_id, o.name_en, l.name_zh
-    ORDER BY views DESC
-    LIMIT $1
-  `, params);
+  // 全时段热门直接读预聚合表（详情访问时同步累加），近 N 天飙升仍看按日明细
+  const { rows } = days
+    ? await pool.query(`
+        SELECT v.app_id,
+               SUM(v.count) AS views,
+               COALESCE(l.name_zh, o.name_en, v.app_id) AS app_name
+        FROM app_view_daily v
+        LEFT JOIN apps_original o ON o.app_id = v.app_id
+        LEFT JOIN apps_localized l ON l.app_id = v.app_id
+        WHERE COALESCE(l.is_hidden, false) = false
+          AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null'), '') <> 'builder'
+          AND v.view_date >= DATE_SUB(CURRENT_DATE, INTERVAL ($2 - 1) DAY)
+        GROUP BY v.app_id, o.name_en, l.name_zh
+        ORDER BY views DESC
+        LIMIT $1
+      `, [limit, days])
+    : await pool.query(`
+        SELECT t.app_id,
+               t.views AS views,
+               COALESCE(l.name_zh, o.name_en, t.app_id) AS app_name
+        FROM app_view_total t
+        LEFT JOIN apps_original o ON o.app_id = t.app_id
+        LEFT JOIN apps_localized l ON l.app_id = t.app_id
+        WHERE COALESCE(l.is_hidden, false) = false
+          AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null'), '') <> 'builder'
+        ORDER BY t.views DESC
+        LIMIT $1
+      `, [limit]);
   return rows.map(r => ({ app_id: r.app_id, app_name: r.app_name, views: parseInt(r.views, 10) }));
 }
 
