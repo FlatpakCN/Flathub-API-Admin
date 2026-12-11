@@ -31,6 +31,11 @@ function publicCache(ttlMs, maxAgeSeconds = 30, skip = () => false) {
     const bypass = /\bno-cache\b/i.test(req.headers['cache-control'] || '');
     if (req.method !== 'GET' || bypass || skip(req)) return next();
 
+    // 这些接口都是公开只读数据，响应内容与 Origin 无关；统一放开为 *，
+    // 避免边缘节点按 Origin 缓存出缺少 CORS 头的副本导致浏览器请求失败
+    res.set('Access-Control-Allow-Origin', '*');
+    res.removeHeader('Access-Control-Allow-Credentials');
+
     const key = req.originalUrl;
     const hit = entries.get(key);
     if (hit && hit.expiresAt > Date.now()) {
