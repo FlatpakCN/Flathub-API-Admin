@@ -32,7 +32,7 @@
   # 数据库连接 / COS / 同步参数：从密钥仓库文件注入（该文件只保留环境变量，无 allow_*）
   imports:
     - >-
-      https://cnb.cool/FlatpakCN/EO-Token/-/blob/main/Flathub-Sync.yml
+      https://cnb.cool/FlatpakCN/config-vault/-/blob/main/Flathub-Sync.yml
 
 # 常规同步 stages（增量 / Meta）：Job 默认最长 2 小时 + 10 分钟无输出保护
 # 参考超时策略: https://docs.cnb.cool/zh/build/timeout.html
@@ -135,7 +135,7 @@ main:
         - name: 应用生产数据库迁移
           imports:
             - >-
-              https://cnb.cool/FlatpakCN/EO-Token/-/blob/main/Flathub-Sync.yml
+              https://cnb.cool/FlatpakCN/config-vault/-/blob/main/Flathub-Sync.yml
           script:
             - npm --prefix backend ci --omit=dev --no-audit --no-fund
             - npm --prefix backend run migrate
@@ -152,10 +152,10 @@ main:
         - name: 部署到 EdgeOne Pages
           imports:
             - >-
-              https://cnb.cool/FlatpakCN/EO-Token/-/blob/6fa73ce3924dde580c0c671643d6e4830fcb0b37/Flathub-Website.yml
+              https://cnb.cool/FlatpakCN/config-vault/-/blob/main/EO-Makers-API-Token.yml
           image: tencentcom/deploy-eopages:latest
           script:
-            - edgeone pages deploy ./frontend/dist -n flathub-admin -t "$EO_SECRET"
+            - edgeone pages deploy ./frontend/dist -n flatpak-api -t "$EO_SECRET"
           retry: 1
           allowFailure: false
       endStages:
