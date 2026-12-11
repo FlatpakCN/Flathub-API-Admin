@@ -1,0 +1,16 @@
+body {
+  margin: 0;
+}
+
+.compat-banner {
+  padding: 10px 20px;
+  background: #f5f7fa;
+  border-bottom: 1px solid #e4e7ed;
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #606266;
+}
+
+.compat-banner a {
+  color: #409eff;
+  text-decoration: none;
+}

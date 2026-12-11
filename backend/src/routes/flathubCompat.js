@@ -11,10 +11,19 @@
  * - locale 参数按官方语义返回中文或英文
  */
 const express = require('express');
+const path = require('path');
 const router = express.Router();
 const ctrl = require('../controllers/flathubCompatController');
 const { publicRawCache } = require('../middleware/publicCache');
 const flathubOpenapi = require('../docs/flathubOpenapi');
+
+// Swagger UI 静态资源本地托管，避免 CDN 与 CSP script-src 'self' 冲突
+const DOCS_ASSET_DIR = path.join(__dirname, '../../public/flathub-docs');
+router.use('/assets', (_req, res, next) => {
+  // 覆盖 /api 全局下发的 no-store，静态资源允许长缓存
+  res.set('Cache-Control', 'public, max-age=604800, immutable');
+  next();
+}, express.static(DOCS_ASSET_DIR));
 
 const DOCS_HTML = `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -22,18 +31,8 @@ const DOCS_HTML = `<!DOCTYPE html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FlatpakCN Flathub 兼容 API 文档</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css">
-  <style>
-    body { margin: 0; }
-    .compat-banner {
-      padding: 10px 20px;
-      background: #f5f7fa;
-      border-bottom: 1px solid #e4e7ed;
-      font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      color: #606266;
-    }
-    .compat-banner a { color: #409eff; text-decoration: none; }
-  </style>
+  <link rel="stylesheet" href="./assets/swagger-ui.css">
+  <link rel="stylesheet" href="./assets/docs.css">
 </head>
 <body>
   <div class="compat-banner">
@@ -42,18 +41,8 @@ const DOCS_HTML = `<!DOCTYPE html>
     官方原版文档：<a href="https://flathub.org/api/v2/docs" target="_blank" rel="noopener">flathub.org/api/v2/docs</a>
   </div>
   <div id="swagger-ui"></div>
-  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js" crossorigin></script>
-  <script>
-    window.onload = function () {
-      window.ui = SwaggerUIBundle({
-        url: './openapi.json',
-        dom_id: '#swagger-ui',
-        deepLinking: true,
-        presets: [SwaggerUIBundle.presets.apis],
-        layout: 'BaseLayout'
-      });
-    };
-  </script>
+  <script src="./assets/swagger-ui-bundle.js"></script>
+  <script src="./assets/swagger-init.js"></script>
 </body>
 </html>`;
 
