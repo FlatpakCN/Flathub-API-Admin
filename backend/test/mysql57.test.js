@@ -32,6 +32,8 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
       const res = await fetch(base + path, {
         method: method || (body ? 'POST' : 'GET'),
         headers: {
+          // 集成测试直接改库后要求立即读回，绕过接口的进程内缓存
+          'Cache-Control': 'no-cache',
           ...(body && { 'Content-Type': 'application/json' }),
           ...(token && { Authorization: 'Bearer ' + token }),
         },

@@ -27,7 +27,9 @@ function prune(now) {
  */
 function publicCache(ttlMs, maxAgeSeconds = 30, skip = () => false) {
   return (req, res, next) => {
-    if (req.method !== 'GET' || skip(req)) return next();
+    // 客户端显式要求不走缓存（如测试、强制刷新）时直接透传
+    const bypass = /\bno-cache\b/i.test(req.headers['cache-control'] || '');
+    if (req.method !== 'GET' || bypass || skip(req)) return next();
 
     const key = req.originalUrl;
     const hit = entries.get(key);

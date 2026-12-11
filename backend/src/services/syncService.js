@@ -923,9 +923,7 @@ async function syncMetaCaches(signal, emit, contentRange, { skipMedia = false } 
   // 收藏集更新比 /appstream 全量列表快，补齐其中尚未入库的应用，避免详情页 404
   try {
     await backfillCollectionApps(signal, emit, skipMedia);
-    record('收藏集应用补齐', true);
   } catch (err) {
-    record('收藏集应用补齐', false);
     emit('warn', `  ⚠ 收藏集应用补齐失败: ${err.message.slice(0, 80)}`);
   }
 
