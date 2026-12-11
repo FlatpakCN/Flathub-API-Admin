@@ -244,7 +244,7 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
 
   // skipApps 时直接跳到 Meta 同步
   if (contentRange?.skipApps) {
-    const meta = await syncMetaCaches(signal, emit, contentRange);
+    const meta = await syncMetaCaches(signal, emit, contentRange, { skipMedia });
     const duration = Math.round((Date.now() - startTime) / 1000);
 
     emit('info', '');
@@ -382,7 +382,7 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
   emit('done', '');
 
   // 同步收藏集和精选数据
-  const meta = aborted ? null : await syncMetaCaches(signal, emit, contentRange);
+  const meta = aborted ? null : await syncMetaCaches(signal, emit, contentRange, { skipMedia });
 
   // 清理过期日志（保留最近 1000 条）
   cleanupSyncLogs().catch(err => console.error('[Sync] 清理日志失败:', err.message));
@@ -484,7 +484,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
 
   // skipApps 时直接跳到 Meta 同步
   if (contentRange?.skipApps) {
-    const meta = await syncMetaCaches(signal, emit, contentRange);
+    const meta = await syncMetaCaches(signal, emit, contentRange, { skipMedia });
     const duration = Math.round((Date.now() - startTime) / 1000);
 
     emit('info', '');
@@ -540,7 +540,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
     // 即使没有新应用，也刷新缓存数据（收藏集、精选、分类等）
     emit('info', '');
     emit('info', '◉ ──── 刷新 Meta 缓存数据 ────');
-    const meta = await syncMetaCaches(signal, emit, contentRange);
+    const meta = await syncMetaCaches(signal, emit, contentRange, { skipMedia });
 
     emit('info', '');
     emit('info', '╔══════════════════════════════════════════════╗');
@@ -659,7 +659,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
   emit('done', '');
 
   // 同步收藏集和精选数据（增量同步也刷新缓存）
-  const meta = aborted ? null : await syncMetaCaches(signal, emit, contentRange);
+  const meta = aborted ? null : await syncMetaCaches(signal, emit, contentRange, { skipMedia });
 
   // 清理过期日志（保留最近 1000 条）
   cleanupSyncLogs().catch(err => console.error('[Sync] 清理日志失败:', err.message));
@@ -796,7 +796,120 @@ async function updateExistingAppsSync(concurrency) {
   return { success: successCount, failed: failedCount, total, duration, aborted };
 }
 
-async function syncMetaCaches(signal, emit, contentRange) {
+function parseJsonColumn(value) {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return null; }
+}
+
+/**
+ * 收藏集 / 精选引用但 apps_original 中缺失的应用补齐
+ *
+ * Flathub 的 /appstream 全量列表更新滞后于收藏集接口，新应用会先出现在
+ * popular / recently-added 等收藏集里，增量同步的差集发现不了它们，
+ * 导致前端能看到卡片、点进详情却 404。这里按已同步的收藏集引用做一次兜底。
+ */
+async function backfillCollectionApps(signal, emit, skipMedia) {
+  const ids = new Set();
+
+  const collections = await pool.query(
+    "SELECT raw_data FROM collection_cache WHERE collection_type IN ($1)",
+    [['popular', 'trending', 'recently-added', 'recently-updated', 'mobile']]
+  );
+  for (const row of collections.rows) {
+    const raw = parseJsonColumn(row.raw_data);
+    const list = Array.isArray(raw) ? raw : (raw?.hits ?? raw?.apps);
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const id = item?.app_id || item?.id;
+      if (id) ids.add(id);
+    }
+  }
+
+  const picks = await pool.query('SELECT app_id, date_info FROM app_picks');
+  for (const row of picks.rows) {
+    if (row.app_id) ids.add(row.app_id);
+    const info = parseJsonColumn(row.date_info);
+    if (Array.isArray(info?.apps)) {
+      for (const item of info.apps) {
+        if (item?.app_id) ids.add(item.app_id);
+      }
+    }
+  }
+
+  if (ids.size === 0) return { total: 0, success: 0, failed: 0 };
+
+  const allIds = [...ids];
+  const existing = new Set();
+  for (let i = 0; i < allIds.length; i += 500) {
+    const batch = allIds.slice(i, i + 500);
+    const { rows } = await pool.query('SELECT app_id FROM apps_original WHERE app_id IN ($1)', [batch]);
+    for (const row of rows) existing.add(row.app_id);
+  }
+
+  const missing = allIds.filter((id) => !existing.has(id));
+  if (missing.length === 0) {
+    emit('info', '  ✔ 收藏集引用的应用均已入库');
+    return { total: 0, success: 0, failed: 0 };
+  }
+
+  emit('info', `◉ 收藏集引用了 ${missing.length} 个未入库应用，开始补齐...`);
+  let success = 0;
+  let failed = 0;
+  let index = 0;
+
+  async function worker() {
+    while (index < missing.length) {
+      const i = index++;
+      if (isAborted()) break;
+      const appId = missing[i];
+      try {
+        const detail = await httpGet(`${FLATHUB_API}/appstream/${encodeURIComponent(appId)}`, signal);
+        await upsertAppOriginal(appId, detail);
+
+        if (!skipMedia) {
+          try {
+            const screenshots = Array.isArray(detail.screenshots) ? detail.screenshots : [];
+            if (detail.icon || screenshots.length > 0) {
+              const [logoResult, ssResults] = await Promise.all([
+                detail.icon ? downloadLogo(appId, detail.icon) : Promise.resolve({ localUrl: null }),
+                screenshots.length > 0 ? downloadScreenshots(appId, screenshots) : Promise.resolve([]),
+              ]);
+              const localLogo = logoResult.localUrl;
+              if (localLogo || (Array.isArray(ssResults) && ssResults.length > 0)) {
+                await pool.query(`
+                  UPDATE apps_original SET
+                    metadata = JSON_MERGE_PATCH(COALESCE(metadata, JSON_OBJECT()), CAST($1 AS JSON))
+                  WHERE app_id = $2
+                `, [JSON.stringify({
+                  ...(localLogo ? { _localLogo: localLogo } : {}),
+                  ...(ssResults?.length ? { _localScreenshots: ssResults } : {}),
+                }), appId]);
+              }
+            }
+          } catch (err) {
+            console.warn(`[Sync] 补齐媒体失败 ${appId}: ${err.message}`);
+          }
+        }
+
+        success++;
+        emit('item-ok', `  ✔ 补齐 [${i + 1}/${missing.length}] ${appId} — ${detail.name || 'N/A'}`);
+      } catch (err) {
+        if (err.name === 'AbortError') break;
+        failed++;
+        emit('item-fail', `  ✘ 补齐 [${i + 1}/${missing.length}] ${appId} — ${err.message.slice(0, 80)}`);
+      }
+    }
+  }
+
+  const workers = [];
+  for (let i = 0; i < Math.min(DEFAULT_CONCURRENCY, missing.length); i++) workers.push(worker());
+  await Promise.allSettled(workers);
+
+  emit(failed ? 'warn' : 'success', `  收藏集应用补齐完成：成功 ${success}，失败 ${failed}`);
+  return { total: missing.length, success, failed };
+}
+
+async function syncMetaCaches(signal, emit, contentRange, { skipMedia = false } = {}) {
   const started = Date.now();
   const results = [];
   const record = (name, ok) => results.push({ name, ok });
@@ -806,6 +919,15 @@ async function syncMetaCaches(signal, emit, contentRange) {
   await syncKeywordsCache(signal, emit, contentRange?.other?.includes('keywords'), record);
   await syncDevelopersCache(signal, emit, contentRange?.other?.includes('developers'), record);
   await syncAppPicksCache(signal, emit, contentRange?.picks, record);
+
+  // 收藏集更新比 /appstream 全量列表快，补齐其中尚未入库的应用，避免详情页 404
+  try {
+    await backfillCollectionApps(signal, emit, skipMedia);
+    record('收藏集应用补齐', true);
+  } catch (err) {
+    record('收藏集应用补齐', false);
+    emit('warn', `  ⚠ 收藏集应用补齐失败: ${err.message.slice(0, 80)}`);
+  }
 
   const failures = results.filter(({ ok }) => !ok).map(({ name }) => name);
   const failed = failures.length;

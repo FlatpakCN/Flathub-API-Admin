@@ -337,27 +337,35 @@ async function getCollection(req, res) {
       });
     }
 
-    // 在分页前过滤下架应用，使列表与详情的可见性保持一致。
-    const allCollectionIds = Array.isArray(savedIds) ? [] : collectionData
+    // 在分页前过滤下架应用与未入库应用，使列表与详情的可见性保持一致。
+    // Flathub 收藏集更新快于应用详情同步，未入库的条目点进去只会 404，先不展示。
+    const allCollectionIds = Array.isArray(savedIds) ? [] : [...new Set(collectionData
       .map(item => item.app_id || item.id)
-      .filter(Boolean);
+      .filter(Boolean))];
+    const listedSet = new Set();
     const hiddenSet = new Set();
     for (let i = 0; i < allCollectionIds.length; i += 500) {
       const batch = allCollectionIds.slice(i, i + 500);
       const hiddenResult = await pool.query(
-        `SELECT o.app_id
+        `SELECT o.app_id,
+                (COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
          FROM apps_original o
          LEFT JOIN apps_localized l ON l.app_id = o.app_id
-         WHERE o.app_id IN ($1) AND (l.is_hidden = true OR (${LEGACY_BUILD_APP}))`,
+         WHERE o.app_id IN ($1)`,
         [batch]
       );
       for (const row of hiddenResult.rows) {
-        hiddenSet.add(row.app_id);
+        listedSet.add(row.app_id);
+        if (row.unavailable) hiddenSet.add(row.app_id);
       }
     }
-    const visibleData = hiddenSet.size > 0
-      ? collectionData.filter(item => !hiddenSet.has(item.app_id || item.id))
-      : collectionData;
+    // savedIds 分支在构建 collectionData 时已跳过库中不存在的应用
+    const visibleData = Array.isArray(savedIds)
+      ? collectionData
+      : collectionData.filter(item => {
+        const id = item.app_id || item.id;
+        return listedSet.has(id) && !hiddenSet.has(id);
+      });
 
     // ===== 分页参数 =====
     const page = safePage(req.query.page);
