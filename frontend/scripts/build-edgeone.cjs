@@ -1,4 +1,4 @@
-const { readFile, writeFile, mkdir, copyFile, rm } = require('node:fs/promises');
+const { readFile, writeFile, mkdir, copyFile, rm, readdir } = require('node:fs/promises');
 const path = require('node:path');
 const esbuild = require('esbuild');
 
@@ -22,6 +22,15 @@ async function main() {
     bundle: true,
     packages: 'external',
   });
+
+  // EdgeOne 优先匹配静态文件，再落到云函数。把 Swagger UI 资源按文档页请求的 URL
+  // 复制到部署产物的静态目录，避免生产环境依赖云函数工作目录中存在 backend/public。
+  const docsSource = path.join(backend, 'public/flathub-docs');
+  const docsTarget = path.join(output, 'api/v2/flathub/assets');
+  await mkdir(docsTarget, { recursive: true });
+  for (const name of await readdir(docsSource)) {
+    await copyFile(path.join(docsSource, name), path.join(docsTarget, name));
+  }
 
   // EdgeOne routes static files before functions, so the admin page is only returned from the
   // function and index.html is dropped from the output. Left in place, the API host would get
