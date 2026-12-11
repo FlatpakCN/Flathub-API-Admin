@@ -63,4 +63,43 @@ function publicCache(ttlMs, maxAgeSeconds = 30, skip = () => false) {
   };
 }
 
-module.exports = { publicCache };
+module.exports = { publicCache, publicRawCache };
+
+/**
+ * 官方兼容接口的进程内缓存：直接缓存 200 响应体（无 { code } 包裹）。
+ * @param {number} ttlMs - 进程内缓存有效期（毫秒）
+ * @param {number} [maxAgeSeconds=30] - 下发给客户端的 Cache-Control max-age
+ */
+function publicRawCache(ttlMs, maxAgeSeconds = 30) {
+  return (req, res, next) => {
+    const bypass = /\bno-cache\b/i.test(req.headers['cache-control'] || '');
+    if (req.method !== 'GET' || bypass) return next();
+
+    res.set('Access-Control-Allow-Origin', '*');
+    res.removeHeader('Access-Control-Allow-Credentials');
+
+    const key = req.originalUrl;
+    const hit = entries.get(key);
+    if (hit && hit.expiresAt > Date.now()) {
+      res.set('Cache-Control', `public, max-age=${maxAgeSeconds}`);
+      res.type('application/json');
+      return res.send(hit.body);
+    }
+
+    const json = res.json.bind(res);
+    res.json = (payload) => {
+      if (res.statusCode === 200) {
+        const body = JSON.stringify(payload);
+        if (body.length <= MAX_BODY_BYTES) {
+          entries.set(key, { body, expiresAt: Date.now() + ttlMs });
+          prune(Date.now());
+        }
+        res.set('Cache-Control', `public, max-age=${maxAgeSeconds}`);
+        res.type('application/json');
+        return res.send(body);
+      }
+      return json(payload);
+    };
+    next();
+  };
+}

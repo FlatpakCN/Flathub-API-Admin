@@ -80,12 +80,14 @@ app.use((req, res, next) => {
 
 // ========== 路由注册 ==========
 const publicRoutes = require('./routes/public');
+const flathubCompatRoutes = require('./routes/flathubCompat');
 const adminRoutes = require('./routes/admin');
 
 app.use('/api', (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
+app.use('/api/v2/flathub', flathubCompatRoutes); // Flathub 官方 API v2 兼容层（无站内包裹）
 app.use('/api/v2', publicRoutes);     // 对外公共 API
 app.use('/api/admin', adminRoutes);   // 管理员后台 API
 

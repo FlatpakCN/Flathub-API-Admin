@@ -11,9 +11,14 @@ const { getPickSelections, getPickApplications, isPickVisible } = require('./app
  * 构建对外响应的应用详情
  * 合并 apps_original 和 apps_localized，本地化优先，完美兼容 Flathub 原生格式
  * @param {string} appId - 应用 ID
+ * @param {object} [options]
+ * @param {string} [options.locale] - 官方兼容层传入的语言；不传时保持原行为（中文优先）
  * @returns {object|null} 合并后的应用详情
  */
-async function buildAppDetail(appId) {
+async function buildAppDetail(appId, options = {}) {
+  const locale = options.locale;
+  // locale 未传时沿用站内行为（中文优先）；显式传入时按官方语义，仅 zh* 使用中文
+  const useZh = locale === undefined ? true : /^zh/i.test(String(locale));
   const result = await pool.query(`
     SELECT
       o.app_id,
@@ -127,9 +132,9 @@ async function buildAppDetail(appId) {
   const detail = {
     type: row.type || 'desktop-application',
     id: row.app_id,
-    name: row.name_zh || row.name_en,
-    summary: row.summary_zh || row.summary_en,
-    description: row.description_zh || row.description_en,
+    name: useZh ? (row.name_zh || row.name_en) : (row.name_en || row.name_zh),
+    summary: useZh ? (row.summary_zh || row.summary_en) : (row.summary_en || row.summary_zh),
+    description: useZh ? (row.description_zh || row.description_en) : (row.description_en || row.description_zh),
     developer_name: row.developer_name,
     project_license: row.project_license,
     icon: localLogo, // 相对路径，无绝对 URL
@@ -139,7 +144,7 @@ async function buildAppDetail(appId) {
     screenshots: finalScreenshots,
     releases: releases,
     urls: urls,
-    categories: categoriesZh || categories,
+    categories: useZh ? (categoriesZh || categories) : categories,
     keywords: keywords,
     is_free_license: row.is_free_license || false,
     is_mobile_friendly: row.is_mobile_friendly || false,
