@@ -828,4 +828,40 @@ async function adminAddApps(req, res) {
   }
 }
 
-module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminListApps, adminDelete, adminCreate, adminUpdate, adminAddApps, attachCollectionIcons };
+/** POST /api/admin/user-collections/:id/apps/remove —— 管理端：批量移除应用
+ *  body: { appIds: string[] }，兼容单个 { appId } */
+async function adminRemoveApps(req, res) {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id || '')) return fail(res, '应用集不存在', 404, 404);
+    const { rows: collections } = await pool.query('SELECT id, name FROM user_collections WHERE id = $1', [id]);
+    if (!collections.length) return fail(res, '应用集不存在', 404, 404);
+
+    const body = req.body || {};
+    const rawApps = Array.isArray(body.appIds) ? body.appIds : [body.appId ?? body.app_id];
+    const appIds = [...new Set(rawApps.map((appId) => String(appId ?? '').trim()).filter(Boolean))];
+    if (!appIds.length) return fail(res, '应用 ID 无效', 400, 400);
+
+    const outcome = await pool.transaction(async (db) => {
+      const locked = await db.query('SELECT id FROM user_collections WHERE id = $1 FOR UPDATE', [id]);
+      if (!locked.rowCount) return null;
+      const result = await db.query(
+        'DELETE FROM user_collection_apps WHERE collection_id = $1 AND app_id IN ($2)',
+        [id, appIds]
+      );
+      if (result.rowCount) {
+        await db.query('UPDATE user_collections SET updated_at = NOW() WHERE id = $1', [id]);
+      }
+      return { removed: result.rowCount, notFound: appIds.length - result.rowCount };
+    });
+    if (!outcome) return fail(res, '应用集不存在', 404, 404);
+
+    console.log(`[UserCollection] 管理员从应用集 ${collections[0].name}(${id}) 移除应用 ${outcome.removed} 个，操作人：${req.user?.username || req.user?.id}`);
+    return success(res, { collectionId: id, removed: outcome.removed, notFound: outcome.notFound, appIds });
+  } catch (err) {
+    console.error('[UserCollection] adminRemoveApps error:', err.message);
+    return fail(res, '移除应用失败', 500, 500);
+  }
+}
+
+module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminListApps, adminDelete, adminCreate, adminUpdate, adminAddApps, adminRemoveApps, attachCollectionIcons };

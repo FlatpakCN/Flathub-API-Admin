@@ -89,6 +89,7 @@ router.post('/user-collections', requirePermission('collection:edit'), userColle
 router.patch('/user-collections/:id', requirePermission('collection:edit'), userCollectionCtrl.adminUpdate);
 router.get('/user-collections/:id/apps', requirePermission('collection:view'), userCollectionCtrl.adminListApps);
 router.post('/user-collections/:id/apps', requirePermission('collection:edit'), userCollectionCtrl.adminAddApps);
+router.post('/user-collections/:id/apps/remove', requirePermission('collection:edit'), userCollectionCtrl.adminRemoveApps);
 router.delete('/user-collections/:id', requirePermission('collection:edit'), userCollectionCtrl.adminDelete);
 
 // ========== 精选应用本地化 ==========
