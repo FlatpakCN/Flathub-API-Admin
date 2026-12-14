@@ -5,6 +5,7 @@
  */
 const pool = require('../config/database');
 const { buildAppDetail, recordAppView, getRankedAppSummaries } = require('../services/appService');
+const { appSourceFields } = require('../services/appSources');
 const { success, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
 const { getPickSelections, getPickApplications, isPickVisible } = require('../services/appPickService');
@@ -75,7 +76,7 @@ function safePageSize(val, defaultVal = 20, maxVal = 500) {
  */
 async function listApps(req, res) {
   try {
-    const { filter: appType, sort, detail, page = 1, pageSize = 100 } = req.query;
+    const { filter: appType, sort, detail, source, page = 1, pageSize = 100 } = req.query;
     let conditions = [];
     let values = [];
     let idx = 1;
@@ -83,6 +84,13 @@ async function listApps(req, res) {
     conditions.push('(l.is_hidden IS NULL OR l.is_hidden = false)');
     // 自建应用（builder，历史构建产物）不进入公开目录列表
     conditions.push(`NOT (${LEGACY_BUILD_APP})`);
+    conditions.push('o.source_available = true');
+
+    if (source === 'flathub' || source === 'flatpark') {
+      conditions.push(`o.source = $${idx}`);
+      values.push(source);
+      idx++;
+    }
 
     if (appType && appType !== 'apps') {
       conditions.push(`o.type = $${idx}`);
@@ -117,7 +125,7 @@ async function listApps(req, res) {
       // detail 模式：查询全部字段，构建完整详情
       dataResult = await pool.query(`
         SELECT
-          o.app_id, o.name_en, o.summary_en, o.description_en,
+          o.app_id, o.source, o.source_available, o.name_en, o.summary_en, o.description_en,
           o.developer_name, o.project_license, o.type,
           o.categories, o.screenshots, o.releases, o.metadata,
           o.keywords, o.urls, o.is_free_license, o.is_mobile_friendly, o.is_eol,
@@ -160,6 +168,7 @@ async function listApps(req, res) {
         return {
           type: row.type || 'desktop-application',
           id: row.app_id,
+          ...appSourceFields(row, metadata),
           name: row.name_zh || row.name_en,
           summary: row.summary_zh || row.summary_en,
           description: row.description_zh || row.description_en,
@@ -176,7 +185,7 @@ async function listApps(req, res) {
           keywords,
           is_free_license: row.is_free_license || false,
           is_mobile_friendly: row.is_mobile_friendly || false,
-        isMobileFriendly: row.is_mobile_friendly || false, // 已废弃别名，保留兼容
+          isMobileFriendly: row.is_mobile_friendly || false, // 已废弃别名，保留兼容
           is_eol: row.is_eol || false,
           is_recommended: !!row.is_recommended,
         };
@@ -238,7 +247,7 @@ async function getAppSummaries(req, res) {
   try {
     const uniqueIds = [...new Set(ids)];
     const { rows } = await pool.query(`
-      SELECT o.app_id, o.name_en, o.summary_en, l.name_zh, l.summary_zh,
+      SELECT o.app_id, o.source, o.source_available, o.metadata, o.name_en, o.summary_en, l.name_zh, l.summary_zh,
              NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') AS icon
       FROM apps_original o
       LEFT JOIN apps_localized l ON l.app_id = o.app_id
@@ -248,6 +257,7 @@ async function getAppSummaries(req, res) {
     `, [uniqueIds]);
     const items = new Map(rows.map(row => [row.app_id, {
       id: row.app_id,
+      ...appSourceFields(row, parseJson(row.metadata) || {}),
       name: row.name_zh || row.name_en,
       summary: row.summary_zh || row.summary_en,
       icon: row.icon || null,
@@ -293,6 +303,7 @@ async function getCollection(req, res) {
         FROM apps_localized l
         JOIN apps_original o ON o.app_id = l.app_id
         WHERE l.is_recommended = true
+          AND o.source_available = true
           AND (l.is_hidden IS NULL OR l.is_hidden = false)
           AND NOT (${LEGACY_BUILD_APP})
         ORDER BY l.updated_at DESC, o.app_id ASC
@@ -319,7 +330,7 @@ async function getCollection(req, res) {
         const batch = savedIds.slice(offset, offset + 500);
         const { rows } = await pool.query(`
           SELECT o.app_id, o.name_en, o.summary_en, o.description_en,
-                 (COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
+                 (NOT o.source_available OR COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
           FROM apps_original o
           LEFT JOIN apps_localized l ON o.app_id = l.app_id
           WHERE o.app_id IN ($1)
@@ -348,7 +359,7 @@ async function getCollection(req, res) {
       const batch = allCollectionIds.slice(i, i + 500);
       const hiddenResult = await pool.query(
         `SELECT o.app_id,
-                (COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
+                (NOT o.source_available OR COALESCE(l.is_hidden, false) OR (${LEGACY_BUILD_APP})) AS unavailable
          FROM apps_original o
          LEFT JOIN apps_localized l ON l.app_id = o.app_id
          WHERE o.app_id IN ($1)`,
@@ -591,6 +602,7 @@ async function getCategoryApps(req, res) {
     const baseCondition = `
       (l.is_hidden IS NULL OR l.is_hidden = false)
       AND NOT (${LEGACY_BUILD_APP})
+      AND o.source_available = true
       AND (JSON_TYPE(o.categories) = 'ARRAY' AND JSON_SEARCH(LOWER(CAST(o.categories AS CHAR)), 'one', LOWER($1)) IS NOT NULL)
     `;
 
@@ -602,7 +614,7 @@ async function getCategoryApps(req, res) {
 
     const dataResult = await pool.query(`
       SELECT
-        o.app_id, o.name_en, o.summary_en, o.description_en,
+        o.app_id, o.source, o.source_available, o.name_en, o.summary_en, o.description_en,
         o.developer_name, o.project_license, o.type,
         o.categories, o.keywords, o.metadata,
         o.is_free_license, o.is_mobile_friendly,
@@ -633,6 +645,7 @@ async function getCategoryApps(req, res) {
         project_license: row.project_license,
         is_free_license: row.is_free_license || false,
         app_id: row.app_id,
+        ...appSourceFields(row, metadata),
         icon: metadata._localLogo || metadata._icon || null,
         main_categories: mainCategory,
         developer_name: row.developer_name,
@@ -695,6 +708,7 @@ async function searchApps(req, res) {
       mobile,      // 移动端适配 (true/false)
       free,        // 自由许可 (true/false)
       eol,         // 停止维护 (true/false)
+      source,
       page = 1,
       pageSize = 20,
       sort = 'name',
@@ -709,6 +723,13 @@ async function searchApps(req, res) {
     // 排除隐藏应用；自建应用（builder）不参与公开搜索
     conditions.push('(l.is_hidden IS NULL OR l.is_hidden = false)');
     conditions.push(`NOT (${LEGACY_BUILD_APP})`);
+    conditions.push('o.source_available = true');
+
+    if (source === 'flathub' || source === 'flatpark') {
+      conditions.push(`o.source = $${idx}`);
+      values.push(source);
+      idx++;
+    }
 
     // 关键词搜索（名称/摘要）
     if (keyword) {
@@ -791,7 +812,7 @@ async function searchApps(req, res) {
 
     const dataResult = await pool.query(`
       SELECT
-        o.app_id, o.name_en, o.summary_en, o.developer_name,
+        o.app_id, o.source, o.source_available, o.name_en, o.summary_en, o.developer_name,
         o.type, o.project_license, o.categories, o.keywords,
         o.is_free_license, o.is_mobile_friendly, o.is_eol,
         o.metadata,
@@ -807,6 +828,7 @@ async function searchApps(req, res) {
       const metadata = parseJson(row.metadata) || {};
       return {
         id: row.app_id,
+        ...appSourceFields(row, metadata),
         name: row.name_zh || row.name_en,
         summary: row.summary_zh || row.summary_en,
         icon: metadata._localLogo || null,

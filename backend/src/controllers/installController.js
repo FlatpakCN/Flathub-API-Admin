@@ -1,0 +1,80 @@
+const pool = require('../config/database');
+const { loadCosConfig } = require('../config/serviceSettings');
+const { appSourceFields, upstreamFlatpakRefUrl } = require('../services/appSources');
+const { parseInstallDescriptor } = require('../services/flatparkRefs');
+const { parseJson } = require('../utils/json');
+const { createHash } = require('node:crypto');
+
+const MAX_REF_BYTES = 64 * 1024;
+
+async function trustedMirror(url, appId) {
+  const cos = await loadCosConfig();
+  if (!cos?.cos_url && !(cos?.bucket && cos?.region)) return null;
+  const base = new URL(cos.cos_url || `https://${cos.bucket}.cos.${cos.region}.myqcloud.com`);
+  const prefix = `${base.href.replace(/\/+$/, '')}/apps/${encodeURIComponent(appId)}/flatpakref/`;
+  const refUrl = new URL(url);
+  if (base.protocol !== 'https:' || refUrl.origin !== base.origin || refUrl.username || refUrl.password ||
+      refUrl.search || refUrl.hash || !refUrl.href.startsWith(prefix)) return null;
+  const [digest, filename, extra] = refUrl.href.slice(prefix.length).split('/');
+  return /^[0-9a-f]{64}$/.test(digest) && filename === `${encodeURIComponent(appId)}.flatpakref` && extra === undefined
+    ? { url: refUrl.href, digest } : null;
+}
+
+async function fetchRef(url, appId, source, digest) {
+  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+  if (!response.ok || !response.body) throw new Error(`安装文件 HTTP ${response.status}`);
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of response.body) {
+    bytes += chunk.length;
+    if (bytes > MAX_REF_BYTES) throw new Error('安装文件超出大小限制');
+    chunks.push(chunk);
+  }
+  const ref = Buffer.concat(chunks, bytes);
+  const fields = parseInstallDescriptor(ref);
+  const repo = source === 'flatpark' ? 'https://dl.flatpark.org/' : 'https://dl.flathub.org/repo/';
+  if (fields.get('Name') !== appId || fields.get('Url') !== repo || fields.get('IsRuntime') !== 'false' || !fields.get('GPGKey') ||
+      (digest && createHash('sha256').update(ref).digest('hex') !== digest)) {
+    throw new Error('安装文件与发布信息不一致');
+  }
+  return ref;
+}
+
+async function downloadAppRef(req, res) {
+  const appId = req.params.app_id;
+  const expected = req.query.source;
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.+-]{0,254}$/.test(appId) || appId.endsWith('.') ||
+      (expected !== undefined && expected !== 'flathub' && expected !== 'flatpark')) return res.status(400).end();
+  try {
+    const { rows: [app] } = await pool.query(`
+      SELECT o.app_id, o.source, o.source_available, o.metadata
+      FROM apps_original o LEFT JOIN apps_localized l ON l.app_id = o.app_id
+      WHERE o.app_id = $1 AND o.source_available = true AND COALESCE(l.is_hidden, false) = false
+    `, [appId]);
+    if (!app) return res.status(404).end();
+    const source = appSourceFields(app, parseJson(app.metadata) || {});
+    if (!source.flatpakref_url || (expected && expected !== source.source)) return res.status(404).end();
+
+    const upstream = upstreamFlatpakRefUrl(appId, source.source);
+    let ref;
+    if (source.flatpakref_url !== upstream) {
+      try {
+        const mirror = await trustedMirror(source.flatpakref_url, appId);
+        if (mirror) ref = await fetchRef(mirror.url, appId, source.source, mirror.digest);
+      } catch (err) {
+        console.warn('[Install] COS 安装文件读取失败:', appId, err.message);
+      }
+    }
+    ref ||= await fetchRef(upstream, appId, source.source);
+    return res.set('Content-Type', 'application/vnd.flatpak.ref')
+      .set('Content-Disposition', `attachment; filename="${appId}.flatpakref"`)
+      .set('X-Flatpak-Source', source.source)
+      .set('Cache-Control', 'no-store')
+      .send(ref);
+  } catch (err) {
+    console.error('[Install] 安装文件读取失败:', appId, err.message);
+    return res.status(502).end();
+  }
+}
+
+module.exports = { downloadAppRef };

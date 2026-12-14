@@ -5,6 +5,7 @@
 const pool = require('../config/database');
 const serviceSettings = require('../config/serviceSettings');
 const { getAppList, buildAppDetail, getDashboardStats } = require('../services/appService');
+const { appSourceFields } = require('../services/appSources');
 const { getPickSelections, getPickApplications, isPickVisible } = require('../services/appPickService');
 const { success, paginate, fail } = require('../utils/response');
 const { parseJson } = require('../utils/json');
@@ -35,7 +36,7 @@ async function dashboardStats(req, res) {
  */
 async function listApps(req, res) {
   try {
-    const { page = 1, pageSize = 20, keyword, localized, nameLocalized, recommended, hidden, sortField, sortOrder, dataFilter, hasLogo, screenshotStatus } = req.query;
+    const { page = 1, pageSize = 20, keyword, localized, nameLocalized, recommended, hidden, sortField, sortOrder, dataFilter, hasLogo, screenshotStatus, source } = req.query;
     const result = await getAppList({
       page: parseInt(page, 10),
       pageSize: parseInt(pageSize, 10),
@@ -49,6 +50,7 @@ async function listApps(req, res) {
       dataFilter,
       hasLogo,
       screenshotStatus,
+      source,
     });
 
     // 解析 JSONB 字段
@@ -63,6 +65,7 @@ async function listApps(req, res) {
       let screenshotThumb = localScreenshots.length > 0 ? localScreenshots[0] : null;
       return {
         app_id: row.app_id,
+        ...appSourceFields(row, metadata),
         name_en: row.name_en,
         summary_en: row.summary_en,
         developer_name: row.developer_name,
@@ -121,6 +124,7 @@ async function getApp(req, res) {
 
     // 从 metadata 中提取图标和本地资源（仅本地，不涉及 Flathub 远程）
     const metadata = row.metadata || {};
+    Object.assign(row, appSourceFields(row, metadata));
     row.icon = metadata._customLogo || metadata._localLogo || null;
     row.icons = [];
     row.syncedLogo = metadata._localLogo || null;      // 本地同步的官方LOGO

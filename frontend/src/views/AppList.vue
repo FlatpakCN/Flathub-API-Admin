@@ -68,6 +68,8 @@
                 <a-tag :color="isLocalized(record) ? 'green' : undefined">{{ isLocalized(record) ? '已汉化' : '未汉化' }}</a-tag>
                 <a-tag v-if="record.is_recommended" color="gold">已推荐</a-tag>
                 <a-tag v-if="record.is_hidden" color="red">已隐藏</a-tag>
+                <a-tag v-if="record.source === 'flatpark'" color="blue">FlatPark</a-tag>
+                <a-tag v-if="record.source === 'flatpark' && !record.source_available">已下架</a-tag>
               </a-space>
             </template>
             <template v-else-if="column.key === 'synced_at'">
@@ -128,6 +130,7 @@ const primaryFilters = [
   { key: 'hidden', label: '可见性', options: options(['no', '可见'], ['yes', '已隐藏']) },
 ];
 const extraFilters = [
+  { key: 'source', label: '应用来源', options: options(['flathub', 'Flathub'], ['flatpark', 'FlatPark']) },
   { key: 'recommended', label: '推荐状态', options: options(['true', '已推荐'], ['false', '未推荐']) },
   { key: 'nameLocalized', label: '名称汉化', options: options(['yes', '名称已汉化'], ['no', '名称未汉化']) },
   { key: 'hasLogo', label: 'Logo', options: options(['yes', '已有 Logo'], ['no', '无 Logo']) },

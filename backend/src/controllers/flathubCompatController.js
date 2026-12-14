@@ -15,7 +15,7 @@ const { buildAppDetail } = require('../services/appService');
 const { getPickSelections } = require('../services/appPickService');
 
 const LEGACY_BUILD_APP = "JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder'";
-const VISIBLE_APP = `(l.is_hidden IS NULL OR l.is_hidden = false) AND NOT (${LEGACY_BUILD_APP})`;
+const VISIBLE_APP = `o.source = 'flathub' AND o.source_available = true AND (l.is_hidden IS NULL OR l.is_hidden = false) AND NOT (${LEGACY_BUILD_APP})`;
 const FROM_APPS = 'FROM apps_original o LEFT JOIN apps_localized l ON l.app_id = o.app_id';
 const APP_COLUMNS = `
   o.app_id, o.name_en, o.summary_en, o.description_en, o.developer_name,
@@ -178,7 +178,7 @@ async function getAppstream(req, res) {
   const { app_id: appId } = req.params;
   const locale = req.query.locale || 'en';
   try {
-    const detail = await buildAppDetail(appId, { locale });
+    const detail = await buildAppDetail(appId, { locale, source: 'flathub' });
     if (!detail) return res.status(404).end();
 
     const { rows } = await pool.query(
@@ -691,7 +691,7 @@ async function getAppOfDay(req, res) {
       || new Date().toISOString().slice(0, 10);
 
     if (req.params.date && req.params.date !== dayDate) return res.status(404).end();
-    if (!appId) return res.status(404).end();
+    if (!appId || (day.customIds && !(await appExists(appId)))) return res.status(404).end();
 
     return res.json({ app_id: appId, day: dayDate });
   } catch (err) {
@@ -712,9 +712,11 @@ async function getAppsOfWeek(req, res) {
       if (req.params.date !== syncedDate) return res.status(404).end();
     }
 
-    const apps = week.entries.map((entry, index) => ({
+    const visible = week.customIds ? await loadAppRows(week.customIds) : null;
+    const entries = visible ? week.entries.filter(entry => visible.has(entry.app_id)) : week.entries;
+    const apps = entries.map((entry, index) => ({
       app_id: entry.app_id,
-      position: Number.isFinite(entry.position) ? entry.position : index + 1,
+      position: visible || !Number.isFinite(entry.position) ? index + 1 : entry.position,
       isFullscreen: Boolean(entry.isFullscreen),
     }));
 

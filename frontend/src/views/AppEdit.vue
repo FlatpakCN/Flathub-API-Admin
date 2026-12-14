@@ -189,6 +189,14 @@
                 <a-descriptions-item label="App ID">
                   <a-typography-text copyable>{{ original.app_id }}</a-typography-text>
                 </a-descriptions-item>
+                <a-descriptions-item v-if="original.source" label="应用来源">
+                  {{ { flathub: 'Flathub', flatpark: 'FlatPark', builder: '历史自建' }[original.source] }}
+                </a-descriptions-item>
+                <a-descriptions-item v-if="original.source === 'flatpark'" label="安装">
+                  <a v-if="original.flatpakref_url" :href="original.flatpakref_url" target="_blank" rel="noopener noreferrer">下载 .flatpakref</a>
+                  <span v-else>已下架</span>
+                  <span v-if="original.arches?.length">（{{ original.arches.join('、') }}）</span>
+                </a-descriptions-item>
                 <a-descriptions-item label="英文名">{{ original.name_en }}</a-descriptions-item>
                 <a-descriptions-item label="开发方">{{ original.developer_name }}</a-descriptions-item>
                 <a-descriptions-item label="许可证">{{ original.project_license }}</a-descriptions-item>
@@ -353,6 +361,9 @@ onBeforeRouteUpdate((to, from) =>
 
 const original = reactive({
   app_id: '',
+  source: '',
+  flatpakref_url: null,
+  arches: null,
   name_en: '',
   summary_en: '',
   description_en: '',
@@ -454,6 +465,9 @@ async function loadApp() {
 
     // 原始数据
     original.app_id = data.app_id;
+    original.source = data.source;
+    original.flatpakref_url = data.flatpakref_url;
+    original.arches = data.arches;
     original.name_en = data.name_en;
     original.summary_en = data.summary_en;
     original.description_en = data.description_en;

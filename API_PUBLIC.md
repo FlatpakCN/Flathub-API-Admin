@@ -31,6 +31,8 @@
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
 | `filter` | string | 否 | `apps` | 应用类型筛选。可选值：`apps`（桌面应用）、`addons`（插件）等。Flathub 官方支持的类型值 |
+| `source` | string | 否 | — | 来源筛选，支持 `flathub` 与 `flatpark` |
+| `detail` | 0/1 | 否 | 0 | 传 `1` 返回应用详情，包含来源与安装字段 |
 | `sort` | string | 否 | `app_id` | 排序方式。可选值：`created-at`（按创建时间倒序）、`last-updated-at`（按最后同步时间倒序）。不传则按 `app_id` 升序 |
 | `page` | number | 否 | 1 | 页码 |
 | `pageSize` | number | 否 | 100 | 每页返回的应用 ID 数量（上限 500） |
@@ -82,6 +84,11 @@
 |------|------|------|
 | `type` | string | 应用类型 |
 | `id` | string | 应用 ID |
+| `source` | string | 主来源，取值 `flathub` 或 `flatpark` |
+| `source_available` | boolean | 该来源是否仍提供安装 |
+| `arches` | array \| null | 发布架构列表，未知时返回 `null` |
+| `branch` | string \| null | Flatpak 分支，未知时返回 `null` |
+| `flatpakref_url` | string \| null | 主来源的 `.flatpakref` 安装地址。FlatPark 优先使用 COS 文件，其次使用上游地址。应用下架时返回 `null` |
 | `name` | string | 中文名称（`name_zh`）或英文名称（`name_en`） |
 | `summary` | string | 中文摘要或英文摘要 |
 | `description` | string | 中文描述或英文描述（支持 HTML） |
@@ -98,6 +105,8 @@
 | `is_mobile_friendly` | boolean | 是否移动端适配 |
 | `is_eol` | boolean | 是否停止维护 |
 | `is_recommended` | boolean | 管理员是否标记为推荐应用（本站扩展字段，非 Flathub 原生） |
+
+`GET /api/v2/install/:app_id.flatpakref` 下载当前主来源的安装文件，MIME 类型为 `application/vnd.flatpak.ref`。可传 `source=flatpark` 或 `source=flathub` 锁定本次安装的来源。应用隐藏、下架或主来源已经切换时，接口返回 `404`。该接口不会增加详情访问次数。
 
 > **字段命名规范（AppStream 对齐）**：应用元数据的布尔标记统一使用
 > AppStream/Flathub 风格的 `snake_case`（`is_free_license` / `is_mobile_friendly` /
@@ -175,6 +184,7 @@
 ## 3. 搜索应用 `GET /api/v2/search`
 
 支持多条件筛选，返回本地化后的应用摘要列表。
+搜索结果也提供应用详情中的来源与安装字段。Flathub 兼容接口 `/api/v2/flathub/*` 按 Flathub 来源筛选。
 
 ### 请求参数（Query）
 
@@ -182,6 +192,7 @@
 |------|------|------|--------|------|
 | `keyword` | string | 否 | — | 搜索关键词，匹配中文/英文名称和摘要（ILIKE 模糊匹配） |
 | `category` | string | 否 | — | 分类筛选，按分类名 ILIKE 匹配 |
+| `source` | string | 否 | — | 来源筛选，支持 `flathub` 与 `flatpark` |
 | `keyword_tag` | string | 否 | — | 关键词标签筛选（独立于 `keyword`，避免冲突） |
 | `developer` | string | 否 | — | 开发者名称 ILIKE 匹配 |
 | `type` | string | 否 | — | 应用类型精确匹配（如 `desktop-application`、`console-application`、`addon`） |

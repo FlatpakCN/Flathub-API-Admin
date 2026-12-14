@@ -4,6 +4,7 @@
  */
 const { createHmac } = require('node:crypto');
 const pool = require('../config/database');
+const { appSourceFields } = require('./appSources');
 const config = require('../config');
 const { getPickSelections, getPickApplications, isPickVisible } = require('./appPickService');
 
@@ -21,7 +22,7 @@ async function buildAppDetail(appId, options = {}) {
   const useZh = locale === undefined ? true : /^zh/i.test(String(locale));
   const result = await pool.query(`
     SELECT
-      o.app_id,
+      o.app_id, o.source, o.source_available,
       o.name_en,
       o.summary_en,
       o.description_en,
@@ -49,8 +50,8 @@ async function buildAppDetail(appId, options = {}) {
       l.updated_at AS localized_updated_at
     FROM apps_original o
     LEFT JOIN apps_localized l ON o.app_id = l.app_id
-    WHERE o.app_id = $1
-  `, [appId]);
+    WHERE o.app_id = $1 ${options.source ? 'AND o.source = $2 AND o.source_available = true' : ''}
+  `, options.source ? [appId, options.source] : [appId]);
 
   if (result.rows.length === 0) return null;
   const row = result.rows[0];
@@ -132,6 +133,7 @@ async function buildAppDetail(appId, options = {}) {
   const detail = {
     type: row.type || 'desktop-application',
     id: row.app_id,
+    ...(!options.source && appSourceFields(row, metadata)),
     name: useZh ? (row.name_zh || row.name_en) : (row.name_en || row.name_zh),
     summary: useZh ? (row.summary_zh || row.summary_en) : (row.summary_en || row.summary_zh),
     description: useZh ? (row.description_zh || row.description_en) : (row.description_en || row.description_zh),
@@ -204,6 +206,7 @@ async function getAppViewRanking({ days = null, limit = 10 } = {}) {
         LEFT JOIN apps_original o ON o.app_id = v.app_id
         LEFT JOIN apps_localized l ON l.app_id = v.app_id
         WHERE COALESCE(l.is_hidden, false) = false
+          AND COALESCE(o.source_available, true) = true
           AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null'), '') <> 'builder'
           AND v.view_date >= DATE_SUB(CURRENT_DATE, INTERVAL ($2 - 1) DAY)
         GROUP BY v.app_id, o.name_en, l.name_zh
@@ -218,6 +221,7 @@ async function getAppViewRanking({ days = null, limit = 10 } = {}) {
         LEFT JOIN apps_original o ON o.app_id = t.app_id
         LEFT JOIN apps_localized l ON l.app_id = t.app_id
         WHERE COALESCE(l.is_hidden, false) = false
+          AND COALESCE(o.source_available, true) = true
           AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null'), '') <> 'builder'
         ORDER BY t.views DESC
         LIMIT $1
@@ -272,7 +276,7 @@ async function getRankedAppSummaries({ days = null, limit = 10 } = {}) {
  * @returns {object} { list, total }
  */
 async function getAppList(params) {
-  const { page = 1, pageSize = 20, keyword, localized, nameLocalized, recommended, hidden, sortField, sortOrder, dataFilter, hasLogo, screenshotStatus } = params;
+  const { page = 1, pageSize = 20, keyword, localized, nameLocalized, recommended, hidden, sortField, sortOrder, dataFilter, hasLogo, screenshotStatus, source } = params;
   const offset = (page - 1) * pageSize;
 
   let where = [];
@@ -302,8 +306,13 @@ async function getAppList(params) {
   } else if (hidden === 'no') {
     where.push(`(l.is_hidden IS NULL OR l.is_hidden = false)`);
   }
+  if (source === 'flatpark' || source === 'flathub') {
+    where.push(`o.source = $${idx} AND NOT (JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder')`);
+    values.push(source);
+    idx++;
+  }
   if (dataFilter === 'public') {
-    where.push(`COALESCE(l.is_hidden, false) = false AND NOT (JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder')`);
+    where.push(`o.source_available = true AND COALESCE(l.is_hidden, false) = false AND NOT (JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder')`);
   } else if (dataFilter === 'logo') {
     where.push(`NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') IS NOT NULL AND NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._localLogo')), 'null') != ''`);
   } else if (dataFilter === 'screenshot') {
@@ -351,6 +360,7 @@ async function getAppList(params) {
   const listResult = await pool.query(`
     SELECT
       o.app_id,
+      o.source, o.source_available,
       o.name_en,
       o.summary_en,
       o.developer_name,

@@ -18,6 +18,7 @@ async function getUnlocalizedAppIds() {
     LEFT JOIN apps_localized l ON o.app_id = l.app_id
     WHERE (l.summary_zh IS NULL OR l.summary_zh = '')
       AND (o.name_en IS NOT NULL AND o.name_en != '')
+      AND o.source_available = true
     ORDER BY o.app_id
   `);
   return rows.map((row) => row.app_id);

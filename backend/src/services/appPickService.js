@@ -35,7 +35,7 @@ async function getPickApplications(ids) {
   const { rows } = await pool.query(`
     SELECT o.app_id, o.name_en, o.summary_en, o.description_en, o.metadata, o.screenshots,
            l.name_zh, l.summary_zh, l.description_zh, l.screenshots_zh,
-           (COALESCE(l.is_hidden, false) OR
+           (NOT o.source_available OR COALESCE(l.is_hidden, false) OR
              (JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')) <=> 'builder')) AS unavailable
     FROM apps_original o
     LEFT JOIN apps_localized l ON o.app_id = l.app_id

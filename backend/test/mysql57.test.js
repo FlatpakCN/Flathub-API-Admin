@@ -82,6 +82,44 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal((await api('/api/v2/search?keyword=%25&category=graphic&keyword_tag=PIXEL')).total, 1);
     assert.equal((await api('/api/v2/search?keyword=Builder')).total, 0);
     await api('/api/v2/appstream/' + legacyAppId, undefined, undefined, 404);
+    const flatparkId = 'org.example.FlatParkSmoke';
+    const { upsertAppOriginal } = require('../src/services/appSyncStore');
+    await db.transaction(tx => upsertAppOriginal(tx, flatparkId, {
+      name: 'FlatPark smoke', metadata: { arches: ['x86_64'], branch: 'stable' },
+    }, 'flatpark'));
+    const flatparkDetail = await api(`/api/v2/appstream/${flatparkId}?countView=0`);
+    assert.equal(flatparkDetail.source, 'flatpark');
+    assert.deepEqual(flatparkDetail.arches, ['x86_64']);
+    assert.equal(flatparkDetail.flatpakref_url, `https://dl.flatpark.org/${flatparkId}.flatpakref`);
+    const originalFetch = global.fetch;
+    const descriptor = `[Flatpak Ref]\nName=${flatparkId}\nBranch=stable\nUrl=https://dl.flatpark.org/\nGPGKey=fixture\nIsRuntime=false\n`;
+    context.mock.method(global, 'fetch', async (url, options) => {
+      if (url === flatparkDetail.flatpakref_url) return new Response(descriptor);
+      return originalFetch(url, options);
+    });
+    const installUrl = `${base}/api/v2/install/${flatparkId}.flatpakref`;
+    const refResponse = await fetch(`${installUrl}?source=flatpark`);
+    assert.equal(refResponse.status, 200);
+    assert.match(refResponse.headers.get('content-type'), /^application\/vnd\.flatpak\.ref/);
+    assert.equal(refResponse.headers.get('x-flatpak-source'), 'flatpark');
+    assert.equal(await refResponse.text(), descriptor);
+    assert.equal((await fetch(`${installUrl}?source=flathub`)).status, 404);
+    assert.deepEqual((await api('/api/v2/appstream?source=flatpark')).list, [flatparkId]);
+    assert.equal((await api('/api/v2/search?source=flatpark')).list[0].source, 'flatpark');
+    assert.equal((await fetch(`${base}/api/v2/flathub/appstream/${flatparkId}`)).status, 404);
+    assert.equal((await (await fetch(`${base}/api/v2/flathub/appstream`)).json()).includes(flatparkId), false);
+    await db.query('UPDATE apps_localized SET name_zh = $1 WHERE app_id = $2', ['译名', flatparkId]);
+    await db.transaction(tx => upsertAppOriginal(tx, flatparkId, { name: 'Flathub smoke' }));
+    await db.transaction(tx => upsertAppOriginal(tx, flatparkId, { name: 'Old FlatPark data' }, 'flatpark'));
+    const promoted = await api(`/api/v2/appstream/${flatparkId}?countView=0`);
+    assert.equal(promoted.name, '译名');
+    assert.equal(promoted.source, 'flathub');
+    assert.equal((await fetch(`${installUrl}?source=flatpark`)).status, 404);
+    const compat = await fetch(`${base}/api/v2/flathub/appstream/${flatparkId}`, { headers: { 'Cache-Control': 'no-cache' } });
+    assert.equal(compat.status, 200);
+    const compatDetail = await compat.json();
+    assert.equal(compatDetail.name, 'Flathub smoke');
+    assert.equal('source' in compatDetail, false);
     const seedViews = await db.query('SELECT count FROM app_view_daily WHERE app_id = $1', [appId]);
     const hiddenAppId = 'org.example.HiddenSummary';
     await db.query('INSERT INTO apps_original (app_id, name_en) VALUES ($1, $2)', [hiddenAppId, 'Hidden']);
@@ -292,6 +330,70 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal((await api('/api/admin/apps/ai-translate-status/' + translation.jobId)).status, 'cancelled');
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
+    await db.end();
+  }
+});
+
+test('FlatPark limits, refreshes, and withdraws availability only after a successful snapshot', integration, async (context) => {
+  const db = require('../src/config/database');
+  const config = require('../src/config');
+  assert.match(config.DB_NAME, /^flathub_test(?:_\w+)?$/);
+  const { initDatabase } = require('../src/config/dbInit');
+  await initDatabase();
+  const fixture = (id, version) => [id, {
+    id, icon: null, key: 'fixture-key',
+    detail: { name: id, screenshots: [], metadata: { _flatparkSnapshot: version, _flatparkRefRevision: `ref-${version}` } },
+  }];
+  const stays = 'org.example.FlatParkStays';
+  const removed = 'org.example.FlatParkRemoved';
+  const overlap = 'org.example.FlatParkOverlap';
+  let catalog = new Map([fixture(stays, '1'), fixture(removed, '1'), fixture(overlap, '1')]);
+  let sourceFails = false;
+  context.mock.method(require('../src/services/flatparkCatalog'), 'loadFlatparkCatalog', async () => {
+    if (sourceFails) throw new Error('fixture download failed');
+    return catalog;
+  });
+  context.mock.method(require('../src/services/syncService'), 'fetchFlathubAppIds', async () => [overlap]);
+  const originalRef = Buffer.from(`[Flatpak Ref]\nName=${removed}\nBranch=stable\n`);
+  const uploaded = [];
+  context.mock.method(require('../src/services/flatparkRefs'), 'downloadFlatpakRef', async () => originalRef);
+  context.mock.method(require('../src/utils/cosHelper'), 'uploadBuffer', async (key, content, options) => {
+    uploaded.push({ key, content, options });
+    return `https://media.example.com/${key}`;
+  });
+  const { syncFlatpark } = require('../src/services/flatparkSync');
+  async function originals() {
+    return (await db.query(`
+      SELECT app_id, source_available, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._flatparkSnapshot')) AS version
+      FROM apps_original WHERE app_id IN ($1) ORDER BY app_id
+    `, [[stays, removed, overlap]])).rows;
+  }
+  try {
+    const preview = await syncFlatpark({ dryRun: true });
+    assert.deepEqual(preview.added, [removed, stays]);
+    assert.deepEqual(preview.overlapping, [overlap]);
+    assert.deepEqual(await originals(), []);
+    assert.equal((await syncFlatpark()).changed, 2);
+    catalog = new Map([fixture(stays, '2'), fixture(overlap, '1')]);
+    sourceFails = true;
+    await assert.rejects(syncFlatpark(), /fixture download failed/);
+    assert.equal((await originals())[0].source_available, true);
+    sourceFails = false;
+    assert.equal((await syncFlatpark({ limit: 1 })).unavailable, 0);
+    assert.equal((await originals())[1].version, '2');
+    assert.equal((await syncFlatpark()).unavailable, 1);
+    assert.equal((await originals())[0].source_available, false);
+    assert.deepEqual((await db.query('SELECT app_id FROM apps_localized WHERE app_id = $1', [removed])).rows, [{ app_id: removed }]);
+    catalog.set(removed, fixture(removed, '1')[1]);
+    assert.equal((await syncFlatpark()).changed, 1);
+    assert.equal((await originals())[0].source_available, true);
+    assert.equal((await syncFlatpark({ skipMedia: false, limit: 1 })).mediaFailures, 0);
+    const key = `apps/${removed}/flatpakref/${createHash('sha256').update(originalRef).digest('hex')}/${removed}.flatpakref`;
+    assert.deepEqual(uploaded, [{ key, content: originalRef, options: { ContentType: 'application/vnd.flatpak.ref' } }]);
+    const { rows: [published] } = await db.query('SELECT app_id, source, source_available, metadata FROM apps_original WHERE app_id = $1', [removed]);
+    const { appSourceFields } = require('../src/services/appSources');
+    assert.equal(appSourceFields(published, published.metadata).flatpakref_url, `https://media.example.com/${key}`);
+  } finally {
     await db.end();
   }
 });

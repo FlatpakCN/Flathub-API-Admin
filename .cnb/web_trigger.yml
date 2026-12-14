@@ -6,7 +6,7 @@
 branch:
   - buttons:
       - name: 增量同步
-        description: 拉取 Flathub 新应用并刷新收藏集/分类/关键词/开发者/精选缓存
+        description: 拉取 Flathub 新应用并刷新缓存，随后同步 FlatPark 补充应用并执行自动翻译
         event: web_trigger_sync_incr
         groupName: 数据同步
       - name: 同步 Meta 数据

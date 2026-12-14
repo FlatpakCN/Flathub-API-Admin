@@ -33,7 +33,7 @@ MySQL 5.7，无需依赖后端进程内的 node-cron 或人工点击。
   与后端 HTTP 服务完全同源，行为一致。
 - 数据库凭据等敏感变量通过 `imports` 从**私有密钥仓库**注入，不写入本仓库。
 
-## 二、四种同步模式 + 自动翻译
+## 二、同步模式与自动翻译
 
 | 模式 | 命令 | 说明 |
 |------|------|------|
@@ -42,7 +42,8 @@ MySQL 5.7，无需依赖后端进程内的 node-cron 或人工点击。
 | 全量 | `node scripts/syncNow.js full` | 全量拉取所有应用详情（数千个应用，耗时长），媒体重新下载并上传 COS |
 | 全量（不含媒体） | `node scripts/syncNow.js full-meta` | 全量重新拉取所有应用的**文本元数据**，但**跳过 LOGO/截图**（不下载、不上传 COS，也不产生 `/uploads` 路径）。UPSERT 会保留库中已有的 `_localLogo` / `_localScreenshots`，适合只想刷新名称/描述/版本等信息时使用。别名：`full-nomedia` / `full-no-media` / `fullmeta` |
 | 媒体补齐 | `node scripts/syncNow.js media` | **只**对 LOGO/截图「缺失」或「仍停留在 `/uploads/` 本地路径」的应用重新下载媒体并上传 COS，不重新拉取全部应用。要求 COS 配置可用，否则直接失败 |
-| 更新元数据 | `node scripts/syncNow.js update` | 刷新**所有已入库应用**的文本元数据（版本历史 releases / 摘要 / 描述 / 许可证等），**不下载媒体**、不刷新 Meta 缓存、不引入新应用。适合定期刷新版本历史（每周一 04:00 已配置自动执行，也可通过分支详情页「更新应用元数据」按钮手动触发）。别名：`update-meta` / `refresh` / `releases` |
+| 更新元数据 | `node scripts/syncNow.js update` | 刷新已入库 Flathub 应用的文本元数据（版本历史、摘要、描述、许可证等）。每周一 04:00 自动执行，也可手动触发 |
+| FlatPark 补充源 | `node scripts/syncNow.js flatpark` | 根据 FlatPark 签名仓库的 stable 应用和 AppStream 补齐目录，复用中文本地化，上传图标、截图和原始 `.flatpakref` 到 COS。Flathub 同 ID 应用优先 |
 | AI 翻译 | `node scripts/translateNow.js [--max-minutes N]` | 对所有未汉化应用执行 AI 翻译（5条/批，失败自动单条重试）。**增量同步流水线（定时任务与手动增量按钮）在同步完成后自动执行此步骤**；也可通过分支详情页「AI 翻译未汉化应用」按钮单独触发。任务进度写入 `translation_jobs` 表，后台「翻译日志」页面可实时查看 |
 
 > 增量/全量同步写入 `apps_original` 表（UPSERT），**永不修改** `apps_localized`（管理员本地化数据）；
@@ -54,11 +55,30 @@ MySQL 5.7，无需依赖后端进程内的 node-cron 或人工点击。
 > HTTP 服务与流水线共用。若流水线报"DeepSeek API Key 未配置"，去后台 AI 配置页保存后重试即可。
 > 翻译任务全局互斥：同一时刻只允许一个翻译任务运行（后台提交或流水线触发），避免重复翻译与相互覆盖。
 
+### FlatPark 预检与试跑
+
+执行环境需要 `flatpak` 命令。现有增量流水线在 Flathub 同步与 AI 翻译之间运行 FlatPark 任务。FlatPark 的同步结果记在 `sync_logs`，上游读取失败时保留最后成功的数据，后续翻译可以继续。
+
+```bash
+# 只对比两边线上目录，无需数据库
+node backend/scripts/syncNow.js flatpark --dry-run --upstream-only
+
+# 迁移目标数据库后，预览新增、重合、待转为 Flathub 和下架条目
+node backend/scripts/syncNow.js flatpark --dry-run
+
+# 小批量写入或补齐媒体，每轮最多 10 个应用，保留已有应用的发布状态
+node backend/scripts/syncNow.js flatpark --limit=10
+```
+
+完整的 FlatPark 同步会标记已下架应用，保留原有记录、人工本地化和关联数据。站内搜索与列表移除这些应用，详情仍可查询，安装链接随下架状态撤下。后续 Flathub 增量同步发现同 ID 应用时会接管原记录。
+
+FlatPark 的 `.flatpakref` 保留上游的签名公钥和 Flathub 运行时仓库地址。API 优先返回已上传到 COS 的当前版本，当前版本尚未上传时返回上游安装地址。媒体同步会重试上传失败的文件，`SYNC_MEDIA=0` 可用于仅同步元数据。
+
 ## 三、涉及文件
 
 | 文件 | 说明 |
 |------|------|
-| `backend/scripts/syncNow.js` | 无头同步脚本（流水线入口），支持 `incremental` / `meta` / `full` / `full-meta` / `media` |
+| `backend/scripts/syncNow.js` | 无头同步脚本（流水线入口），支持 `incremental` / `meta` / `full` / `full-meta` / `media` / `update` / `flatpark` |
 | `backend/scripts/translateNow.js` | 无头 AI 翻译脚本（流水线入口），支持 `--max-minutes` 超时优雅停止 |
 | `backend/src/config/dbInit.js` | 数据库建表/种子数据，供脚本复用 |
 | `backend/src/services/syncService.js` | 同步内核（`fullSync` / `incrementalSync`，含 `skipMedia` 选项），仅由流水线脚本调用 |

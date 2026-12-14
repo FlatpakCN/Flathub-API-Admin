@@ -9,6 +9,7 @@ const config = require('../config');
 const { AppError } = require('../utils/errorHandler');
 const syncEmitter = require('./syncEmitter');
 const { downloadLogo, downloadScreenshots } = require('../utils/mediaHelper');
+const { upsertAppOriginal, sanitizeKeywords, FLATHUB_SYNC_APP } = require('./appSyncStore');
 
 const FLATHUB_API = config.FLATHUB_API_BASE;
 const FLATHUB_API_KEY = config.FLATHUB_API_KEY;
@@ -64,98 +65,16 @@ async function httpGet(url, signal, extraHeaders = {}) {
   return response.json();
 }
 
-/**
- * 清洗关键词数组：去掉 Flathub 上游数据中混入的首尾引号/空白/制表符，
- * 过滤空串并按原顺序去重
- * 例如 '"game' / '"USB' / '\tadventure"' → 'game' / 'USB' / 'adventure'
- * 上游条目为 { keyword, count } 对象（保留 count），兼容历史纯字符串形态
- */
-function sanitizeKeywords(list) {
-  if (!Array.isArray(list)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const raw of list) {
-    const isObject = raw !== null && typeof raw === 'object';
-    const value = isObject ? raw.keyword : raw;
-    const k = String(value ?? '')
-      .replace(/^[\s"'\u201c\u201d\u2018\u2019]+/, '')
-      .replace(/[\s"'\u201c\u201d\u2018\u2019]+$/, '')
-      .trim();
-    if (!k || seen.has(k)) continue;
-    seen.add(k);
-    out.push(isObject ? { ...raw, keyword: k } : k);
+async function fetchFlathubAppIds(signal) {
+  const ids = await httpGet(`${FLATHUB_API}/appstream`, signal);
+  if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id)) {
+    throw new Error('Flathub 应用列表为空或格式无效');
   }
-  return out;
+  return ids;
 }
 
-/**
- * 将 Flathub 应用详情 UPSERT 到 apps_original（仅文本元数据，不涉及媒体下载）
- * metadata 合并时保留本地资源引用（_localLogo / _localScreenshots / _customLogo），
- * 并确保 apps_localized 存在空记录
- * 供全量同步 / 增量同步 / 元数据更新模式共用
- */
-async function upsertAppOriginal(appId, detail) {
-  // Set metadata last so all guards use the original source marker.
-  const keepBuilder = "JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder'";
-  await pool.query(`
-    INSERT INTO apps_original (
-      app_id, name_en, summary_en, description_en,
-      developer_name, project_license, type,
-      categories, screenshots, releases, metadata, keywords,
-      urls, is_free_license, is_mobile_friendly, is_eol, synced_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
-    ON DUPLICATE KEY UPDATE
-      name_en = IF(${keepBuilder}, name_en, VALUES(name_en)),
-      summary_en = IF(${keepBuilder}, summary_en, VALUES(summary_en)),
-      description_en = IF(${keepBuilder}, description_en, VALUES(description_en)),
-      developer_name = IF(${keepBuilder}, developer_name, VALUES(developer_name)),
-      project_license = IF(${keepBuilder}, project_license, VALUES(project_license)),
-      type = IF(${keepBuilder}, type, VALUES(type)),
-      categories = IF(${keepBuilder}, categories, VALUES(categories)),
-      screenshots = IF(${keepBuilder}, screenshots, VALUES(screenshots)),
-      releases = IF(${keepBuilder}, releases, VALUES(releases)),
-      keywords = IF(${keepBuilder}, keywords, VALUES(keywords)),
-      urls = IF(${keepBuilder}, urls, VALUES(urls)),
-      is_free_license = IF(${keepBuilder}, is_free_license, VALUES(is_free_license)),
-      is_mobile_friendly = IF(${keepBuilder}, is_mobile_friendly, VALUES(is_mobile_friendly)),
-      is_eol = IF(${keepBuilder}, is_eol, VALUES(is_eol)),
-      synced_at = IF(${keepBuilder}, synced_at, NOW()),
-      metadata = IF(${keepBuilder}, metadata, JSON_MERGE_PATCH(
-        VALUES(metadata),
-        JSON_OBJECT(
-          '_localLogo', JSON_EXTRACT(metadata, '$._localLogo'),
-          '_localScreenshots', JSON_EXTRACT(metadata, '$._localScreenshots'),
-          '_customLogo', JSON_EXTRACT(metadata, '$._customLogo')
-        )
-      ))
-  `, [
-    appId,
-    detail.name || '',
-    detail.summary || '',
-    detail.description || '',
-    detail.developer_name || '',
-    detail.project_license || '',
-    detail.type || 'desktop-application',
-    JSON.stringify(detail.categories || []),
-    JSON.stringify(detail.screenshots || []),
-    JSON.stringify(detail.releases || []),
-    JSON.stringify({
-      ...(detail.metadata || {}),
-      _icon: detail.icon || null,
-      _icons: detail.icons || [],
-    }),
-    JSON.stringify(sanitizeKeywords(detail.keywords)),
-    JSON.stringify(detail.urls || {}),
-    detail.is_free_license || false,
-    detail.isMobileFriendly || false,
-    detail.is_eol || false,
-  ]);
-
-  await pool.query(`
-    INSERT INTO apps_localized (app_id, updated_at)
-    VALUES ($1, NOW())
-    ON DUPLICATE KEY UPDATE app_id = app_id
-  `, [appId]);
+function upsertFlathubApp(appId, detail) {
+  return pool.transaction(db => upsertAppOriginal(db, appId, detail));
 }
 
 /**
@@ -204,25 +123,25 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE (NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') IS NULL OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') = '' OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') LIKE '/uploads/%') AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')`
+          `SELECT app_id FROM apps_original WHERE (NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') IS NULL OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') = '' OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') LIKE '/uploads/%') AND ${FLATHUB_SYNC_APP}`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE (NOT (JSON_TYPE(JSON_EXTRACT(metadata, '$._localScreenshots')) <=> 'ARRAY') OR JSON_LENGTH(JSON_EXTRACT(metadata, '$._localScreenshots')) = 0 OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localScreenshots')), 'null') LIKE '%/uploads/%') AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')`
+          `SELECT app_id FROM apps_original WHERE (NOT (JSON_TYPE(JSON_EXTRACT(metadata, '$._localScreenshots')) <=> 'ARRAY') OR JSON_LENGTH(JSON_EXTRACT(metadata, '$._localScreenshots')) = 0 OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localScreenshots')), 'null') LIKE '%/uploads/%') AND ${FLATHUB_SYNC_APP}`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
       } else {
         emit('info', '◉ 正在获取 Flathub 官方应用列表...');
-        appIds = await httpGet(`${FLATHUB_API}/appstream`, signal);
+        appIds = await fetchFlathubAppIds(signal);
         emit('success', `✔ 获取成功，共 ${appIds.length} 个应用`);
       }
     } else {
       emit('info', '◉ 正在获取 Flathub 官方应用列表...');
-      appIds = await httpGet(`${FLATHUB_API}/appstream`, signal);
+      appIds = await fetchFlathubAppIds(signal);
       emit('success', `✔ 获取成功，共 ${appIds.length} 个应用`);
     }
   } catch (err) {
@@ -278,7 +197,7 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
     );
 
     // 写入 apps_original（UPSERT，文本元数据；本地媒体引用保留）
-    await upsertAppOriginal(appId, detail);
+    await upsertFlathubApp(appId, detail);
 
     // 下载 LOGO 和截图到本地（异步非阻塞，失败不影响同步）
     // skipMedia 时跳过：流水线场景下未配置 COS 时本地文件会随容器销毁
@@ -296,7 +215,7 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
             UPDATE apps_original SET
               metadata = JSON_MERGE_PATCH(COALESCE(metadata, JSON_OBJECT()), CAST($1 AS JSON))
             WHERE app_id = $2
-              AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')
+              AND ${FLATHUB_SYNC_APP}
           `, [JSON.stringify({
                 ...(localLogo ? { _localLogo: localLogo } : {}),
                 ...(ssResults?.length ? { _localScreenshots: ssResults } : {}),
@@ -455,21 +374,21 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
       if (dataFilter === 'logo') {
         emit('info', `◉ 数据过滤: 仅同步缺少 LOGO 的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE (NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') IS NULL OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') = '' OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') LIKE '/uploads/%') AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')`
+          `SELECT app_id FROM apps_original WHERE (NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') IS NULL OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') = '' OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localLogo')), 'null') LIKE '/uploads/%') AND ${FLATHUB_SYNC_APP}`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少 LOGO`);
       } else if (dataFilter === 'screenshot') {
         emit('info', `◉ 数据过滤: 仅同步缺少截图的的应用`);
         const result = await pool.query(
-          `SELECT app_id FROM apps_original WHERE (NOT (JSON_TYPE(JSON_EXTRACT(metadata, '$._localScreenshots')) <=> 'ARRAY') OR JSON_LENGTH(JSON_EXTRACT(metadata, '$._localScreenshots')) = 0 OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localScreenshots')), 'null') LIKE '%/uploads/%') AND NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder')`
+          `SELECT app_id FROM apps_original WHERE (NOT (JSON_TYPE(JSON_EXTRACT(metadata, '$._localScreenshots')) <=> 'ARRAY') OR JSON_LENGTH(JSON_EXTRACT(metadata, '$._localScreenshots')) = 0 OR NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._localScreenshots')), 'null') LIKE '%/uploads/%') AND ${FLATHUB_SYNC_APP}`
         );
         appIds = result.rows.map(r => r.app_id);
         emit('info', `✔ DB 查询完成，共 ${appIds.length} 个应用缺少截图`);
       }
     } else {
       emit('info', '◉ 正在获取 Flathub 官方应用列表...');
-      appIds = await httpGet(`${FLATHUB_API}/appstream`, signal);
+      appIds = await fetchFlathubAppIds(signal);
       emit('success', `✔ 获取成功，共 ${appIds.length} 个应用`);
     }
   } catch (err) {
@@ -513,7 +432,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
     // 2. 查询 DB 中已有的 app_id
     let existingIds;
     try {
-      const result = await pool.query('SELECT app_id FROM apps_original');
+      const result = await pool.query("SELECT app_id FROM apps_original WHERE source = 'flathub'");
       existingIds = new Set(result.rows.map(r => r.app_id));
     } catch (_) {
       existingIds = new Set();
@@ -572,7 +491,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
           signal
         );
 
-        await upsertAppOriginal(appId, detail);
+        await upsertFlathubApp(appId, detail);
 
         // 下载 LOGO 和截图到本地（skipMedia 时跳过）
         if (!skipMedia) {
@@ -589,6 +508,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
                 UPDATE apps_original SET
                   metadata = JSON_MERGE_PATCH(COALESCE(metadata, JSON_OBJECT()), CAST($1 AS JSON))
                 WHERE app_id = $2
+                  AND ${FLATHUB_SYNC_APP}
               `, [JSON.stringify({
                 ...(localLogo ? { _localLogo: localLogo } : {}),
                 ...(ssResults?.length ? { _localScreenshots: ssResults } : {}),
@@ -703,7 +623,7 @@ async function updateExistingAppsSync(concurrency) {
   let appIds;
   try {
     const { rows } = await pool.query(
-      `SELECT app_id FROM apps_original WHERE NOT (JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._origin')) <=> 'builder') ORDER BY app_id`
+      `SELECT app_id FROM apps_original WHERE ${FLATHUB_SYNC_APP} ORDER BY app_id`
     );
     appIds = rows.map(r => r.app_id);
   } catch (err) {
@@ -736,7 +656,7 @@ async function updateExistingAppsSync(concurrency) {
           `${FLATHUB_API}/appstream/${encodeURIComponent(appId)}`,
           signal
         );
-        await upsertAppOriginal(appId, detail);
+        await upsertFlathubApp(appId, detail);
         successCount++;
         emit('item-ok', `  ✔ [${idx + 1}/${total}] ${appId} — ${(detail.releases || [])[0]?.version || 'N/A'}`);
       } catch (err) {
@@ -842,7 +762,7 @@ async function backfillCollectionApps(signal, emit, skipMedia) {
   const existing = new Set();
   for (let i = 0; i < allIds.length; i += 500) {
     const batch = allIds.slice(i, i + 500);
-    const { rows } = await pool.query('SELECT app_id FROM apps_original WHERE app_id IN ($1)', [batch]);
+    const { rows } = await pool.query("SELECT app_id FROM apps_original WHERE source = 'flathub' AND app_id IN ($1)", [batch]);
     for (const row of rows) existing.add(row.app_id);
   }
 
@@ -864,7 +784,7 @@ async function backfillCollectionApps(signal, emit, skipMedia) {
       const appId = missing[i];
       try {
         const detail = await httpGet(`${FLATHUB_API}/appstream/${encodeURIComponent(appId)}`, signal);
-        await upsertAppOriginal(appId, detail);
+        await upsertFlathubApp(appId, detail);
 
         if (!skipMedia) {
           try {
@@ -880,6 +800,7 @@ async function backfillCollectionApps(signal, emit, skipMedia) {
                   UPDATE apps_original SET
                     metadata = JSON_MERGE_PATCH(COALESCE(metadata, JSON_OBJECT()), CAST($1 AS JSON))
                   WHERE app_id = $2
+                    AND ${FLATHUB_SYNC_APP}
                 `, [JSON.stringify({
                   ...(localLogo ? { _localLogo: localLogo } : {}),
                   ...(ssResults?.length ? { _localScreenshots: ssResults } : {}),
@@ -1111,4 +1032,4 @@ async function syncDevelopersCache(signal, emit, enabled = true, record = () => 
   }
 }
 
-module.exports = { fullSync, incrementalSync, updateExistingAppsSync, abortSync, isAborted, getSyncStatus, syncCollectionCache, syncAppPicksCache, syncCategoriesCache, syncKeywordsCache, syncDevelopersCache };
+module.exports = { fullSync, incrementalSync, updateExistingAppsSync, abortSync, isAborted, getSyncStatus, syncCollectionCache, syncAppPicksCache, syncCategoriesCache, syncKeywordsCache, syncDevelopersCache, fetchFlathubAppIds };

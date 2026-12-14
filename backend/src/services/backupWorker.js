@@ -67,7 +67,10 @@ async function restoreRows(db, archive, media) {
       ORDER BY ORDINAL_POSITION
     `, [table]);
 
-    for (const row of archive.get(table)) {
+    for (const archivedRow of archive.get(table)) {
+      const row = table === 'apps_original'
+        ? { source: 'flathub', source_available: true, ...archivedRow }
+        : archivedRow;
       if (columns.some((col) => col.constraint_type === 'PRI' && row[col.name] == null)) {
         throw new Error(`备份表 ${table} 缺少主键`);
       }

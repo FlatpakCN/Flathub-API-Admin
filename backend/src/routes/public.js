@@ -34,6 +34,7 @@
 const express = require('express');
 const router = express.Router();
 const publicCtrl = require('../controllers/publicController');
+const { downloadAppRef } = require('../controllers/installController');
 const sessionCtrl = require('../controllers/sessionController');
 const commentCtrl = require('../controllers/commentController');
 const notificationCtrl = require('../controllers/notificationController');
@@ -170,6 +171,7 @@ router.get('/appstream/batch/summary', publicCtrl.getAppSummaries);
 
 // 应用详情
 router.get('/appstream/:app_id', publicCtrl.getAppDetail);
+router.get('/install/:app_id.flatpakref', downloadAppRef);
 
 // 分类列表（必须在 collection/:type 之前；分类几乎不变，缓存 5 分钟）
 router.get('/collection/category', publicCache(5 * 60 * 1000, 120), publicCtrl.getCategoryList);

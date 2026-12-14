@@ -85,14 +85,14 @@ async function connect() {
   const connection = await getPool().getConnection();
   return {
     query: (sql, params) => queryOn(connection, sql, params),
+    transaction: (callback) => transactionOn(connection, callback),
     release: () => connection.release(),
   };
 }
 
-async function transaction(callback) {
-  const connection = await getPool().getConnection();
+async function transactionOn(connection, callback) {
+  await connection.beginTransaction();
   try {
-    await connection.beginTransaction();
     const result = await callback({
       query: (sql, params) => queryOn(connection, sql, params),
     });
@@ -105,8 +105,15 @@ async function transaction(callback) {
       connection.destroy();
     }
     throw error;
+  }
+}
+
+async function transaction(callback) {
+  const db = await connect();
+  try {
+    return await db.transaction(callback);
   } finally {
-    connection.release();
+    db.release();
   }
 }
 

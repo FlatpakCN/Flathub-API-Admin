@@ -7,7 +7,7 @@
  *   - 服务器 crontab 等外部调度
  *
  * 用法：
- *   node scripts/syncNow.js [full|full-meta|incremental|meta|media] [并发数]
+ *   node scripts/syncNow.js [full|full-meta|incremental|meta|media|update|flatpark] [并发数]
  *
  * 示例：
  *   node scripts/syncNow.js                 # 默认增量同步
@@ -23,9 +23,11 @@
  *   node scripts/syncNow.js update          # 更新所有已入库应用的文本元数据（含版本历史
  *                                           #   releases），不下载媒体、不刷新 Meta 缓存
  *                                           #   （别名：update-meta / refresh / releases）
+ *   node scripts/syncNow.js flatpark --dry-run [--upstream-only]
+ *   node scripts/syncNow.js flatpark [并发数] [--limit=N]
  *
  * 环境变量（优先级低于命令行参数）：
- *   SYNC_MODE           full | full-meta | incremental | meta | media（默认 incremental）
+ *   SYNC_MODE           full | full-meta | incremental | meta | media | update | flatpark（默认 incremental）
  *                       full-meta 模式下 SYNC_MEDIA 被忽略（固定跳过媒体）
  *   SYNC_CONCURRENCY    并发线程数（默认 3）
  *   SYNC_MEDIA          1=强制下载 LOGO/截图；0=强制跳过；不设置=自动
@@ -49,7 +51,7 @@ const config = require('../src/config');
 const pool = require('../src/config/database');
 const { fullSync, incrementalSync, updateExistingAppsSync } = require('../src/services/syncService');
 
-const MODES = ['full', 'full-meta', 'incremental', 'meta', 'media', 'update'];
+const MODES = ['full', 'full-meta', 'incremental', 'meta', 'media', 'update', 'flatpark'];
 
 // 兼容别名 → 规范模式名（大小写、下划线/中划线均可）
 const MODE_ALIASES = {
@@ -74,9 +76,24 @@ function normalizeMode(raw) {
 }
 
 function parseArgs(argv) {
-  const mode = normalizeMode(argv[2]) || normalizeMode(process.env.SYNC_MODE) || 'incremental';
+  const [command, ...args] = argv.slice(2);
+  const mode = normalizeMode(command) || normalizeMode(process.env.SYNC_MODE) || 'incremental';
+  if ((command && !normalizeMode(command)) || (mode !== 'flatpark' && args.some(arg => arg.startsWith('--')))) {
+    throw new Error('同步模式或参数无效');
+  }
   const concurrency = parseInt(argv[3], 10) || parseInt(process.env.SYNC_CONCURRENCY, 10) || config.SYNC_CONCURRENCY || 3;
-  return { mode, concurrency };
+  const options = { dryRun: false, upstreamOnly: false, limit: null };
+  if (mode === 'flatpark') {
+    for (const [index, arg] of args.entries()) {
+      if (arg === '--dry-run') options.dryRun = true;
+      else if (arg === '--upstream-only') options.upstreamOnly = true;
+      else if (/^--limit=[1-9]\d*$/.test(arg) && Number.isSafeInteger(Number(arg.slice(8)))) options.limit = Number(arg.slice(8));
+      else if (index !== 0 || !/^[1-9]\d*$/.test(arg)) throw new Error(`FlatPark 参数无效: ${arg}`);
+    }
+    if (options.upstreamOnly && !options.dryRun) throw new Error('--upstream-only 需要配合 --dry-run 使用');
+    if (options.limit !== null && options.dryRun) throw new Error('--limit 仅用于限制实际写入');
+  }
+  return { mode, concurrency, ...options };
 }
 
 function modeLabel(mode) {
@@ -179,7 +196,14 @@ async function printMediaStats() {
 }
 
 async function main() {
-  const { mode, concurrency } = parseArgs(process.argv);
+  const { mode, concurrency, dryRun, upstreamOnly, limit } = parseArgs(process.argv);
+  if (mode === 'flatpark') {
+    const { syncFlatpark } = require('../src/services/flatparkSync');
+    const skipMedia = dryRun || await decideSkipMedia();
+    const result = await syncFlatpark({ dryRun, upstreamOnly, limit, skipMedia, concurrency });
+    console.log(JSON.stringify(result, null, 2));
+    return 0;
+  }
 
   console.log('========================================');
   console.log('  Flathub 元数据同步（流水线模式）');
