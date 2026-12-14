@@ -93,8 +93,11 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal(flatparkDetail.flatpakref_url, `https://dl.flatpark.org/${flatparkId}.flatpakref`);
     const originalFetch = global.fetch;
     const descriptor = `[Flatpak Ref]\nName=${flatparkId}\nBranch=stable\nUrl=https://dl.flatpark.org/\nGPGKey=fixture\nIsRuntime=false\n`;
+    let refAttempts = 0;
     context.mock.method(global, 'fetch', async (url, options) => {
-      if (url === flatparkDetail.flatpakref_url) return new Response(descriptor);
+      if (url === flatparkDetail.flatpakref_url) {
+        return ++refAttempts === 1 ? new Response(null, { status: 503 }) : new Response(descriptor);
+      }
       return originalFetch(url, options);
     });
     const installUrl = `${base}/api/v2/install/${flatparkId}.flatpakref`;
@@ -104,6 +107,7 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal(refResponse.headers.get('x-flatpak-source'), 'flatpark');
     assert.equal(await refResponse.text(), descriptor);
     assert.equal((await fetch(`${installUrl}?source=flathub`)).status, 404);
+    assert.equal(refAttempts, 2);
     assert.deepEqual((await api('/api/v2/appstream?source=flatpark')).list, [flatparkId]);
     assert.equal((await api('/api/v2/search?source=flatpark')).list[0].source, 'flatpark');
     assert.equal((await fetch(`${base}/api/v2/flathub/appstream/${flatparkId}`)).status, 404);

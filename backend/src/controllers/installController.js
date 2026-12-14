@@ -4,6 +4,7 @@ const { appSourceFields, upstreamFlatpakRefUrl } = require('../services/appSourc
 const { parseInstallDescriptor } = require('../services/flatparkRefs');
 const { parseJson } = require('../utils/json');
 const { createHash } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const MAX_REF_BYTES = 64 * 1024;
 
@@ -21,8 +22,13 @@ async function trustedMirror(url, appId) {
 }
 
 async function fetchRef(url, appId, source, digest) {
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(8000) });
-  if (!response.ok || !response.body) throw new Error(`安装文件 HTTP ${response.status}`);
+  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(4000) });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    const error = new Error(`安装文件 HTTP ${response.status}`);
+    error.retryable = response.status >= 500 || [408, 429].includes(response.status);
+    throw error;
+  }
   const chunks = [];
   let bytes = 0;
   for await (const chunk of response.body) {
@@ -38,6 +44,18 @@ async function fetchRef(url, appId, source, digest) {
     throw new Error('安装文件与发布信息不一致');
   }
   return ref;
+}
+
+async function fetchUpstreamRef(url, appId, source) {
+  for (const backoff of [250, 500]) {
+    try {
+      return await fetchRef(url, appId, source);
+    } catch (error) {
+      if (error.retryable === false) throw error;
+      await delay(backoff);
+    }
+  }
+  return fetchRef(url, appId, source);
 }
 
 async function downloadAppRef(req, res) {
@@ -65,7 +83,7 @@ async function downloadAppRef(req, res) {
         console.warn('[Install] COS 安装文件读取失败:', appId, err.message);
       }
     }
-    ref ||= await fetchRef(upstream, appId, source.source);
+    ref ||= await fetchUpstreamRef(upstream, appId, source.source);
     return res.set('Content-Type', 'application/vnd.flatpak.ref')
       .set('Content-Disposition', `attachment; filename="${appId}.flatpakref"`)
       .set('X-Flatpak-Source', source.source)
@@ -73,7 +91,7 @@ async function downloadAppRef(req, res) {
       .send(ref);
   } catch (err) {
     console.error('[Install] 安装文件读取失败:', appId, err.message);
-    return res.status(502).end();
+    return res.set('Cache-Control', 'no-store').status(502).end();
   }
 }
 
