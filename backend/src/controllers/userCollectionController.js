@@ -703,6 +703,54 @@ async function adminCreate(req, res) {
   }
 }
 
+/** PATCH /api/admin/user-collections/:id —— 管理端：更新任意应用集的名称/说明
+ *  body: { name?, description? }，至少一项 */
+async function adminUpdate(req, res) {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id || '')) return fail(res, '应用集不存在', 404, 404);
+    const body = req.body || {};
+    const hasName = body.name != null;
+    const hasDescription = body.description != null;
+    if (!hasName && !hasDescription) {
+      return fail(res, '没有需要更新的内容', 400, 400);
+    }
+    const { rows: [collection] } = await pool.query(
+      'SELECT id, name, description FROM user_collections WHERE id = $1', [id]
+    );
+    if (!collection) return fail(res, '应用集不存在', 404, 404);
+
+    let name = collection.name;
+    let description = collection.description ?? '';
+    if (hasName) {
+      name = parseName(body);
+      if (!name) {
+        return fail(res, `应用集名称需为 1-${MAX_NAME_LENGTH} 个字符`, 400, 400);
+      }
+    }
+    if (hasDescription) {
+      description = parseDescription(body);
+      if (description === null) {
+        return fail(res, `应用集说明不能超过 ${MAX_DESCRIPTION_LENGTH} 字`, 400, 400);
+      }
+    }
+    const { rows } = await updateAndRead('user_collections', 'id, name, description, updated_at', id,
+      'UPDATE user_collections SET name = $1, description = $2, updated_at = NOW() WHERE id = $3',
+      [name, description, id]
+    );
+    console.log(`[UserCollection] 管理员更新应用集 ${rows[0].name}(${id})，操作人：${req.user?.username || req.user?.id}`);
+    return success(res, {
+      id: rows[0].id,
+      name: rows[0].name,
+      description: rows[0].description || '',
+      updatedAt: rows[0].updated_at,
+    });
+  } catch (err) {
+    console.error('[UserCollection] adminUpdate error:', err.message);
+    return fail(res, '更新应用集失败', 500, 500);
+  }
+}
+
 /** POST /api/admin/user-collections/:id/apps —— 管理端：向任意用户应用集批量追加应用
  *  body: { appIds: string[] }，兼容单个 { appId } */
 async function adminAddApps(req, res) {
@@ -759,4 +807,4 @@ async function adminAddApps(req, res) {
   }
 }
 
-module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminListApps, adminDelete, adminCreate, adminAddApps, attachCollectionIcons };
+module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminListApps, adminDelete, adminCreate, adminUpdate, adminAddApps, attachCollectionIcons };

@@ -212,6 +212,10 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     });
     assert.equal(adminAppend.added, 0);
     assert.equal(adminAppend.existing, 1);
+    const adminUpdated = await api('/api/admin/user-collections/' + adminCollection.list[0].id, {
+      description: '管理端更新说明',
+    }, 'PATCH');
+    assert.equal(adminUpdated.description, '管理端更新说明');
     const members = '/api/v2/user/collections/' + collection.id + '/apps';
     assert.equal((await api(members, { appId })).added, true);
     assert.equal((await api(members, { appId })).added, false);
