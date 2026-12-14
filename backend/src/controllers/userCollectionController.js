@@ -589,4 +589,174 @@ async function adminDelete(req, res) {
   }
 }
 
-module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminListApps, adminDelete, attachCollectionIcons };
+/** 按用户名或用户 ID 解析应用集归属用户（管理端创建时可选） */
+async function resolveOwner(value) {
+  const owner = String(value ?? '').trim();
+  if (!owner) return null;
+  // users.id 为自增整数，数字按 ID 查询，其余按用户名查询
+  const { rows } = /^\d+$/.test(owner)
+    ? await pool.query('SELECT id, username, display_name FROM users WHERE id = $1', [Number(owner)])
+    : await pool.query('SELECT id, username, display_name FROM users WHERE username = $1', [owner]);
+  return rows[0] || null;
+}
+
+/** 校验应用 ID 均存在、未隐藏且非自建应用，返回不存在的 ID 列表 */
+async function findInvalidApps(appIds) {
+  if (!appIds.length) return [];
+  const { rows } = await pool.query(
+    `SELECT o.app_id FROM apps_original o
+     LEFT JOIN apps_localized l ON l.app_id = o.app_id
+     WHERE o.app_id IN ($1) AND COALESCE(l.is_hidden, false) = false
+       AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.metadata, '$._origin')), 'null'), '') <> 'builder'`,
+    [appIds]
+  );
+  const valid = new Set(rows.map((row) => row.app_id));
+  return appIds.filter((appId) => !valid.has(appId));
+}
+
+/** POST /api/admin/user-collections —— 管理端：直接创建应用集并批量写入应用
+ *  body: { owner?, collections: [{ name, description?, apps?: string[] }] }
+ *  也兼容单个应用集对象：{ owner?, name, description?, apps? }；owner 缺省为当前管理员 */
+async function adminCreate(req, res) {
+  try {
+    const body = req.body || {};
+    const inputs = Array.isArray(body.collections) ? body.collections : [body];
+    if (!inputs.length || inputs.length > 20) {
+      return fail(res, '一次可创建 1-20 个应用集', 400, 400);
+    }
+
+    const parsed = [];
+    for (const input of inputs) {
+      const name = parseName(input);
+      if (!name) {
+        return fail(res, `应用集名称需为 1-${MAX_NAME_LENGTH} 个字符`, 400, 400);
+      }
+      const description = parseDescription(input);
+      if (description === null) {
+        return fail(res, `应用集说明不能超过 ${MAX_DESCRIPTION_LENGTH} 字`, 400, 400);
+      }
+      const rawApps = input?.apps == null ? [] : input.apps;
+      if (!Array.isArray(rawApps)) {
+        return fail(res, 'apps 需为应用 ID 数组', 400, 400);
+      }
+      const appIds = [...new Set(rawApps.map((appId) => String(appId ?? '').trim()).filter(Boolean))];
+      if (appIds.some((appId) => appId.length > 255)) {
+        return fail(res, '应用 ID 无效', 400, 400);
+      }
+      if (appIds.length > MAX_APPS_PER_COLLECTION) {
+        return fail(res, `每个应用集最多添加 ${MAX_APPS_PER_COLLECTION} 个应用`, 400, 400);
+      }
+      parsed.push({ name, description, appIds });
+    }
+
+    const owner = await resolveOwner(body.owner ?? req.user.id);
+    if (!owner) return fail(res, '应用集归属用户不存在', 400, 400);
+
+    const invalid = await findInvalidApps([...new Set(parsed.flatMap((item) => item.appIds))]);
+    if (invalid.length) {
+      return fail(res, `以下应用不存在或已下架：${invalid.slice(0, 10).join(', ')}`, 400, 400);
+    }
+
+    const created = await pool.transaction(async (db) => {
+      await db.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [owner.id]);
+      const { rows: [count] } = await db.query(
+        'SELECT COUNT(*) AS count FROM user_collections WHERE user_id = $1', [owner.id]
+      );
+      if (Number(count.count) + parsed.length > MAX_COLLECTIONS_PER_USER) return null;
+
+      const list = [];
+      for (const item of parsed) {
+        const id = randomUUID();
+        await db.query(
+          'INSERT INTO user_collections (id, user_id, name, description) VALUES ($1, $2, $3, $4)',
+          [id, owner.id, item.name, item.description]
+        );
+        for (const appId of item.appIds) {
+          await db.query(
+            `INSERT INTO user_collection_apps (collection_id, app_id) VALUES ($1, $2)
+             ON DUPLICATE KEY UPDATE collection_id = collection_id`,
+            [id, appId]
+          );
+        }
+        list.push({
+          id,
+          name: item.name,
+          description: item.description,
+          appCount: item.appIds.length,
+          apps: item.appIds,
+        });
+      }
+      return list;
+    });
+    if (!created) {
+      return fail(res, `最多创建 ${MAX_COLLECTIONS_PER_USER} 个应用集`, 400, 400);
+    }
+
+    console.log(`[UserCollection] 管理员创建应用集 ${created.length} 个，归属 ${owner.username}，操作人：${req.user?.username || req.user?.id}`);
+    return success(res, {
+      owner: { id: owner.id, username: owner.username, displayName: owner.display_name || owner.username },
+      list: created,
+    });
+  } catch (err) {
+    console.error('[UserCollection] adminCreate error:', err.message);
+    return fail(res, '创建应用集失败', 500, 500);
+  }
+}
+
+/** POST /api/admin/user-collections/:id/apps —— 管理端：向任意用户应用集批量追加应用
+ *  body: { appIds: string[] }，兼容单个 { appId } */
+async function adminAddApps(req, res) {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id || '')) return fail(res, '应用集不存在', 404, 404);
+    const { rows: collections } = await pool.query('SELECT id, name FROM user_collections WHERE id = $1', [id]);
+    if (!collections.length) return fail(res, '应用集不存在', 404, 404);
+
+    const body = req.body || {};
+    const rawApps = Array.isArray(body.appIds) ? body.appIds : [body.appId ?? body.app_id];
+    const appIds = [...new Set(rawApps.map((appId) => String(appId ?? '').trim()).filter(Boolean))];
+    if (!appIds.length || appIds.some((appId) => appId.length > 255)) {
+      return fail(res, '应用 ID 无效', 400, 400);
+    }
+
+    const invalid = await findInvalidApps(appIds);
+    if (invalid.length) {
+      return fail(res, `以下应用不存在或已下架：${invalid.slice(0, 10).join(', ')}`, 400, 400);
+    }
+
+    const outcome = await pool.transaction(async (db) => {
+      const locked = await db.query('SELECT id FROM user_collections WHERE id = $1 FOR UPDATE', [id]);
+      if (!locked.rowCount) return null;
+      const { rows: [total] } = await db.query(
+        'SELECT COUNT(*) AS count FROM user_collection_apps WHERE collection_id = $1', [id]
+      );
+      if (Number(total.count) + appIds.length > MAX_APPS_PER_COLLECTION) return { full: true };
+
+      let added = 0;
+      for (const appId of appIds) {
+        const inserted = await db.query(
+          `INSERT INTO user_collection_apps (collection_id, app_id) VALUES ($1, $2)
+           ON DUPLICATE KEY UPDATE collection_id = collection_id`,
+          [id, appId]
+        );
+        if (inserted.rowCount) added += 1;
+      }
+      if (added) {
+        await db.query('UPDATE user_collections SET updated_at = NOW() WHERE id = $1', [id]);
+      }
+      return { added, existing: appIds.length - added };
+    });
+    if (!outcome) return fail(res, '应用集不存在', 404, 404);
+    if (outcome.full) {
+      return fail(res, `每个应用集最多添加 ${MAX_APPS_PER_COLLECTION} 个应用`, 400, 400);
+    }
+
+    console.log(`[UserCollection] 管理员向应用集 ${collections[0].name}(${id}) 追加应用 ${outcome.added} 个，操作人：${req.user?.username || req.user?.id}`);
+    return success(res, { collectionId: id, added: outcome.added, existing: outcome.existing, appIds });
+  } catch (err) {
+    console.error('[UserCollection] adminAddApps error:', err.message);
+    return fail(res, '添加应用失败', 500, 500);
+  }
+}
+
+module.exports = { listMine, create, update, remove, listApps, addApp, removeApp, listPublic, listForApp, adminList, adminListApps, adminDelete, adminCreate, adminAddApps, attachCollectionIcons };

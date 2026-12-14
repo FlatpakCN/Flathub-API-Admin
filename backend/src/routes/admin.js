@@ -85,7 +85,9 @@ router.put('/collection/localized', requirePermission('collection:edit'), adminC
 
 // ========== 用户应用集管理 ==========
 router.get('/user-collections', requirePermission('collection:view'), userCollectionCtrl.adminList);
+router.post('/user-collections', requirePermission('collection:edit'), userCollectionCtrl.adminCreate);
 router.get('/user-collections/:id/apps', requirePermission('collection:view'), userCollectionCtrl.adminListApps);
+router.post('/user-collections/:id/apps', requirePermission('collection:edit'), userCollectionCtrl.adminAddApps);
 router.delete('/user-collections/:id', requirePermission('collection:edit'), userCollectionCtrl.adminDelete);
 
 // ========== 精选应用本地化 ==========

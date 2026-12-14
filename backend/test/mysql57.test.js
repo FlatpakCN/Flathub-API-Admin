@@ -201,6 +201,17 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
 
     const collection = await api('/api/v2/user/collections', { name: '迁移🧪' });
     assert.match(collection.id, /^[a-f\d-]{36}$/);
+    const adminCollection = await api('/api/admin/user-collections', {
+      collections: [{ name: '管理员应用集', description: '管理端批量创建', apps: [appId] }],
+    });
+    assert.equal(adminCollection.list.length, 1);
+    assert.equal(adminCollection.list[0].appCount, 1);
+    assert.equal(adminCollection.list[0].apps[0], appId);
+    const adminAppend = await api('/api/admin/user-collections/' + adminCollection.list[0].id + '/apps', {
+      appIds: [appId],
+    });
+    assert.equal(adminAppend.added, 0);
+    assert.equal(adminAppend.existing, 1);
     const members = '/api/v2/user/collections/' + collection.id + '/apps';
     assert.equal((await api(members, { appId })).added, true);
     assert.equal((await api(members, { appId })).added, false);
