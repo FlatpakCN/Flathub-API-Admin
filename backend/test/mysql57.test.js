@@ -93,10 +93,30 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal(flatparkDetail.flatpakref_url, `https://dl.flatpark.org/${flatparkId}.flatpakref`);
     const originalFetch = global.fetch;
     const descriptor = `[Flatpak Ref]\nName=${flatparkId}\nBranch=stable\nUrl=https://dl.flatpark.org/\nGPGKey=fixture\nIsRuntime=false\n`;
+    const refDigest = createHash('sha256').update(descriptor).digest('hex');
+    process.env.FLATPAKREF_COS_URL = 'https://dl.flatpak.cn';
+    const mirrorUrl = `https://dl.flatpak.cn/apps/${flatparkId}/flatpakref/${refDigest}/${flatparkId}.flatpakref`;
+    const untrustedUrl = `https://mirror.example.com/apps/${flatparkId}/flatpakref/${refDigest}/${flatparkId}.flatpakref`;
+    const mismatchUrl = `https://dl.flatpak.cn/apps/${flatparkId}/flatpakref/${'b'.repeat(64)}/${flatparkId}.flatpakref`;
     let refAttempts = 0;
+    let mirrorAttempts = 0;
+    let untrustedAttempts = 0;
+    let mismatchAttempts = 0;
     context.mock.method(global, 'fetch', async (url, options) => {
       if (url === flatparkDetail.flatpakref_url) {
         return ++refAttempts === 1 ? new Response(null, { status: 503 }) : new Response(descriptor);
+      }
+      if (url === mirrorUrl) {
+        mirrorAttempts++;
+        return new Response(descriptor);
+      }
+      if (url === untrustedUrl) {
+        untrustedAttempts++;
+        return new Response(descriptor);
+      }
+      if (url === mismatchUrl) {
+        mismatchAttempts++;
+        return new Response(descriptor);
       }
       return originalFetch(url, options);
     });
@@ -108,6 +128,44 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal(await refResponse.text(), descriptor);
     assert.equal((await fetch(`${installUrl}?source=flathub`)).status, 404);
     assert.equal(refAttempts, 2);
+
+    // 新镜像域名可用：详情返回新桶地址，安装接口校验 App ID / 路径 / SHA256 后直接回源新桶
+    const mirrorMetadata = {
+      _flatparkRefRevision: 'fixture-ref',
+      _flatparkMedia: { flatpakref: 'fixture-ref' },
+      _localFlatpakRef: mirrorUrl,
+    };
+    await db.query(
+      'UPDATE apps_original SET metadata = JSON_MERGE_PATCH(metadata, CAST($1 AS JSON)) WHERE app_id = $2',
+      [JSON.stringify(mirrorMetadata), flatparkId]
+    );
+    assert.equal((await api(`/api/v2/appstream/${flatparkId}?countView=0`)).flatpakref_url, mirrorUrl);
+    const mirroredRef = await fetch(`${installUrl}?source=flatpark`);
+    assert.equal(mirroredRef.status, 200);
+    assert.equal(await mirroredRef.text(), descriptor);
+    assert.equal(mirrorAttempts, 1);
+
+    // 其他镜像域名不被信任：详情保留库中链接，但安装接口回退 FlatPark 官方地址
+    await db.query(
+      'UPDATE apps_original SET metadata = JSON_MERGE_PATCH(metadata, CAST($1 AS JSON)) WHERE app_id = $2',
+      [JSON.stringify({ ...mirrorMetadata, _localFlatpakRef: untrustedUrl }), flatparkId]
+    );
+    assert.equal((await api(`/api/v2/appstream/${flatparkId}?countView=0`)).flatpakref_url, untrustedUrl);
+    const untrustedRef = await fetch(`${installUrl}?source=flatpark`);
+    assert.equal(untrustedRef.status, 200);
+    assert.equal(await untrustedRef.text(), descriptor);
+    assert.equal(untrustedAttempts, 0);
+
+    // 新镜像域名但对象路径中的 SHA256 与文件内容不一致：同样回退 FlatPark 官方地址
+    await db.query(
+      'UPDATE apps_original SET metadata = JSON_MERGE_PATCH(metadata, CAST($1 AS JSON)) WHERE app_id = $2',
+      [JSON.stringify({ ...mirrorMetadata, _localFlatpakRef: mismatchUrl }), flatparkId]
+    );
+    const mismatchRef = await fetch(`${installUrl}?source=flatpark`);
+    assert.equal(mismatchRef.status, 200);
+    assert.equal(await mismatchRef.text(), descriptor);
+    assert.equal(mismatchAttempts, 1);
+    assert.equal(refAttempts, 4);
     assert.deepEqual((await api('/api/v2/appstream?source=flatpark')).list, [flatparkId]);
     assert.equal((await api('/api/v2/search?source=flatpark')).list[0].source, 'flatpark');
     assert.equal((await fetch(`${base}/api/v2/flathub/appstream/${flatparkId}`)).status, 404);
@@ -359,12 +417,20 @@ test('FlatPark limits, refreshes, and withdraws availability only after a succes
   });
   context.mock.method(require('../src/services/syncService'), 'fetchFlathubAppIds', async () => [overlap]);
   const originalRef = Buffer.from(`[Flatpak Ref]\nName=${removed}\nBranch=stable\n`);
-  const uploaded = [];
+  process.env.FLATPAKREF_COS_URL = 'https://dl.flatpak.cn';
+  process.env.FLATPAKREF_COS_BUCKET = 'flatpakref-1250000000';
+  process.env.FLATPAKREF_COS_REGION = 'ap-test';
+  process.env.COS_SECRET_ID = 'AKIDfixture';
+  process.env.COS_SECRET_KEY = 'fixture-secret';
+  const flatpakrefUploads = [];
+  let flatpakrefUploadFails = false;
   context.mock.method(require('../src/services/flatparkRefs'), 'downloadFlatpakRef', async () => originalRef);
-  context.mock.method(require('../src/utils/cosHelper'), 'uploadBuffer', async (key, content, options) => {
-    uploaded.push({ key, content, options });
-    return `https://media.example.com/${key}`;
+  context.mock.method(require('../src/utils/cosHelper'), 'uploadFlatpakref', async (key, content) => {
+    if (flatpakrefUploadFails) throw new Error('fixture upload failed');
+    flatpakrefUploads.push({ key, content });
+    return `https://dl.flatpak.cn/${key}`;
   });
+  context.mock.method(require('../src/utils/cosHelper'), 'uploadBuffer', async (key) => `https://media.example.com/${key}`);
   const { syncFlatpark } = require('../src/services/flatparkSync');
   async function originals() {
     return (await db.query(`
@@ -393,10 +459,49 @@ test('FlatPark limits, refreshes, and withdraws availability only after a succes
     assert.equal((await originals())[0].source_available, true);
     assert.equal((await syncFlatpark({ skipMedia: false, limit: 1 })).mediaFailures, 0);
     const key = `apps/${removed}/flatpakref/${createHash('sha256').update(originalRef).digest('hex')}/${removed}.flatpakref`;
-    assert.deepEqual(uploaded, [{ key, content: originalRef, options: { ContentType: 'application/vnd.flatpak.ref' } }]);
-    const { rows: [published] } = await db.query('SELECT app_id, source, source_available, metadata FROM apps_original WHERE app_id = $1', [removed]);
+    assert.deepEqual(flatpakrefUploads, [{ key, content: originalRef }]);
+    const readPublished = async () => (await db.query(
+      'SELECT app_id, source, source_available, metadata FROM apps_original WHERE app_id = $1', [removed]
+    )).rows[0];
+    let published = await readPublished();
     const { appSourceFields } = require('../src/services/appSources');
-    assert.equal(appSourceFields(published, published.metadata).flatpakref_url, `https://media.example.com/${key}`);
+    assert.equal(appSourceFields(published, published.metadata).flatpakref_url, `https://dl.flatpak.cn/${key}`);
+
+    // 旧桶同哈希补传：SHA256 相同但链接仍指向旧桶时重新上传
+    const legacyUrl = `https://media.example.com/${key}`;
+    await db.query(
+      'UPDATE apps_original SET metadata = JSON_MERGE_PATCH(metadata, CAST($1 AS JSON)) WHERE app_id = $2',
+      [JSON.stringify({ _localFlatpakRef: legacyUrl }), removed]
+    );
+    assert.equal((await syncFlatpark({ skipMedia: false, limit: 1 })).mediaFailures, 0);
+    assert.equal(flatpakrefUploads.length, 2);
+    assert.deepEqual(flatpakrefUploads[1], { key, content: originalRef });
+    published = await readPublished();
+    assert.equal(published.metadata._localFlatpakRef, `https://dl.flatpak.cn/${key}`);
+
+    // 重复同步：已在新桶的同哈希文件跳过上传
+    assert.equal((await syncFlatpark({ skipMedia: false })).mediaFailures, 0);
+    const settledUploads = flatpakrefUploads.length;
+    assert.equal((await syncFlatpark({ skipMedia: false })).mediaFailures, 0);
+    assert.equal(flatpakrefUploads.length, settledUploads);
+
+    // 上传失败：清空链接并回退 FlatPark 官方地址，下次同步继续重试
+    flatpakrefUploadFails = true;
+    await db.query(
+      'UPDATE apps_original SET metadata = JSON_MERGE_PATCH(metadata, CAST($1 AS JSON)) WHERE app_id = $2',
+      [JSON.stringify({ _localFlatpakRef: legacyUrl }), removed]
+    );
+    assert.equal((await syncFlatpark({ skipMedia: false, limit: 1 })).mediaFailures, 1);
+    published = await readPublished();
+    assert.equal(published.metadata._localFlatpakRef ?? null, null);
+    assert.equal(appSourceFields(published, published.metadata).flatpakref_url, `https://dl.flatpark.org/${removed}.flatpakref`);
+    assert.equal(flatpakrefUploads.length, settledUploads);
+
+    flatpakrefUploadFails = false;
+    assert.equal((await syncFlatpark({ skipMedia: false, limit: 1 })).mediaFailures, 0);
+    assert.equal(flatpakrefUploads.length, settledUploads + 1);
+    published = await readPublished();
+    assert.equal(published.metadata._localFlatpakRef, `https://dl.flatpak.cn/${key}`);
   } finally {
     await db.end();
   }

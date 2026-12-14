@@ -88,7 +88,7 @@
 | `source_available` | boolean | 该来源是否仍提供安装 |
 | `arches` | array \| null | 发布架构列表，未知时返回 `null` |
 | `branch` | string \| null | Flatpak 分支，未知时返回 `null` |
-| `flatpakref_url` | string \| null | 主来源的 `.flatpakref` 安装地址。FlatPark 优先使用 COS 文件，其次使用上游地址。应用下架时返回 `null` |
+| `flatpakref_url` | string \| null | 主来源的 `.flatpakref` 安装地址。FlatPark 优先使用新镜像域名（`FLATPAKREF_COS_URL`，生产为 `https://dl.flatpak.cn`）的当前版本，尚未同步时返回 FlatPark 官方地址。应用下架时返回 `null` |
 | `name` | string | 中文名称（`name_zh`）或英文名称（`name_en`） |
 | `summary` | string | 中文摘要或英文摘要 |
 | `description` | string | 中文描述或英文描述（支持 HTML） |
@@ -107,6 +107,12 @@
 | `is_recommended` | boolean | 管理员是否标记为推荐应用（本站扩展字段，非 Flathub 原生） |
 
 `GET /api/v2/install/:app_id.flatpakref` 下载当前主来源的安装文件，MIME 类型为 `application/vnd.flatpak.ref`。可传 `source=flatpark` 或 `source=flathub` 锁定本次安装的来源。应用隐藏、下架或主来源已经切换时，接口返回 `404`。该接口不会增加详情访问次数。
+
+> **FlatPark 镜像校验**：API 只信任 `FLATPAKREF_COS_URL`（如 `https://dl.flatpak.cn`）指向的域名，
+> 并校验 App ID、对象路径 `apps/<app_id>/flatpakref/<sha256>/<app_id>.flatpakref` 与文件 SHA256。
+> 其他镜像域名、路径不匹配或哈希不一致时，接口回退到 FlatPark 官方地址；镜像不可用时同样回退。
+> 生产 API 只需配置 `FLATPAKREF_COS_URL` 下载域名，COS 写入凭据仅由 CNB 同步任务使用。
+> 该域名需在腾讯云 COS 绑定并启用 HTTPS，桶权限保持公有读、私有写即可。
 
 > **字段命名规范（AppStream 对齐）**：应用元数据的布尔标记统一使用
 > AppStream/Flathub 风格的 `snake_case`（`is_free_license` / `is_mobile_friendly` /

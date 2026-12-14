@@ -1,6 +1,6 @@
 const pool = require('../config/database');
 const { parseJson } = require('../utils/json');
-const { uploadBuffer } = require('../utils/cosHelper');
+const { uploadBuffer, uploadFlatpakref, flatpakrefCosConfig } = require('../utils/cosHelper');
 const { downloadScreenshots } = require('../utils/mediaHelper');
 const { upsertAppOriginal } = require('./appSyncStore');
 const { fetchFlathubAppIds } = require('./syncService');
@@ -9,6 +9,15 @@ const { downloadFlatpakRef } = require('./flatparkRefs');
 
 const lockName = "CONCAT('fhub-flatpark-', MD5(DATABASE()))";
 const REF_REFRESH_MS = 24 * 60 * 60 * 1000;
+
+function flatpakrefKey(id, checksum) {
+  return `apps/${id}/flatpakref/${checksum}/${id}.flatpakref`;
+}
+
+function flatpakrefMirrorUrl(id, checksum) {
+  const base = flatpakrefCosConfig().url;
+  return base && checksum ? `${base}/${flatpakrefKey(id, checksum)}` : null;
+}
 
 function planFlatparkSync(apps, flathubIds, rows) {
   const flathub = new Set(flathubIds);
@@ -46,13 +55,16 @@ function mediaChanges(entry) {
   const screenshots = hash(JSON.stringify(entry.detail.screenshots));
   const flatpakref = entry.detail.metadata._flatparkRefRevision;
   const refreshRef = Date.now() - (Date.parse(synced.flatpakrefCheckedAt) || 0) >= REF_REFRESH_MS;
+  // 现有链接不在 FLATPAKREF_COS_URL 指向的新桶（含缺失）时也要重新上传，便于旧桶文件补传
+  const mirrorUrl = flatpakrefMirrorUrl(entry.id, synced.flatpakrefHash);
+  const syncedRef = Boolean(mirrorUrl && entry.metadata._localFlatpakRef === mirrorUrl);
   return {
     logo,
     screenshots,
     flatpakref,
     updateLogo: logo !== (synced.logo || null),
     updateScreenshots: screenshots !== synced.screenshots && (entry.detail.screenshots.length > 0 || Boolean(synced.screenshots)),
-    updateFlatpakref: Boolean(flatpakref && (flatpakref !== synced.flatpakref || !entry.metadata._localFlatpakRef || refreshRef)),
+    updateFlatpakref: Boolean(flatpakref && (flatpakref !== synced.flatpakref || !syncedRef || refreshRef)),
   };
 }
 
@@ -72,14 +84,14 @@ async function syncMedia(entries, concurrency) {
       let incomplete = false;
       if (media.updateFlatpakref) {
         let checksum;
-        const synced = metadata._flatparkMedia || {};
         try {
           const content = await downloadFlatpakRef(id, key);
           checksum = hash(content);
-          if (checksum !== synced.flatpakrefHash || !metadata._localFlatpakRef) {
-            patch._localFlatpakRef = await uploadBuffer(`apps/${id}/flatpakref/${checksum}/${id}.flatpakref`, content, {
-              ContentType: 'application/vnd.flatpak.ref',
-            });
+          const target = flatpakrefMirrorUrl(id, checksum);
+          if (!target) throw new Error('FLATPAKREF_COS_URL 未配置');
+          // 同一文件已在新桶同步成功时跳过；链接仍指向旧桶则补传
+          if (metadata._localFlatpakRef !== target) {
+            patch._localFlatpakRef = await uploadFlatpakref(flatpakrefKey(id, checksum), content);
           }
           Object.assign(patch._flatparkMedia, {
             flatpakref: media.flatpakref,
@@ -87,7 +99,8 @@ async function syncMedia(entries, concurrency) {
             flatpakrefCheckedAt: new Date().toISOString(),
           });
         } catch (err) {
-          if (checksum && checksum !== synced.flatpakrefHash) patch._localFlatpakRef = null;
+          // 配置缺失或上传失败：清空链接，API 回退 FlatPark 官方地址，后续同步继续重试
+          if (checksum) patch._localFlatpakRef = null;
           console.warn(`[FlatPark] ${id} .flatpakref 同步失败: ${err.message}`);
           incomplete = true;
         }
@@ -212,4 +225,4 @@ async function syncFlatpark({ dryRun = false, upstreamOnly = false, limit = null
   }
 }
 
-module.exports = { syncFlatpark };
+module.exports = { syncFlatpark, mediaChanges };

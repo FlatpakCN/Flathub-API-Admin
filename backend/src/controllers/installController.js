@@ -1,5 +1,5 @@
 const pool = require('../config/database');
-const { loadCosConfig } = require('../config/serviceSettings');
+const { flatpakrefCosConfig } = require('../utils/cosHelper');
 const { appSourceFields, upstreamFlatpakRefUrl } = require('../services/appSources');
 const { parseInstallDescriptor } = require('../services/flatparkRefs');
 const { parseJson } = require('../utils/json');
@@ -8,12 +8,18 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const MAX_REF_BYTES = 64 * 1024;
 
-async function trustedMirror(url, appId) {
-  const cos = await loadCosConfig();
-  if (!cos?.cos_url && !(cos?.bucket && cos?.region)) return null;
-  const base = new URL(cos.cos_url || `https://${cos.bucket}.cos.${cos.region}.myqcloud.com`);
+// 仅信任 FLATPAKREF_COS_URL 指向的新镜像域名，并校验 App ID、对象路径与 SHA256
+function trustedMirror(url, appId) {
+  const mirrorBase = flatpakrefCosConfig().url;
+  if (!mirrorBase) return null;
+  let refUrl;
+  try {
+    refUrl = new URL(url);
+  } catch {
+    return null;
+  }
+  const base = new URL(mirrorBase);
   const prefix = `${base.href.replace(/\/+$/, '')}/apps/${encodeURIComponent(appId)}/flatpakref/`;
-  const refUrl = new URL(url);
   if (base.protocol !== 'https:' || refUrl.origin !== base.origin || refUrl.username || refUrl.password ||
       refUrl.search || refUrl.hash || !refUrl.href.startsWith(prefix)) return null;
   const [digest, filename, extra] = refUrl.href.slice(prefix.length).split('/');
@@ -77,7 +83,7 @@ async function downloadAppRef(req, res) {
     let ref;
     if (source.flatpakref_url !== upstream) {
       try {
-        const mirror = await trustedMirror(source.flatpakref_url, appId);
+        const mirror = trustedMirror(source.flatpakref_url, appId);
         if (mirror) ref = await fetchRef(mirror.url, appId, source.source, mirror.digest);
       } catch (err) {
         console.warn('[Install] COS 安装文件读取失败:', appId, err.message);
@@ -95,4 +101,4 @@ async function downloadAppRef(req, res) {
   }
 }
 
-module.exports = { downloadAppRef };
+module.exports = { downloadAppRef, trustedMirror };

@@ -35,6 +35,8 @@
  *   COS_SECRET_ID / COS_SECRET_KEY / COS_BUCKET / COS_REGION / COS_URL
  *                       腾讯云 COS 配置（流水线密钥文件 Flathub-Sync.yml 注入；
  *                       配置齐备时媒体上传 COS 持久化，容器销毁不影响）
+ *   FLATPAKREF_COS_BUCKET / FLATPAKREF_COS_REGION / FLATPAKREF_COS_URL
+ *                       FlatPark .flatpakref 独立 COS 桶（SecretId/SecretKey 复用上面的 COS_*）
  *   DB_HOST / DB_PORT / DB_NAME / DB_USER / DB_PASSWORD   数据库连接
  *   FLATHUB_API_BASE / FLATHUB_API_KEY                    Flathub API（可选）
  *

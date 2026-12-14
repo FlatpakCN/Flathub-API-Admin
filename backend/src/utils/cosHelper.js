@@ -9,7 +9,50 @@ const { loadCosConfig } = require('../config/serviceSettings');
 
 // COS SDK 实例缓存（按需初始化）
 let cosInstance = null;
-let currentConfig = {};
+let currentCredentials = '';
+
+/**
+ * 复用同一个 SecretId/SecretKey 的 COS 客户端
+ * Bucket/Region 由每次请求自行指定，站点媒体与 FlatPark 安装文件可使用不同桶
+ */
+function cosClient(config) {
+  const credentials = `${config.secret_id}:${config.secret_key}`;
+  if (!cosInstance || currentCredentials !== credentials) {
+    // 动态导入（仅在需要时初始化）
+    const COS = require('cos-nodejs-sdk-v5');
+    cosInstance = new COS({
+      SecretId: config.secret_id,
+      SecretKey: config.secret_key,
+    });
+    currentCredentials = credentials;
+  }
+  return cosInstance;
+}
+
+/**
+ * FlatPark .flatpakref 独立 COS 桶配置（全部来自环境变量）
+ * SecretId/SecretKey 复用站点 COS 的 COS_SECRET_ID / COS_SECRET_KEY，不新增密钥项
+ * @returns {{bucket: string, region: string, url: string}} url 为去掉末尾斜杠的 HTTPS 下载域名
+ */
+function flatpakrefCosConfig() {
+  const rawUrl = (process.env.FLATPAKREF_COS_URL || '').trim().replace(/\/+$/, '');
+  let url = '';
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.search && !parsed.hash) {
+        url = parsed.href.replace(/\/+$/, '');
+      }
+    } catch {
+      // 无效地址按未配置处理，下载链接回退上游
+    }
+  }
+  return {
+    bucket: (process.env.FLATPAKREF_COS_BUCKET || '').trim(),
+    region: (process.env.FLATPAKREF_COS_REGION || '').trim(),
+    url,
+  };
+}
 
 /**
  * 初始化 COS SDK 实例
@@ -20,20 +63,7 @@ async function getCos() {
     throw new Error('COS 配置未完成，请设置环境变量 COS_SECRET_ID/COS_SECRET_KEY/COS_BUCKET/COS_REGION，或在系统配置中设置 SecretId/SecretKey/Bucket/Region');
   }
 
-  // 配置未变化时复用实例
-  const configKey = `${config.secret_id}:${config.secret_key}:${config.bucket}:${config.region}`;
-  if (cosInstance && currentConfig.key === configKey) {
-    return { cos: cosInstance, bucket: config.bucket, region: config.region, url: config.cos_url || null };
-  }
-
-  // 动态导入（仅在需要时初始化）
-  const COS = require('cos-nodejs-sdk-v5');
-  cosInstance = new COS({
-    SecretId: config.secret_id,
-    SecretKey: config.secret_key,
-  });
-  currentConfig = { key: configKey };
-  return { cos: cosInstance, bucket: config.bucket, region: config.region, url: config.cos_url || null };
+  return { cos: cosClient(config), bucket: config.bucket, region: config.region, url: config.cos_url || null };
 }
 
 /**
@@ -73,6 +103,42 @@ async function uploadBuffer(cosKey, buffer, options = {}) {
       }
     });
   });
+}
+
+/**
+ * 上传 FlatPark .flatpakref 到独立 COS 桶
+ * 对象原样保存（保留上游 GPGKey / RuntimeRepo），MIME 固定为 application/vnd.flatpak.ref
+ * @param {string} cosKey - 对象键，如 apps/org.example.App/flatpakref/<sha256>/org.example.App.flatpakref
+ * @param {Buffer} buffer - 原始 .flatpakref 内容
+ * @returns {Promise<string>} 由 FLATPAKREF_COS_URL 拼接的公开下载地址
+ */
+async function uploadFlatpakref(cosKey, buffer) {
+  const target = flatpakrefCosConfig();
+  if (!target.bucket || !target.region || !target.url) {
+    throw new Error('FlatPark 安装文件 COS 未配置（需 FLATPAKREF_COS_BUCKET / FLATPAKREF_COS_REGION / FLATPAKREF_COS_URL）');
+  }
+  const config = await loadCosConfig();
+  if (!config || !config.secret_id || !config.secret_key) {
+    throw new Error('COS SecretId/SecretKey 未配置，无法上传 FlatPark 安装文件');
+  }
+
+  await new Promise((resolve, reject) => {
+    cosClient(config).putObject({
+      Bucket: target.bucket,
+      Region: target.region,
+      Key: cosKey,
+      Body: buffer,
+      ContentType: 'application/vnd.flatpak.ref',
+      CacheControl: 'public, max-age=31536000',
+    }, (err) => {
+      if (err) {
+        reject(new Error(`COS 上传失败: ${err.message || err.code || JSON.stringify(err)}`));
+      } else {
+        resolve();
+      }
+    });
+  });
+  return `${target.url}/${cosKey}`;
 }
 
 // 私网/保留 IP 判定：阻止 SSRF 访问内网服务与云 metadata 端点（169.254.169.254）
@@ -213,8 +279,10 @@ function getMimeType(filename) {
 
 module.exports = {
   loadCosConfig,
+  flatpakrefCosConfig,
   getCos,
   uploadBuffer,
+  uploadFlatpakref,
   downloadAndUpload,
   deleteObject,
   urlToKey,

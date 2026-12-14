@@ -8,6 +8,8 @@
 #   - main.web_trigger_*     分支详情页手动同步按钮（按钮定义见 .cnb/web_trigger.yml）
 #
 # 敏感配置: DB/COS 等环境变量仍通过 imports 从私有密钥仓库 Flathub-Sync.yml 注入。
+# FlatPark 的 .flatpakref 使用同文件的 FLATPAKREF_COS_BUCKET / FLATPAKREF_COS_REGION / FLATPAKREF_COS_URL
+#（SecretId/SecretKey 复用 COS_SECRET_ID / COS_SECRET_KEY），站点图标、截图仍走原有 COS_BUCKET 配置。
 # ⚠️ 密钥文件 allow_events 的 glob 按「/ 分段」匹配，** 只有单独成段（形如 xxx/**）才跨 /：
 #   crontab 事件键是完整串 "crontab: 0 */6 * * *"（*/6 含 /，被分成两段），
 #   写 "crontab**"（单段）永远匹配不上——这就是定时任务 Pipeline init 必挂的根因

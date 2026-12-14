@@ -43,7 +43,7 @@ MySQL 5.7，无需依赖后端进程内的 node-cron 或人工点击。
 | 全量（不含媒体） | `node scripts/syncNow.js full-meta` | 全量重新拉取所有应用的**文本元数据**，但**跳过 LOGO/截图**（不下载、不上传 COS，也不产生 `/uploads` 路径）。UPSERT 会保留库中已有的 `_localLogo` / `_localScreenshots`，适合只想刷新名称/描述/版本等信息时使用。别名：`full-nomedia` / `full-no-media` / `fullmeta` |
 | 媒体补齐 | `node scripts/syncNow.js media` | **只**对 LOGO/截图「缺失」或「仍停留在 `/uploads/` 本地路径」的应用重新下载媒体并上传 COS，不重新拉取全部应用。要求 COS 配置可用，否则直接失败 |
 | 更新元数据 | `node scripts/syncNow.js update` | 刷新已入库 Flathub 应用的文本元数据（版本历史、摘要、描述、许可证等）。每周一 04:00 自动执行，也可手动触发 |
-| FlatPark 补充源 | `node scripts/syncNow.js flatpark` | 根据 FlatPark 签名仓库的 stable 应用和 AppStream 补齐目录，复用中文本地化，上传图标、截图和原始 `.flatpakref` 到 COS。Flathub 同 ID 应用优先 |
+| FlatPark 补充源 | `node scripts/syncNow.js flatpark` | 根据 FlatPark 签名仓库的 stable 应用和 AppStream 补齐目录，复用中文本地化，图标、截图上传站点 COS，原始 `.flatpakref` 上传独立 COS 桶（`https://dl.flatpak.cn`）。Flathub 同 ID 应用优先 |
 | AI 翻译 | `node scripts/translateNow.js [--max-minutes N]` | 对所有未汉化应用执行 AI 翻译（5条/批，失败自动单条重试）。**增量同步流水线（定时任务与手动增量按钮）在同步完成后自动执行此步骤**；也可通过分支详情页「AI 翻译未汉化应用」按钮单独触发。任务进度写入 `translation_jobs` 表，后台「翻译日志」页面可实时查看 |
 
 > 增量/全量同步写入 `apps_original` 表（UPSERT），**永不修改** `apps_localized`（管理员本地化数据）；
@@ -60,19 +60,35 @@ MySQL 5.7，无需依赖后端进程内的 node-cron 或人工点击。
 执行环境需要 `flatpak` 命令。现有增量流水线在 Flathub 同步与 AI 翻译之间运行 FlatPark 任务。主分支的同步配置或 FlatPark 同步实现变更时，CNB 也会单独运行一次 FlatPark 同步。FlatPark 的同步结果记在 `sync_logs`，上游读取失败时保留最后成功的数据，后续翻译可以继续。
 
 ```bash
-# 只对比两边线上目录，无需数据库
+# 1. 预检：只对比两边线上目录，不写库、不上传任何文件
 node backend/scripts/syncNow.js flatpark --dry-run --upstream-only
 
-# 迁移目标数据库后，预览新增、重合、待转为 Flathub 和下架条目
+# 2. 预览新增、重合、待转为 Flathub 和下架条目（仍不写库、不上传）
 node backend/scripts/syncNow.js flatpark --dry-run
 
-# 小批量写入或补齐媒体，每轮最多 10 个应用，保留已有应用的发布状态
-node backend/scripts/syncNow.js flatpark --limit=10
+# 3. 小批量验证：最多处理 5 个应用，包含 .flatpakref 补传
+node backend/scripts/syncNow.js flatpark --limit=5
+
+# 4. 抽查新桶对象（路径中的 SHA256 应与文件内容一致）
+curl -I "https://dl.flatpak.cn/apps/<app_id>/flatpakref/<sha256>/<app_id>.flatpakref"
 ```
 
 完整的 FlatPark 同步会标记已下架应用，保留原有记录、人工本地化和关联数据。站内搜索与列表移除这些应用，详情仍可查询，安装链接随下架状态撤下。后续 Flathub 增量同步发现同 ID 应用时会接管原记录。
 
-FlatPark 的 `.flatpakref` 保留上游的签名公钥和 Flathub 运行时仓库地址。API 优先返回已上传到 COS 的当前版本，当前版本尚未上传时返回上游安装地址。媒体同步会重试上传失败的文件，`SYNC_MEDIA=0` 可用于仅同步元数据。
+### FlatPark `.flatpakref` 独立 COS 桶
+
+图标、截图等站点媒体继续使用原有 `COS_BUCKET / COS_REGION / COS_URL` 配置；`.flatpakref` 单独上传到 `FLATPAKREF_COS_BUCKET`，下载域名为 `FLATPAKREF_COS_URL`（生产为 `https://dl.flatpak.cn`）。
+
+- 对象路径固定为 `apps/<app_id>/flatpakref/<sha256>/<app_id>.flatpakref`，MIME 为 `application/vnd.flatpak.ref`；
+- 文件原样上传，保留上游 `GPGKey` 与 `RuntimeRepo`（运行时仓库仍指向 Flathub）；
+- 只有上传成功后才把地址写入 `apps_original.metadata._localFlatpakRef`；旧桶对象不删除，便于回滚；
+- 即使 SHA256 与库中记录相同，只要现有链接仍指向旧桶（或链接缺失），也会补传到新桶；已在新桶的文件跳过；
+- 配置缺失或上传失败时清空下载链接，API 回退 `https://dl.flatpark.org/<app_id>.flatpakref`，后续同步继续重试；
+- `SYNC_MEDIA=0` 会同时跳过 LOGO/截图与 `.flatpakref` 上传，只同步文本元数据。
+
+沿用现有 `COS_SECRET_ID / COS_SECRET_KEY`，不新增密钥项。这组凭据需要对**新桶**的 `apps/*/flatpakref/*` 目标路径有写入权限（`PutObject`）。桶权限保持**公有读、私有写**即可：匿名请求只能下载，上传由同步任务用 SecretId/SecretKey 签名完成，不需要开启公有写。API 生产环境只配置 `FLATPAKREF_COS_URL`，不需要 COS 写入凭据。
+
+域名绑定：在腾讯云 COS 控制台为 `FLATPAKREF_COS_BUCKET` 绑定自定义 CDN 加速域名 `dl.flatpak.cn`，开启 HTTPS（上传或续期证书）。`FLATPAKREF_COS_URL` 必须与绑定域名一致（含 `https://`，末尾斜杠可有可无）。
 
 ## 三、涉及文件
 
@@ -130,6 +146,13 @@ COS_SECRET_KEY: your-cos-secret-key
 COS_BUCKET: your-bucket-1250000000
 COS_REGION: ap-guangzhou
 # COS_URL: https://media.example.com
+
+# ---------- FlatPark .flatpakref 独立 COS 桶 ----------
+# 只新增以下三项；SecretId/SecretKey 复用上面的 COS_SECRET_ID / COS_SECRET_KEY。
+# 注意：这组凭据需要对下列新桶的 apps/*/flatpakref/* 目标路径有写入权限（PutObject）。
+FLATPAKREF_COS_BUCKET=
+FLATPAKREF_COS_REGION=
+FLATPAKREF_COS_URL=https://dl.flatpak.cn
 
 # ---------- 同步参数（可选） ----------
 SYNC_CONCURRENCY: 4
@@ -250,6 +273,9 @@ imports:
 |------|----------|----------|
 | 环境变量（推荐用于流水线） | 在密钥文件 `Flathub-Sync.yml` 中声明 `COS_SECRET_ID / COS_SECRET_KEY / COS_BUCKET / COS_REGION`（可选 `COS_URL` 自定义域名） | 流水线同步自动上传媒体到 COS，后台无需预先配置 |
 | 数据库 `system_config.cos_config` | 后台「系统配置」页设置 SecretId/SecretKey/Bucket/Region | 流水线脚本也会读取数据库里的 COS 配置（环境变量优先） |
+
+> FlatPark 的 `.flatpakref` **不走**上面的站点媒体桶，而是上传到 `FLATPAKREF_COS_BUCKET`，
+> 下载域名为 `FLATPAKREF_COS_URL`。详见「二、同步模式与自动翻译 → FlatPark `.flatpakref` 独立 COS 桶」。
 
 媒体判定规则（`SYNC_MEDIA` 不设置时自动）：
 
