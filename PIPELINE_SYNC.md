@@ -57,7 +57,7 @@ MySQL 5.7，无需依赖后端进程内的 node-cron 或人工点击。
 
 ### FlatPark 预检与试跑
 
-执行环境需要 `flatpak` 命令。现有增量流水线在 Flathub 同步与 AI 翻译之间运行 FlatPark 任务。FlatPark 的同步结果记在 `sync_logs`，上游读取失败时保留最后成功的数据，后续翻译可以继续。
+执行环境需要 `flatpak` 命令。现有增量流水线在 Flathub 同步与 AI 翻译之间运行 FlatPark 任务。主分支的同步配置或 FlatPark 同步实现变更时，CNB 也会单独运行一次 FlatPark 同步。FlatPark 的同步结果记在 `sync_logs`，上游读取失败时保留最后成功的数据，后续翻译可以继续。
 
 ```bash
 # 只对比两边线上目录，无需数据库

@@ -34,6 +34,15 @@
     - >-
       https://cnb.cool/FlatpakCN/config-vault/-/blob/main/Flathub-Sync.yml
 
+.sync_flatpark_stage: &sync_flatpark_stage
+  name: 同步 FlatPark 补充源
+  image: docker.io/library/node:22-bookworm
+  retry: 1
+  script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends flatpak
+    - cd backend && node scripts/syncNow.js flatpark
+
 # 常规同步 stages（增量 / Meta）：Job 默认最长 2 小时 + 10 分钟无输出保护
 # 参考超时策略: https://docs.cnb.cool/zh/build/timeout.html
 .sync_stages: &sync_stages
@@ -54,14 +63,8 @@
   - name: 同步 Flathub 元数据
     script:
       - cd backend && node scripts/syncNow.js
-  - name: 同步 FlatPark 补充源
-    image: docker.io/library/node:22-bookworm
+  - <<: *sync_flatpark_stage
     allowFailure: true
-    retry: 1
-    script:
-      - apt-get update
-      - apt-get install -y --no-install-recommends flatpak
-      - cd backend && node scripts/syncNow.js flatpark
   - name: AI 翻译未汉化应用
     jobs:
       - name: run-auto-translate
@@ -170,6 +173,18 @@ main:
           script:
             - rm -rf ./frontend/node_modules/.vite/*.tsbuildinfo
       retry: 1
+
+    flatpark_sync_on_change:
+      <<: *sync_common
+      name: FlatPark 同步流程更新
+      ifModify:
+        - .cnb.yml
+        - backend/src/services/flatpark*.js
+      stages:
+        - name: 安装后端依赖
+          script:
+            - cd backend && npm ci --omit=dev --no-audit --no-fund
+        - *sync_flatpark_stage
 
   # ---------- 定时任务：每 6 小时同步 Flathub、FlatPark 和 AI 翻译 ----------
   # 定时任务时区为 Asia/Shanghai，最小调度间隔 5 分钟；
