@@ -589,14 +589,16 @@ async function adminDelete(req, res) {
   }
 }
 
-/** 按用户名或用户 ID 解析应用集归属用户（管理端创建时可选） */
+/** 按用户名、邮箱或用户 ID 解析应用集归属用户（管理端创建/转移时可选） */
 async function resolveOwner(value) {
   const owner = String(value ?? '').trim();
   if (!owner) return null;
-  // users.id 为自增整数，数字按 ID 查询，其余按用户名查询
+  // users.id 为自增整数；含 @ 按邮箱；其余按用户名
   const { rows } = /^\d+$/.test(owner)
-    ? await pool.query('SELECT id, username, display_name FROM users WHERE id = $1', [Number(owner)])
-    : await pool.query('SELECT id, username, display_name FROM users WHERE username = $1', [owner]);
+    ? await pool.query('SELECT id, username, email, display_name FROM users WHERE id = $1', [Number(owner)])
+    : owner.includes('@')
+      ? await pool.query('SELECT id, username, email, display_name FROM users WHERE email = $1', [owner])
+      : await pool.query('SELECT id, username, email, display_name FROM users WHERE username = $1', [owner]);
   return rows[0] || null;
 }
 
@@ -703,22 +705,39 @@ async function adminCreate(req, res) {
   }
 }
 
-/** PATCH /api/admin/user-collections/:id —— 管理端：更新任意应用集的名称/说明
- *  body: { name?, description? }，至少一项 */
+/** PATCH /api/admin/user-collections/:id —— 管理端：更新任意应用集的归属用户、名称/说明
+ *  body: { owner?, name?, description? }，至少一项；owner 支持用户名 / 邮箱 / 用户 ID */
 async function adminUpdate(req, res) {
   try {
     const { id } = req.params;
     if (!UUID_RE.test(id || '')) return fail(res, '应用集不存在', 404, 404);
     const body = req.body || {};
+    const hasOwner = body.owner != null;
     const hasName = body.name != null;
     const hasDescription = body.description != null;
-    if (!hasName && !hasDescription) {
+    if (!hasOwner && !hasName && !hasDescription) {
       return fail(res, '没有需要更新的内容', 400, 400);
     }
     const { rows: [collection] } = await pool.query(
-      'SELECT id, name, description FROM user_collections WHERE id = $1', [id]
+      'SELECT id, user_id, name, description FROM user_collections WHERE id = $1', [id]
     );
     if (!collection) return fail(res, '应用集不存在', 404, 404);
+
+    let userId = collection.user_id;
+    let owner = null;
+    if (hasOwner) {
+      owner = await resolveOwner(body.owner);
+      if (!owner) return fail(res, '应用集归属用户不存在', 400, 400);
+      if (owner.id !== collection.user_id) {
+        const { rows: [count] } = await pool.query(
+          'SELECT COUNT(*) AS count FROM user_collections WHERE user_id = $1', [owner.id]
+        );
+        if (Number(count.count) >= MAX_COLLECTIONS_PER_USER) {
+          return fail(res, `目标用户最多创建 ${MAX_COLLECTIONS_PER_USER} 个应用集`, 400, 400);
+        }
+      }
+      userId = owner.id;
+    }
 
     let name = collection.name;
     let description = collection.description ?? '';
@@ -734,16 +753,18 @@ async function adminUpdate(req, res) {
         return fail(res, `应用集说明不能超过 ${MAX_DESCRIPTION_LENGTH} 字`, 400, 400);
       }
     }
-    const { rows } = await updateAndRead('user_collections', 'id, name, description, updated_at', id,
-      'UPDATE user_collections SET name = $1, description = $2, updated_at = NOW() WHERE id = $3',
-      [name, description, id]
+    const { rows } = await updateAndRead('user_collections', 'id, user_id, name, description, updated_at', id,
+      'UPDATE user_collections SET user_id = $1, name = $2, description = $3, updated_at = NOW() WHERE id = $4',
+      [userId, name, description, id]
     );
-    console.log(`[UserCollection] 管理员更新应用集 ${rows[0].name}(${id})，操作人：${req.user?.username || req.user?.id}`);
+    console.log(`[UserCollection] 管理员更新应用集 ${rows[0].name}(${id})，归属用户 ${userId}，操作人：${req.user?.username || req.user?.id}`);
     return success(res, {
       id: rows[0].id,
+      userId: rows[0].user_id,
       name: rows[0].name,
       description: rows[0].description || '',
       updatedAt: rows[0].updated_at,
+      ...(owner ? { owner: { id: owner.id, username: owner.username, email: owner.email || '' } } : {}),
     });
   } catch (err) {
     console.error('[UserCollection] adminUpdate error:', err.message);
