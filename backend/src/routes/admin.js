@@ -18,6 +18,7 @@ const { requirePermission } = require('../middleware/permission');
 const { rateLimit } = require('../middleware/rateLimit');
 const { AppError } = require('../utils/errorHandler');
 const adminCtrl = require('../controllers/adminController');
+const downloadStatsCtrl = require('../controllers/downloadStatsController');
 const authCtrl = require('../controllers/authController');
 const userCtrl = require('../controllers/userController');
 const jumbotronCtrl = require('../controllers/jumbotronController');
@@ -56,6 +57,8 @@ router.put('/auth/profile', authCtrl.updateProfile);
 
 // ========== 仪表盘 ==========
 router.get('/dashboard/stats', requirePermission('dashboard:view'), adminCtrl.dashboardStats);
+router.get('/downloads/summary', requirePermission('dashboard:view'), downloadStatsCtrl.getSummary);
+router.get('/downloads/details', requirePermission('dashboard:view'), downloadStatsCtrl.getDetails);
 
 // ========== 应用管理 ==========
 router.get('/apps', requirePermission('app:list'), adminCtrl.listApps);

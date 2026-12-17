@@ -26,6 +26,10 @@
           <template #icon><dashboard-outlined /></template>
           仪表盘
         </a-menu-item>
+        <a-menu-item key="downloads" v-if="canSee('downloads')">
+          <template #icon><download-outlined /></template>
+          下载统计
+        </a-menu-item>
         <a-sub-menu key="data-management" v-if="hasAnyVisible(['apps', 'collection', 'user-collections', 'data-view', 'app-picks', 'sync-logs', 'translate-logs'])">
           <template #icon><database-outlined /></template>
           <template #title>数据管理</template>
@@ -174,6 +178,7 @@ import { ref, computed, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import {
   DashboardOutlined,
+  DownloadOutlined,
   DatabaseOutlined,
   AppstoreOutlined,
   FileTextOutlined,
@@ -212,6 +217,7 @@ const currentTitle = computed(() => {
 
 const menuRouteMap = {
   dashboard: 'Dashboard',
+  downloads: 'DownloadStats',
   apps: 'AppList',
   'sync-logs': 'SyncLog',
   'translate-logs': 'TranslateLog',

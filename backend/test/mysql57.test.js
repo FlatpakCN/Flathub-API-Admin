@@ -100,6 +100,49 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal(officialDetail.status, 200);
     assert.equal(Object.hasOwn(await officialDetail.json(), 'download_count'), false);
 
+    const dayInChina = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const dayStats = await api(`/api/admin/downloads/summary?period=day&date=${dayInChina}`);
+    assert.deepEqual(dayStats.selected, { downloads: 2, installClicks: 1, commandCopies: 1 });
+    assert.equal(dayStats.totals.lifetime, 2);
+    assert.equal(dayStats.totals.day, 2);
+    assert.deepEqual(dayStats.trend, [{ date: dayInChina, installClicks: 1, commandCopies: 1 }]);
+    const events = await api(`/api/admin/downloads/details?period=day&date=${dayInChina}&view=events&appId=${appId}`);
+    assert.equal(events.total, 2);
+    assert.deepEqual(events.list.map(row => row.action).sort(), ['copy_command', 'install']);
+    assert.ok(events.list.every(row => row.appId === appId && row.occurredAt.startsWith(dayInChina)));
+    assert.equal((await fetch(`${base}/api/admin/downloads/summary`)).status, 401);
+    await api('/api/admin/downloads/summary?period=day&date=2024-02-30', undefined, undefined, 400);
+
+    await db.query(`
+      INSERT INTO app_download_daily (download_date, app_id, install_clicks, command_copies)
+      VALUES ('2024-02-25', $1, 1, 0), ('2024-02-29', $1, 2, 0), ('2024-03-01', $1, 0, 3), ('2024-04-01', $1, 0, 4)
+    `, [appId]);
+    // 10 次带日期的下载和 9 次开始记录明细前的历史累计量。
+    await db.query('UPDATE app_download_total SET download_count = download_count + 19 WHERE app_id = $1', [appId]);
+    for (const [period, downloads, from, to] of [
+      ['week', 5, '2024-02-26', '2024-03-03'],
+      ['month', 3, '2024-03-01', '2024-03-31'],
+      ['quarter', 6, '2024-01-01', '2024-03-31'],
+      ['year', 10, '2024-01-01', '2024-12-31'],
+    ]) {
+      const summary = await api(`/api/admin/downloads/summary?period=${period}&date=2024-03-01`);
+      assert.deepEqual([summary.range.from, summary.range.to, summary.selected.downloads], [from, to, downloads]);
+      assert.equal(summary.ranking[0].appId, appId);
+      assert.equal(summary.ranking[0].downloads, downloads);
+    }
+    const lifetimeStats = await api('/api/admin/downloads/summary?period=all');
+    assert.deepEqual(lifetimeStats.selected, { downloads: 21, installClicks: 4, commandCopies: 8 });
+    assert.equal(lifetimeStats.ranking[0].downloads, 21);
+    const detailsPath = `/api/admin/downloads/details?period=week&date=2024-03-01&appId=${appId}&pageSize=1`;
+    const firstPage = await api(detailsPath + '&page=1');
+    assert.equal(firstPage.total, 2);
+    assert.deepEqual(firstPage.list[0], {
+      date: '2024-03-01', appId, appName: 'Migration % Name', downloads: 3, installClicks: 0, commandCopies: 3,
+    });
+    assert.equal((await api(detailsPath + '&page=2')).list[0].date, '2024-02-29');
+    assert.equal((await api('/api/admin/downloads/details?period=all&keyword=%25')).total, 5);
+    assert.equal((await api('/api/admin/downloads/details?period=all&keyword=missing')).total, 0);
+
     const flatparkId = 'org.example.FlatParkSmoke';
     const { upsertAppOriginal } = require('../src/services/appSyncStore');
     await db.transaction(tx => upsertAppOriginal(tx, flatparkId, {

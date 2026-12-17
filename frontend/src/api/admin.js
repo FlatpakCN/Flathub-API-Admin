@@ -49,6 +49,12 @@ const admin = {
   getDashboardStats() {
     return request.get('/admin/dashboard/stats');
   },
+  getDownloadSummary(params) {
+    return request.get('/admin/downloads/summary', { params });
+  },
+  getDownloadDetails(params) {
+    return request.get('/admin/downloads/details', { params });
+  },
 
   // ===== 应用管理 =====
   listApps(params) {

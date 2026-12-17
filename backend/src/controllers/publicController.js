@@ -250,6 +250,7 @@ async function recordAppDownload(req, res) {
   }
 
   try {
+    const occurredAt = new Date();
     const total = await pool.transaction(async (db) => {
       const { rowCount } = await db.query(`
         INSERT INTO app_download_total (app_id, download_count)
@@ -261,6 +262,16 @@ async function recordAppDownload(req, res) {
         ON DUPLICATE KEY UPDATE download_count = download_count + 1
       `, [appId]);
       if (!rowCount) return null;
+
+      await db.query(`
+        INSERT INTO app_download_daily (download_date, app_id, install_clicks, command_copies)
+        VALUES (DATE(DATE_ADD($4, INTERVAL 8 HOUR)), $1, $2, $3)
+        ON DUPLICATE KEY UPDATE
+          install_clicks = install_clicks + VALUES(install_clicks),
+          command_copies = command_copies + VALUES(command_copies)
+      `, [appId, Number(action === 'install'), Number(action === 'copy_command'), occurredAt]);
+      await db.query('INSERT INTO app_download_events (app_id, action, occurred_at) VALUES ($1, $2, $3)',
+        [appId, action, occurredAt]);
 
       const { rows: [row] } = await db.query(
         'SELECT download_count FROM app_download_total WHERE app_id = $1', [appId]

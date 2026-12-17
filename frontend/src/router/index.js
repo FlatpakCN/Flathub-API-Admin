@@ -32,6 +32,12 @@ const routes = [
         meta: { title: '仪表盘', icon: 'DashboardOutlined', permission: 'dashboard:view' },
       },
       {
+        path: 'downloads',
+        name: 'DownloadStats',
+        component: () => import('../views/DownloadStats.vue'),
+        meta: { title: '下载统计', icon: 'DownloadOutlined', permission: 'dashboard:view' },
+      },
+      {
         path: 'apps',
         name: 'AppList',
         component: () => import('../views/AppList.vue'),
