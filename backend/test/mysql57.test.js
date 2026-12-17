@@ -82,6 +82,24 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal((await api('/api/v2/search?keyword=%25&category=graphic&keyword_tag=PIXEL')).total, 1);
     assert.equal((await api('/api/v2/search?keyword=Builder')).total, 0);
     await api('/api/v2/appstream/' + legacyAppId, undefined, undefined, 404);
+
+    const detailPath = `/api/v2/appstream/${appId}?countView=0`;
+    const downloadPath = `/api/v2/appstream/${appId}/downloads`;
+    assert.equal((await api(detailPath)).download_count, 0);
+    await api(downloadPath, { action: 'open_command' }, 'POST', 400);
+    await api(`/api/v2/appstream/${legacyAppId}/downloads`, { action: 'install' }, 'POST', 404);
+    await api('/api/v2/appstream/org.example.Missing/downloads', { action: 'install' }, 'POST', 404);
+    const reported = await Promise.all([
+      api(downloadPath, { action: 'install' }),
+      api(downloadPath, { action: 'copy_command' }),
+    ]);
+    assert.deepEqual(reported.map(item => item.download_count).sort(), [1, 2]);
+    assert.equal((await api(detailPath)).download_count, 2);
+    assert.equal((await api('/api/v2/appstream?detail=1')).list.find(item => item.id === appId).download_count, 2);
+    const officialDetail = await fetch(`${base}/api/v2/flathub/appstream/${appId}`);
+    assert.equal(officialDetail.status, 200);
+    assert.equal(Object.hasOwn(await officialDetail.json(), 'download_count'), false);
+
     const flatparkId = 'org.example.FlatParkSmoke';
     const { upsertAppOriginal } = require('../src/services/appSyncStore');
     await db.transaction(tx => upsertAppOriginal(tx, flatparkId, {
@@ -128,6 +146,7 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     assert.equal(await refResponse.text(), descriptor);
     assert.equal((await fetch(`${installUrl}?source=flathub`)).status, 404);
     assert.equal(refAttempts, 2);
+    assert.equal((await api(`/api/v2/appstream/${flatparkId}?countView=0`)).download_count, 0);
 
     // 新镜像域名可用：详情返回新桶地址，安装接口校验 App ID / 路径 / SHA256 后直接回源新桶
     const mirrorMetadata = {
@@ -186,6 +205,7 @@ test('HTTP contracts on MySQL 5.7', integration, async (context) => {
     const hiddenAppId = 'org.example.HiddenSummary';
     await db.query('INSERT INTO apps_original (app_id, name_en) VALUES ($1, $2)', [hiddenAppId, 'Hidden']);
     await db.query('INSERT INTO apps_localized (app_id, is_hidden) VALUES ($1, true)', [hiddenAppId]);
+    await api(`/api/v2/appstream/${hiddenAppId}/downloads`, { action: 'install' }, 'POST', 404);
     const summaryUrl = '/api/v2/appstream/batch/summary';
     const summaries = await api(`${summaryUrl}?id=${legacyAppId}&id=${hiddenAppId}&id=${appId}&id=missing&id=${appId}`);
     assert.deepEqual(summaries.map(({ id, name, icon }) => ({ id, name, icon })), [

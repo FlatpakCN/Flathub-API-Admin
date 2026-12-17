@@ -32,7 +32,7 @@
 |------|------|------|--------|------|
 | `filter` | string | 否 | `apps` | 应用类型筛选。可选值：`apps`（桌面应用）、`addons`（插件）等。Flathub 官方支持的类型值 |
 | `source` | string | 否 | — | 来源筛选，支持 `flathub` 与 `flatpark` |
-| `detail` | 0/1 | 否 | 0 | 传 `1` 返回应用详情，包含来源与安装字段 |
+| `detail` | 0/1 | 否 | 0 | 传 `1` 返回应用详情，包含来源与安装字段及 `download_count` |
 | `sort` | string | 否 | `app_id` | 排序方式。可选值：`created-at`（按创建时间倒序）、`last-updated-at`（按最后同步时间倒序）。不传则按 `app_id` 升序 |
 | `page` | number | 否 | 1 | 页码 |
 | `pageSize` | number | 否 | 100 | 每页返回的应用 ID 数量（上限 500） |
@@ -89,6 +89,7 @@
 | `arches` | array \| null | 发布架构列表，未知时返回 `null` |
 | `branch` | string \| null | Flatpak 分支，未知时返回 `null` |
 | `flatpakref_url` | string \| null | 主来源的 `.flatpakref` 安装地址。FlatPark 优先使用新镜像域名（`FLATPAKREF_COS_URL`，生产为 `https://dl.flatpak.cn`）的当前版本，尚未同步时返回 FlatPark 官方地址。应用下架时返回 `null` |
+| `download_count` | number | 本站累计的安装按钮点击和安装命令复制次数，初始值为 0 |
 | `name` | string | 中文名称（`name_zh`）或英文名称（`name_en`） |
 | `summary` | string | 中文摘要或英文摘要 |
 | `description` | string | 中文描述或英文描述（支持 HTML） |
@@ -130,6 +131,7 @@
   "data": {
     "type": "desktop-application",
     "id": "org.gimp.GIMP",
+    "download_count": 0,
     "name": "GIMP  GNU 图像处理程序",
     "summary": "图像编辑与绘图软件",
     "description": "<p>GIMP 是一款跨平台的图像编辑软件...</p>",
@@ -180,6 +182,12 @@
 // 404 - 应用不存在或被隐藏
 { "code": 404, "message": "应用不存在", "data": null }
 ```
+
+### 记录下载量 `POST /api/v2/appstream/:app_id/downloads`
+
+无需登录，使用 `application/json` 请求。点击「安装」时传 `{"action":"install"}`，成功复制完整安装命令时传 `{"action":"copy_command"}`。每次有效请求计一次，成功响应中的 `data.download_count` 为更新后的累计值。
+
+无效请求返回 `400`。应用不存在、隐藏或已下架时返回 `404`。每个 IP 每分钟最多提交 60 次，超限返回 `429`。
 
 ### 批量获取应用摘要 `GET /api/v2/appstream/batch/summary`
 

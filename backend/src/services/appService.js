@@ -23,6 +23,7 @@ async function buildAppDetail(appId, options = {}) {
   const result = await pool.query(`
     SELECT
       o.app_id, o.source, o.source_available,
+      ${options.source ? '' : 'COALESCE(d.download_count, 0) AS download_count,'}
       o.name_en,
       o.summary_en,
       o.description_en,
@@ -50,6 +51,7 @@ async function buildAppDetail(appId, options = {}) {
       l.updated_at AS localized_updated_at
     FROM apps_original o
     LEFT JOIN apps_localized l ON o.app_id = l.app_id
+    ${options.source ? '' : 'LEFT JOIN app_download_total d ON o.app_id = d.app_id'}
     WHERE o.app_id = $1 ${options.source ? 'AND o.source = $2 AND o.source_available = true' : ''}
   `, options.source ? [appId, options.source] : [appId]);
 
@@ -133,7 +135,10 @@ async function buildAppDetail(appId, options = {}) {
   const detail = {
     type: row.type || 'desktop-application',
     id: row.app_id,
-    ...(!options.source && appSourceFields(row, metadata)),
+    ...(!options.source && {
+      ...appSourceFields(row, metadata),
+      download_count: Number(row.download_count),
+    }),
     name: useZh ? (row.name_zh || row.name_en) : (row.name_en || row.name_zh),
     summary: useZh ? (row.summary_zh || row.summary_en) : (row.summary_en || row.summary_zh),
     description: useZh ? (row.description_zh || row.description_en) : (row.description_en || row.description_zh),

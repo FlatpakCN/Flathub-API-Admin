@@ -171,6 +171,7 @@ router.get('/appstream/batch/summary', publicCtrl.getAppSummaries);
 
 // 应用详情
 router.get('/appstream/:app_id', publicCtrl.getAppDetail);
+router.post('/appstream/:app_id/downloads', rateLimit(60 * 1000, 60), publicCtrl.recordAppDownload);
 router.get('/install/:app_id.flatpakref', downloadAppRef);
 
 // 分类列表（必须在 collection/:type 之前；分类几乎不变，缓存 5 分钟）

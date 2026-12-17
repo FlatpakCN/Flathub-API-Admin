@@ -126,6 +126,7 @@ async function listApps(req, res) {
       dataResult = await pool.query(`
         SELECT
           o.app_id, o.source, o.source_available, o.name_en, o.summary_en, o.description_en,
+          COALESCE(d.download_count, 0) AS download_count,
           o.developer_name, o.project_license, o.type,
           o.categories, o.screenshots, o.releases, o.metadata,
           o.keywords, o.urls, o.is_free_license, o.is_mobile_friendly, o.is_eol,
@@ -135,6 +136,7 @@ async function listApps(req, res) {
           l.updated_at AS localized_updated_at
         FROM apps_original o
         LEFT JOIN apps_localized l ON o.app_id = l.app_id
+        LEFT JOIN app_download_total d ON o.app_id = d.app_id
         ${whereClause}
         ${orderClause}
         LIMIT $${idx} OFFSET $${idx + 1}
@@ -169,6 +171,7 @@ async function listApps(req, res) {
           type: row.type || 'desktop-application',
           id: row.app_id,
           ...appSourceFields(row, metadata),
+          download_count: Number(row.download_count),
           name: row.name_zh || row.name_en,
           summary: row.summary_zh || row.summary_en,
           description: row.description_zh || row.description_en,
@@ -234,6 +237,42 @@ async function getAppDetail(req, res) {
   } catch (err) {
     console.error('[Public] getAppDetail error:', err.message);
     return fail(res, '获取应用详情失败', 500);
+  }
+}
+
+/** POST /api/v2/appstream/:app_id/downloads */
+async function recordAppDownload(req, res) {
+  const { app_id: appId } = req.params;
+  const action = req.body?.action;
+  if (!req.is('application/json') || !/^[A-Za-z0-9][A-Za-z0-9_.+-]{0,254}$/.test(appId) ||
+      appId.endsWith('.') || !['install', 'copy_command'].includes(action)) {
+    return fail(res, '无效的下载事件', 400, 400);
+  }
+
+  try {
+    const total = await pool.transaction(async (db) => {
+      const { rowCount } = await db.query(`
+        INSERT INTO app_download_total (app_id, download_count)
+        SELECT o.app_id, 1
+        FROM apps_original o
+        LEFT JOIN apps_localized l ON o.app_id = l.app_id
+        WHERE o.app_id = $1 AND o.source_available = true
+          AND COALESCE(l.is_hidden, false) = false AND NOT (${LEGACY_BUILD_APP})
+        ON DUPLICATE KEY UPDATE download_count = download_count + 1
+      `, [appId]);
+      if (!rowCount) return null;
+
+      const { rows: [row] } = await db.query(
+        'SELECT download_count FROM app_download_total WHERE app_id = $1', [appId]
+      );
+      return Number(row.download_count);
+    });
+
+    if (total === null) return fail(res, '应用不存在或不可安装', 404, 404);
+    return success(res, { download_count: total });
+  } catch (err) {
+    console.error('[Public] recordAppDownload error:', err.message);
+    return fail(res, '记录下载量失败');
   }
 }
 
@@ -852,4 +891,4 @@ async function searchApps(req, res) {
   }
 }
 
-module.exports = { listApps, getAppDetail, getAppSummaries, getCollection, getAppOfDay, getAppsOfWeek, getCategoryList, getCategoryApps, searchApps, getRankedApps };
+module.exports = { listApps, getAppDetail, recordAppDownload, getAppSummaries, getCollection, getAppOfDay, getAppsOfWeek, getCategoryList, getCategoryApps, searchApps, getRankedApps };
