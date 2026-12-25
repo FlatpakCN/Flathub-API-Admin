@@ -3,7 +3,7 @@ const { parseJson } = require('../utils/json');
 const { uploadBuffer, uploadFlatpakref, flatpakrefCosConfig } = require('../utils/cosHelper');
 const { downloadScreenshots } = require('../utils/mediaHelper');
 const { upsertAppOriginal } = require('./appSyncStore');
-const { fetchFlathubAppIds } = require('./syncService');
+const { fetchFlathubAppIds, formatAppList } = require('./syncService');
 const { loadFlatparkCatalog, hash } = require('./flatparkCatalog');
 const { downloadFlatpakRef } = require('./flatparkRefs');
 
@@ -76,12 +76,12 @@ async function syncMedia(entries, concurrency) {
   const pending = entries.filter(needsMedia);
   let next = 0;
   let done = 0;
-  let failed = 0;
+  const failures = [];
   async function worker() {
     while (next < pending.length) {
       const { id, detail, key, icon, media, metadata } = pending[next++];
       const patch = { _flatparkMedia: {} };
-      let incomplete = false;
+      const reasons = [];
       if (media.updateFlatpakref) {
         let checksum;
         try {
@@ -102,7 +102,7 @@ async function syncMedia(entries, concurrency) {
           // 配置缺失或上传失败：清空链接，API 回退 FlatPark 官方地址，后续同步继续重试
           if (checksum) patch._localFlatpakRef = null;
           console.warn(`[FlatPark] ${id} .flatpakref 同步失败: ${err.message}`);
-          incomplete = true;
+          reasons.push(`.flatpakref 同步失败: ${err.message}`);
         }
       }
       if (media.updateLogo) {
@@ -111,7 +111,7 @@ async function syncMedia(entries, concurrency) {
           patch._flatparkMedia.logo = media.logo;
         } catch (err) {
           console.warn(`[FlatPark] ${id} 图标同步失败: ${err.message}`);
-          incomplete = true;
+          reasons.push(`图标同步失败: ${err.message}`);
         }
       }
       if (media.updateScreenshots) {
@@ -121,11 +121,11 @@ async function syncMedia(entries, concurrency) {
           if (screenshots.length === detail.screenshots.length && screenshots.every(shot => shot.sizes.length)) {
             patch._flatparkMedia.screenshots = media.screenshots;
           } else {
-            incomplete = true;
+            reasons.push('截图下载不完整');
           }
         } catch (err) {
           console.warn(`[FlatPark] ${id} 截图同步失败: ${err.message}`);
-          incomplete = true;
+          reasons.push(`截图同步失败: ${err.message}`);
         }
       }
       if (Object.keys(patch).length > 1 || Object.keys(patch._flatparkMedia).length) {
@@ -135,7 +135,7 @@ async function syncMedia(entries, concurrency) {
             AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$._flatparkSnapshot')) = $3
         `, [JSON.stringify(patch), id, detail.metadata._flatparkSnapshot]);
       }
-      if (incomplete) failed++;
+      if (reasons.length) failures.push({ id, reasons });
       done++;
       if (done % 25 === 0 || done === pending.length) console.log(`[FlatPark] 媒体同步 ${done}/${pending.length}`);
     }
@@ -143,7 +143,7 @@ async function syncMedia(entries, concurrency) {
   const workers = await Promise.allSettled(Array.from({ length: Math.min(concurrency, pending.length) }, worker));
   const rejected = workers.find(worker => worker.status === 'rejected');
   if (rejected) throw rejected.reason;
-  return failed;
+  return failures;
 }
 
 async function loadSnapshot(includeIcons) {
@@ -185,7 +185,7 @@ async function applySnapshot({ limit, skipMedia }) {
           `, [plan.unavailable]);
           unavailable = rowCount;
         }
-        return { catalogSize: apps.size, selected, changed: changes.length, unavailable, retainedByFlathub: plan.overlapping.length };
+        return { catalogSize: apps.size, selected, changed: changes.length, unavailable, overlapping: plan.overlapping };
       });
     } finally {
       await db.query(`SELECT RELEASE_LOCK(${lockName})`);
@@ -214,11 +214,17 @@ async function syncFlatpark({ dryRun = false, upstreamOnly = false, limit = null
     const result = await applySnapshot({ limit, skipMedia });
     if (result.busy) return result;
     const { selected, ...summary } = result;
-    console.log(`[FlatPark] 已更新 ${summary.changed} 个应用，下架 ${summary.unavailable} 个应用`);
-    const mediaFailures = skipMedia ? 0 : await syncMedia(selected, Math.max(1, Math.min(concurrency, 20)));
-    const message = `目录 ${summary.catalogSize} 个，入库或更新 ${summary.changed} 个，下架 ${summary.unavailable} 个，与 Flathub 重合 ${summary.retainedByFlathub} 个，媒体待重试 ${mediaFailures} 个`;
-    await logSync(mediaFailures ? 'partial' : 'success', message, started);
-    return { ...summary, mediaFailures };
+    const mediaFailures = skipMedia ? [] : await syncMedia(selected, Math.max(1, Math.min(concurrency, 20)));
+    const overlapDetail = summary.overlapping.length
+      ? `（${formatAppList(summary.overlapping)}）`
+      : '';
+    const failureDetail = mediaFailures.length
+      ? `（${formatAppList(mediaFailures.map(({ id, reasons }) => `${id}：${reasons.join('；')}`))}）`
+      : '';
+    const message = `目录 ${summary.catalogSize} 个，入库或更新 ${summary.changed} 个，下架 ${summary.unavailable} 个，与 Flathub 重合 ${summary.overlapping.length} 个${overlapDetail}，媒体待重试 ${mediaFailures.length} 个${failureDetail}`;
+    console.log(`[FlatPark] ${message}`);
+    await logSync(mediaFailures.length ? 'partial' : 'success', message, started);
+    return { ...summary, mediaFailures: mediaFailures.length, failedApps: mediaFailures.map(({ id }) => id) };
   } catch (err) {
     await logSync('failed', err.message, started).catch(logError => console.error('[FlatPark] 写入同步日志失败:', logError.message));
     throw err;

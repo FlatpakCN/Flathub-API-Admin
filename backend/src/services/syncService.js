@@ -14,6 +14,16 @@ const { upsertAppOriginal, sanitizeKeywords, FLATHUB_SYNC_APP } = require('./app
 const FLATHUB_API = config.FLATHUB_API_BASE;
 const FLATHUB_API_KEY = config.FLATHUB_API_KEY;
 const DEFAULT_CONCURRENCY = config.SYNC_CONCURRENCY;
+// 同步日志中最多列出的应用数，避免大量失败时日志过长
+const MAX_LOGGED_APPS = 50;
+
+/**
+ * 把应用 ID（或已格式化的条目）拼成日志文本，条目过多时截断并标注总数
+ */
+function formatAppList(items) {
+  const shown = items.slice(0, MAX_LOGGED_APPS).join('、');
+  return items.length > MAX_LOGGED_APPS ? `${shown} 等共 ${items.length} 个` : shown;
+}
 
 // 中止信号（全局，每次 fullSync 开始时设置）
 let abortController = null;
@@ -96,6 +106,7 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
   const startTime = Date.now();
   let successCount = 0;
   let failedCount = 0;
+  const failedApps = [];
 
   function emit(type, message) {
     const line = type === 'progress' ? message : `[${new Date().toLocaleTimeString()}] ${message}`;
@@ -247,6 +258,7 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
       } catch (err) {
         if (err.name === 'AbortError') break;
         failedCount++;
+        failedApps.push(appId);
         emit('item-fail', `  ✘ [${idx + 1}/${total}] ${appId} — ${err.message.slice(0, 80)}`);
       }
 
@@ -275,13 +287,14 @@ async function fullSync(concurrency, dataFilter, contentRange, options = {}) {
   // 记录同步日志
   if (!aborted) {
     const syncStatus = failedCount ? (successCount ? 'partial' : 'failed') : 'success';
+    const failedDetail = failedApps.length ? `，失败应用: ${formatAppList(failedApps)}` : '';
     await pool.query(`
       INSERT INTO sync_logs (task_name, status, message, duration, created_at)
       VALUES ($1, $2, $3, $4, NOW())
     `, [
       'full_sync',
       syncStatus,
-      `成功: ${successCount}, 失败: ${failedCount}, 总计: ${total}`,
+      `成功: ${successCount}, 失败: ${failedCount}, 总计: ${total}${failedDetail}`,
       duration,
     ]);
   }
@@ -347,6 +360,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
   const startTime = Date.now();
   let successCount = 0;
   let failedCount = 0;
+  const failedApps = [];
 
   function emit(type, message) {
     const line = type === 'progress' ? message : `[${new Date().toLocaleTimeString()}] ${message}`;
@@ -526,6 +540,7 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
       } catch (err) {
         if (err.name === 'AbortError') break;
         failedCount++;
+        failedApps.push(appId);
         emit('item-fail', `  ✘ [${idx + 1}/${totalNew}] ${appId} — ${err.message.slice(0, 80)}`);
       }
 
@@ -552,13 +567,14 @@ async function incrementalSync(concurrency, dataFilter, contentRange, options = 
   if (!aborted) {
     const syncStatus = failedCount ? (successCount ? 'partial' : 'failed') : 'success';
     const allCount = totalExisting + successCount + failedCount;
+    const failedDetail = failedApps.length ? `，失败应用: ${formatAppList(failedApps)}` : '';
     await pool.query(`
       INSERT INTO sync_logs (task_name, status, message, duration, created_at)
       VALUES ($1, $2, $3, $4, NOW())
     `, [
       'incremental_sync',
       syncStatus,
-      `新增: ${successCount}, 失败: ${failedCount}, 已有: ${totalExisting}, 总计: ${allCount}`,
+      `新增: ${successCount}, 失败: ${failedCount}, 已有: ${totalExisting}, 总计: ${allCount}${failedDetail}`,
       duration,
     ]);
   }
@@ -606,6 +622,7 @@ async function updateExistingAppsSync(concurrency) {
   const startTime = Date.now();
   let successCount = 0;
   let failedCount = 0;
+  const failedApps = [];
 
   function emit(type, message) {
     const line = type === 'progress' ? message : `[${new Date().toLocaleTimeString()}] ${message}`;
@@ -662,6 +679,7 @@ async function updateExistingAppsSync(concurrency) {
       } catch (err) {
         if (err.name === 'AbortError') break;
         failedCount++;
+        failedApps.push(appId);
         emit('item-fail', `  ✘ [${idx + 1}/${total}] ${appId} — ${err.message.slice(0, 80)}`);
       }
 
@@ -688,13 +706,14 @@ async function updateExistingAppsSync(concurrency) {
   // 3. 记录同步日志
   if (!aborted) {
     const syncStatus = failedCount ? (successCount ? 'partial' : 'failed') : 'success';
+    const failedDetail = failedApps.length ? `，失败应用: ${formatAppList(failedApps)}` : '';
     await pool.query(`
       INSERT INTO sync_logs (task_name, status, message, duration, created_at)
       VALUES ($1, $2, $3, $4, NOW())
     `, [
       'update_meta',
       syncStatus,
-      `成功: ${successCount}, 失败: ${failedCount}, 总计: ${total}`,
+      `成功: ${successCount}, 失败: ${failedCount}, 总计: ${total}${failedDetail}`,
       duration,
     ]);
   }
@@ -1032,4 +1051,4 @@ async function syncDevelopersCache(signal, emit, enabled = true, record = () => 
   }
 }
 
-module.exports = { fullSync, incrementalSync, updateExistingAppsSync, abortSync, isAborted, getSyncStatus, syncCollectionCache, syncAppPicksCache, syncCategoriesCache, syncKeywordsCache, syncDevelopersCache, fetchFlathubAppIds };
+module.exports = { fullSync, incrementalSync, updateExistingAppsSync, abortSync, isAborted, getSyncStatus, syncCollectionCache, syncAppPicksCache, syncCategoriesCache, syncKeywordsCache, syncDevelopersCache, fetchFlathubAppIds, formatAppList };
