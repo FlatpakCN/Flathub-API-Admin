@@ -18,6 +18,7 @@
         :data-source="logs"
         :loading="loading"
         row-key="id"
+        table-layout="fixed"
         :pagination="{
           current: page,
           pageSize: pageSize,
@@ -40,9 +41,22 @@
             {{ record.created_at ? new Date(record.created_at).toLocaleString() : '-' }}
           </template>
           <template v-if="column.key === 'message'">
-            <span :style="{ color: record.status === 'failed' ? '#ff4d4f' : undefined }">
-              {{ record.message }}
-            </span>
+            <div
+              class="message-cell"
+              :class="{
+                'message-cell-expanded': expandedIds[record.id],
+                'message-cell-failed': record.status === 'failed',
+              }"
+            >
+              <span class="message-text">{{ record.message }}</span>
+              <a
+                v-if="isExpandable(record.message)"
+                class="message-toggle"
+                @click.stop="toggleExpand(record.id)"
+              >
+                {{ expandedIds[record.id] ? '收起' : '展开' }}
+              </a>
+            </div>
           </template>
         </template>
       </a-table>
@@ -66,15 +80,26 @@ const logs = ref([]);
 const total = ref(0);
 const page = ref(1);
 const pageSize = ref(20);
+// 超过该长度的日志信息折叠为单行，可点击展开/收起
+const EXPAND_LENGTH = 50;
+const expandedIds = ref({});
 
 const columns = [
   { title: 'ID', dataIndex: 'id', key: 'id', width: 60 },
   { title: '任务', dataIndex: 'task_name', key: 'task_name', width: 120 },
   { title: '状态', key: 'status', width: 110 },
-  { title: '信息', key: 'message', ellipsis: true },
+  { title: '信息', key: 'message' },
   { title: '耗时', key: 'duration', width: 80 },
   { title: '执行时间', key: 'created_at', width: 180 },
 ];
+
+function isExpandable(message) {
+  return typeof message === 'string' && message.length > EXPAND_LENGTH;
+}
+
+function toggleExpand(id) {
+  expandedIds.value[id] = !expandedIds.value[id];
+}
 
 async function loadLogs() {
   loading.value = true;
@@ -99,3 +124,35 @@ onMounted(() => {
   loadLogs();
 });
 </script>
+
+<style scoped>
+.message-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.message-cell-failed {
+  color: #ff4d4f;
+}
+
+.message-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-cell-expanded .message-text {
+  overflow: visible;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.message-toggle {
+  flex: none;
+  white-space: nowrap;
+}
+</style>
