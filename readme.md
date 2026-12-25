@@ -370,7 +370,7 @@ Flathub 官方 API 同步应用元数据到本地数据库；后端服务进程*
 
 ## 📄 许可证
 
-MIT License
+MITNC-1.0（MIT + NO CLAUDE License），见 [LICENSE](LICENSE)。
 
 ---
 

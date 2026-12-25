@@ -761,4 +761,4 @@ docker run -d --name flathub-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=fla
 
 ## 📄 许可证
 
-MIT License
+MITNC-1.0（MIT + NO CLAUDE License），见 [LICENSE](LICENSE)。

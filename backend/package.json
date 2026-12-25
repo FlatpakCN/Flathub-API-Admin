@@ -1,6 +1,7 @@
 {
   "name": "flathub-backend",
   "version": "1.0.0",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Flathub 应用镜像加速 & 本地化增强后台管理系统 - 后端",
   "main": "src/app.js",
   "scripts": {
