@@ -125,6 +125,19 @@
 
 main:
   push:
+    github_sync:
+      imports:
+        - https://cnb.cool/FlatpakCN/config-vault/-/blob/main/github.yml
+      stages:
+        - name: 同步到 GitHub
+          image: tencentcom/git-sync
+          settings:
+            target_url: https://github.com/FlatpakCN/Flathub-API-Admin.git
+            auth_type: https
+            username: ${GITHUB_USERNAME}
+            password: ${GITHUB_TOKEN}
+            force: true
+            push_tags: true
     eo_deploy:
       name: Flathub-Admin-Website
       services:
@@ -273,3 +286,18 @@ main:
       <<: *sync_common
       name: 手动 AI 翻译未汉化应用
       stages: *translate_stages
+
+  tag_push:
+    github_sync:
+      imports:
+        - https://cnb.cool/FlatpakCN/config-vault/-/blob/main/github.yml
+      stages:
+        - name: 同步标签到 GitHub
+          image: tencentcom/git-sync
+          settings:
+            target_url: https://github.com/FlatpakCN/Flathub-API-Admin.git
+            auth_type: https
+            username: ${GITHUB_USERNAME}
+            password: ${GITHUB_TOKEN}
+            force: true
+            push_tags: true
